@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { BetRecommendation, CorrelatedParlay } from '../types/index.ts';
 import { Currency, formatCurrency, formatStake } from '../utils/currency.ts';
+import { optimizeCorrelatedParlay } from '../services/quantRuntime.ts';
 
 interface CorrelatedParlaySlipProps {
   selectedBets: BetRecommendation[];
@@ -61,16 +62,23 @@ export const CorrelatedParlaySlip: React.FC<CorrelatedParlaySlipProps> = ({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ bets: selectedBets })
         });
-        const data = await res.json();
-        if (data.success && data.parlay) {
-          setParlayData(data.parlay);
-          setCustomStake(data.parlay.suggestedStake || 10);
+        const contentType = res.headers.get('content-type') || '';
+        if (res.ok && contentType.includes('application/json')) {
+          const data = await res.json();
+          if (data.success && data.parlay) {
+            setParlayData(data.parlay);
+            setCustomStake(data.parlay.suggestedStake || 10);
+            setLoading(false);
+            return;
+          }
         }
       } catch (err) {
-        console.error('Error optimizing parlay:', err);
-      } finally {
-        setLoading(false);
+        // Fallback to client-side parlay optimizer on Vercel
       }
+      const localParlay = optimizeCorrelatedParlay(selectedBets, bankroll || 1000);
+      setParlayData(localParlay);
+      setCustomStake(localParlay.suggestedStake || 10);
+      setLoading(false);
     };
 
     fetchOptimization();

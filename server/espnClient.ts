@@ -42,8 +42,7 @@ class EspnDataService {
       // Fetch today's slate
       const response = await fetchWithExponentialBackoff(urlWithDate, {
         headers: {
-          'Accept': 'application/json',
-          'User-Agent': 'CourtEdge-Predictive/1.0'
+          'Accept': 'application/json'
         }
       }, 3);
 

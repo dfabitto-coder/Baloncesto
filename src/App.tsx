@@ -33,6 +33,9 @@ import {
   CorrelatedParlaySlip
 } from './components/CorrelatedParlaySlip.tsx';
 import {
+  TopMarketsTab
+} from './components/TopMarketsTab.tsx';
+import {
   BankrollState,
   BetAuditLog,
   BetRecommendation,
@@ -56,6 +59,12 @@ import {
   AppUser
 } from './lib/firebase.ts';
 import { onAuthStateChanged, User } from 'firebase/auth';
+import {
+  computeDynamicMetrics,
+  fetchOverviewHybrid,
+  evaluateAllBoardHybrid,
+  auditManager
+} from './services/quantRuntime.ts';
 
 const DEFAULT_FILTERS: FilterSettings = {
   mode: 'VALUE',
@@ -130,11 +139,61 @@ export default function App() {
   const [activeSource, setActiveSource] = useState<'ESPN' | 'FALLBACK'>('ESPN');
   const [lastUpdated, setLastUpdated] = useState<string>('');
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [modelState, setModelState] = useState<ModelCalibrationState | null>(null);
-  const [bankroll, setBankroll] = useState<BankrollState | null>(null);
-  const [auditLogs, setAuditLogs] = useState<BetAuditLog[]>([]);
-  const [marketPerformance, setMarketPerformance] = useState<any>({});
-  const [clvSummary, setClvSummary] = useState({ avgClvPct: 4.8, positiveClvCount: 5, totalTracked: 6 });
+  const [baseModelState, setBaseModelState] = useState<ModelCalibrationState | null>(null);
+
+  // Persisted Bankroll Config & Audit Logs (works on Express, Vercel, and Firebase)
+  const [initialBankroll, setInitialBankroll] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('baloncesto_initial_bankroll');
+      if (saved && !isNaN(Number(saved)) && Number(saved) > 0) return Number(saved);
+    } catch (e) {}
+    return 1000;
+  });
+
+  const [isPaperTrading, setIsPaperTrading] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('baloncesto_paper_trading');
+      if (saved !== null) return saved === 'true';
+    } catch (e) {}
+    return false;
+  });
+
+  const [auditLogs, setAuditLogs] = useState<BetAuditLog[]>(() => {
+    try {
+      const saved = localStorage.getItem('baloncesto_audit_logs');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (e) {}
+    return auditManager.getAuditLogs();
+  });
+
+  // Persist auditLogs to localStorage whenever they change
+  useEffect(() => {
+    try {
+      localStorage.setItem('baloncesto_audit_logs', JSON.stringify(auditLogs));
+    } catch (e) {}
+  }, [auditLogs]);
+
+  // Dynamically compute Bankroll, ROI, Historical Accuracy, Market Performance, and CLV in real time
+  const dynamicMetrics = useMemo(
+    () =>
+      computeDynamicMetrics(
+        auditLogs,
+        recommendations,
+        initialBankroll,
+        isPaperTrading,
+        baseModelState
+      ),
+    [auditLogs, recommendations, initialBankroll, isPaperTrading, baseModelState]
+  );
+
+  const bankroll = dynamicMetrics.bankroll;
+  const marketPerformance = dynamicMetrics.marketPerformance;
+  const modelState = dynamicMetrics.modelState;
+  const clvSummary = dynamicMetrics.clvSummary;
+  const projectedRoi = dynamicMetrics.projectedRoi;
 
   // Filter & Preset State (Persisted in localStorage)
   const [filters, setFilters] = useState<FilterSettings>(() => {
@@ -155,7 +214,8 @@ export default function App() {
 
   // Selected Game Filter (when user clicks a match card in the carousel)
   const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
-  const [activeView, setActiveView] = useState<'ALL' | 'MATCHES' | 'BETS' | 'FILTERS'>('ALL');
+  const [activeView, setActiveView] = useState<'MAIN' | 'TOP_MARKETS' | 'HISTORY'>('MAIN');
+  const [isEvaluatingBoard, setIsEvaluatingBoard] = useState(false);
 
   // Theme State (Dark / Light)
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
@@ -235,7 +295,6 @@ export default function App() {
 
   // Modal Dialogs State
   const [analyzingBet, setAnalyzingBet] = useState<BetRecommendation | null>(null);
-  const [showAuditModal, setShowAuditModal] = useState(false);
   const [showBacktestModal, setShowBacktestModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -264,18 +323,26 @@ export default function App() {
             setTheme(cloudSettings.theme);
             try { localStorage.setItem('baloncesto_theme', cloudSettings.theme); } catch (e) {}
           }
+          if (cloudSettings.initialBankroll && cloudSettings.initialBankroll > 0) {
+            setInitialBankroll(cloudSettings.initialBankroll);
+            try { localStorage.setItem('baloncesto_initial_bankroll', String(cloudSettings.initialBankroll)); } catch (e) {}
+          }
         }
 
         // Restore user calibration
         const cloudCalibration = await getUserCalibrationFromCloud(uid);
         if (cloudCalibration) {
-          setModelState(cloudCalibration);
+          setBaseModelState(cloudCalibration);
         }
 
         // Restore user bets
         const cloudBets = await getUserBetsFromCloud(uid);
         if (cloudBets && cloudBets.length > 0) {
-          setAuditLogs(cloudBets);
+          setAuditLogs((prev) => {
+            const cloudIds = new Set(cloudBets.map((b) => b.id));
+            const merged = [...cloudBets, ...prev.filter((p) => !cloudIds.has(p.id))];
+            return merged;
+          });
         }
       } catch (err) {
         console.error('Error auto-syncing from Firebase:', err);
@@ -299,41 +366,40 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // Fetch initial data
+  // Fetch initial data (Hybrid Express / Direct ESPN + Quant Engine for Vercel)
   const loadData = async () => {
     setIsRefreshing(true);
     try {
-      const res = await fetch('/api/nba/overview');
-      const data = await res.json();
-      if (data.success) {
+      const data = await fetchOverviewHybrid(bankroll?.currentBankroll || initialBankroll);
+      if (data && data.success) {
         setGames(data.games || []);
         setRecommendations(data.recommendations || []);
         setActiveSource(data.source || 'ESPN');
         setLastUpdated(data.lastUpdated || new Date().toISOString());
-        setModelState(data.modelState);
-        setBankroll(data.bankroll);
-        setMarketPerformance(data.marketPerformance || {});
-        setClvSummary(data.clvSummary || { avgClvPct: 4.8, positiveClvCount: 5, totalTracked: 6 });
+        if (data.modelState) setBaseModelState(data.modelState);
+
+        // Merge any newly settled learning bets into auditLogs
+        if (data.learningResult?.settledBets && data.learningResult.settledBets.length > 0) {
+          setAuditLogs((prev) => {
+            const existingIds = new Set(prev.map((l) => l.id));
+            const newItems = data.learningResult.settledBets.filter((b: BetAuditLog) => !existingIds.has(b.id));
+            return newItems.length > 0 ? [...newItems, ...prev] : prev;
+          });
+        }
+
+        if (data.learningResult?.recalibrated && firebaseUser && data.modelState) {
+          saveUserCalibrationToCloud(firebaseUser.uid, data.modelState);
+        }
       }
     } catch (err) {
       console.error('Error fetching overview:', err);
     } finally {
       setIsRefreshing(false);
     }
-
-    // Also fetch audit logs
-    try {
-      const auditRes = await fetch('/api/audit');
-      const auditData = await auditRes.json();
-      if (auditData.success) {
-        setAuditLogs(auditData.logs || []);
-      }
-    } catch (e) {}
   };
 
   useEffect(() => {
     loadData();
-    // Refresh feed automatically every 90 seconds
     const interval = setInterval(loadData, 90000);
     return () => clearInterval(interval);
   }, []);
@@ -401,48 +467,50 @@ export default function App() {
     }
   };
 
-  // Place Paper Bet Handler
+  // Place Bet Handler (Works on both Express backend and Vercel client-side runtime)
   const handlePlaceBet = async (bet: BetRecommendation) => {
+    const stake = bet.suggestedStake || 25;
+    const newEntry: BetAuditLog = {
+      id: `audit-${Date.now()}`,
+      gameId: bet.gameId,
+      gameDate: bet.gameDate ? bet.gameDate.split('T')[0] : new Date().toISOString().split('T')[0],
+      match: `${bet.awayTeam?.name || 'Vis'} @ ${bet.homeTeam?.name || 'Local'}`,
+      marketType: bet.marketType,
+      marketLabel: bet.marketLabel,
+      selection: bet.selection,
+      bookOdds: bet.bookOdds,
+      modelProb: bet.modelProb,
+      impliedProb: bet.bookImpliedProb,
+      edge: bet.edge,
+      suggestedStake: stake,
+      actualStake: stake,
+      resultStatus: 'PENDING',
+      pnl: 0,
+      simulated: isPaperTrading,
+      timestamp: new Date().toISOString()
+    };
+
     try {
-      const res = await fetch('/api/bankroll/bet', {
+      fetch('/api/bankroll/bet', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          bet: {
-            gameId: bet.gameId,
-            gameDate: bet.gameDate,
-            match: `${bet.awayTeam?.name || 'Vis'} @ ${bet.homeTeam?.name || 'Local'}`,
-            marketType: bet.marketType,
-            marketLabel: bet.marketLabel,
-            selection: bet.selection,
-            bookOdds: bet.bookOdds,
-            modelProb: bet.modelProb,
-            impliedProb: bet.bookImpliedProb,
-            edge: bet.edge,
-            stake: bet.suggestedStake || 25
-          }
-        })
+        body: JSON.stringify({ bet: { ...newEntry, stake } })
+      }).catch(() => {});
+    } catch (e) {}
+
+    setAuditLogs((prev) => [newEntry, ...prev]);
+
+    if (firebaseUser) {
+      saveUserBetToCloud(firebaseUser.uid, newEntry);
+      saveUserSettingsToCloud(firebaseUser.uid, {
+        currency,
+        theme,
+        initialBankroll,
+        isPaperTrading,
+        updatedAt: new Date().toISOString()
       });
-      const data = await res.json();
-      if (data.success) {
-        setBankroll(data.bankroll);
-        setAuditLogs((prev) => [data.placed, ...prev]);
-        // Auto-save to Firebase Firestore in real-time
-        if (firebaseUser) {
-          saveUserBetToCloud(firebaseUser.uid, data.placed);
-          saveUserSettingsToCloud(firebaseUser.uid, {
-            currency,
-            theme,
-            initialBankroll: data.bankroll.currentBankroll,
-            isPaperTrading: false,
-            updatedAt: new Date().toISOString()
-          });
-        }
-        showToast(`Apuesta registrada: ${bet.selection} ($${bet.suggestedStake})`);
-      }
-    } catch (e) {
-      console.error(e);
     }
+    showToast(`Apuesta registrada: ${bet.selection} ($${stake})`);
   };
 
   // IDEA 4: Parlay Slip Handlers
@@ -465,155 +533,197 @@ export default function App() {
   };
 
   const handlePlaceParlay = async (parlay: CorrelatedParlay, stake: number) => {
+    const matchLabel = `SGP Combinada (${parlay.legs.length} selecciones)`;
+    const newEntry: BetAuditLog = {
+      id: `audit-parlay-${Date.now()}`,
+      gameId: parlay.id,
+      gameDate: new Date().toISOString().split('T')[0],
+      match: matchLabel,
+      marketType: 'TEAM_PROPS',
+      marketLabel: `Combinada SGP (${parlay.correlationType === 'POSITIVE_SYNERGY' ? 'Correlacionada' : 'Multievento'})`,
+      selection: parlay.legs.map((l) => l.selection).join(' & '),
+      bookOdds: parlay.combinedBookOdds,
+      modelProb: Number(((1 / parlay.correlatedTrueOdds) * 100).toFixed(1)),
+      impliedProb: Number(((1 / parlay.combinedBookOdds) * 100).toFixed(1)),
+      edge: parlay.parlayEvPct,
+      suggestedStake: stake,
+      actualStake: stake,
+      resultStatus: 'PENDING',
+      pnl: 0,
+      simulated: isPaperTrading,
+      timestamp: new Date().toISOString()
+    };
+
     try {
-      const matchLabel = `SGP Combinada (${parlay.legs.length} selecciones)`;
-      const res = await fetch('/api/bankroll/bet', {
+      fetch('/api/bankroll/bet', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          bet: {
-            gameId: parlay.id,
-            gameDate: new Date().toISOString(),
-            match: matchLabel,
-            marketType: 'TEAM_PROPS',
-            marketLabel: `Combinada SGP (${parlay.correlationType === 'POSITIVE_SYNERGY' ? 'Correlacionada' : 'Multievento'})`,
-            selection: parlay.legs.map((l) => l.selection).join(' & '),
-            bookOdds: parlay.combinedBookOdds,
-            modelProb: Number(((1 / parlay.correlatedTrueOdds) * 100).toFixed(1)),
-            impliedProb: Number(((1 / parlay.combinedBookOdds) * 100).toFixed(1)),
-            edge: parlay.parlayEvPct,
-            stake: stake
-          }
-        })
+        body: JSON.stringify({ bet: { ...newEntry, stake } })
+      }).catch(() => {});
+    } catch (e) {}
+
+    setAuditLogs((prev) => [newEntry, ...prev]);
+
+    if (firebaseUser) {
+      saveUserBetToCloud(firebaseUser.uid, newEntry);
+      saveUserSettingsToCloud(firebaseUser.uid, {
+        currency,
+        theme,
+        initialBankroll,
+        isPaperTrading,
+        updatedAt: new Date().toISOString()
       });
-      const data = await res.json();
-      if (data.success) {
-        setBankroll(data.bankroll);
-        setAuditLogs((prev) => [data.placed, ...prev]);
-        // Auto-save parlay to Firebase Firestore in real-time
-        if (firebaseUser) {
-          saveUserBetToCloud(firebaseUser.uid, data.placed);
-          saveUserSettingsToCloud(firebaseUser.uid, {
-            currency,
-            theme,
-            initialBankroll: data.bankroll.currentBankroll,
-            isPaperTrading: false,
-            updatedAt: new Date().toISOString()
-          });
-        }
-        setParlayBets([]);
-        setIsParlayOpen(false);
-        showToast(`¡Combinada colocada! Cuota ${parlay.combinedBookOdds.toFixed(2)} ($${stake})`);
-      }
-    } catch (e) {
-      console.error('Error al colocar parlay:', e);
-      showToast('Error al colocar la combinada.');
     }
+    setParlayBets([]);
+    setIsParlayOpen(false);
+    showToast(`¡Combinada colocada! Cuota ${parlay.combinedBookOdds.toFixed(2)} ($${stake})`);
   };
 
-  // Settle Bet in Audit Handler (Auto-saved to Firebase)
-  const handleSettleBet = async (betId: string, status: 'WIN' | 'LOSS' | 'PUSH', score: string, closingOdds?: number) => {
+  // Settle Bet in Audit Handler (Immediately updates Bankroll, ROI, Accuracy, Top Markets & Firebase)
+  const handleSettleBet = async (
+    betId: string,
+    status: 'WIN' | 'LOSS' | 'PUSH',
+    score: string,
+    closingOdds?: number
+  ) => {
+    let settledItem: BetAuditLog | null = null;
+
+    setAuditLogs((prev) =>
+      prev.map((log) => {
+        if (log.id !== betId) return log;
+        let pnl = 0;
+        if (status === 'WIN') {
+          pnl = Number((log.actualStake * (log.bookOdds - 1)).toFixed(2));
+        } else if (status === 'LOSS') {
+          pnl = -log.actualStake;
+        }
+        const close = closingOdds || Number((log.bookOdds - 0.05).toFixed(2));
+        const clvPct = Number((((log.bookOdds / close) - 1) * 100).toFixed(2));
+        const updated: BetAuditLog = {
+          ...log,
+          resultStatus: status,
+          actualScore: score,
+          closingOdds: close,
+          clvPct,
+          pnl
+        };
+        settledItem = updated;
+        return updated;
+      })
+    );
+
     try {
-      const res = await fetch('/api/audit/settle', {
+      fetch('/api/audit/settle', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ betId, resultStatus: status, actualScore: score, closingOdds })
-      });
-      const data = await res.json();
-      if (data.success) {
-        setAuditLogs((prev) =>
-          prev.map((log) => (log.id === betId ? data.settled : log))
-        );
-        setBankroll(data.bankroll);
-        setMarketPerformance(data.marketPerformance);
-        // Auto-save settled result to Firebase Firestore
-        if (firebaseUser) {
-          saveUserBetToCloud(firebaseUser.uid, data.settled);
-          saveUserSettingsToCloud(firebaseUser.uid, {
-            currency,
-            theme,
-            initialBankroll: data.bankroll.currentBankroll,
-            isPaperTrading: false,
-            updatedAt: new Date().toISOString()
-          });
-        }
-        showToast(`Apuesta liquidada como ${status}.`);
-      }
-    } catch (e) {
-      console.error(e);
+      }).catch(() => {});
+    } catch (e) {}
+
+    if (firebaseUser && settledItem) {
+      saveUserBetToCloud(firebaseUser.uid, settledItem);
     }
+    showToast(`Apuesta liquidada como ${status === 'WIN' ? 'ACIERTO' : 'FALLO'}. Métricas y Bankroll actualizados.`);
   };
 
-  // Bankroll update handler (Auto-saved to Firebase)
-  const handleUpdateBankroll = async (initial: number, isPaperTrading: boolean) => {
+  // Bankroll update handler (Immediately updates state, localStorage, and Firebase)
+  const handleUpdateBankroll = async (initial: number, paperTrading: boolean) => {
+    const validInitial = Number(initial) > 0 ? Number(initial) : 1000;
+    setInitialBankroll(validInitial);
+    setIsPaperTrading(paperTrading);
     try {
-      const res = await fetch('/api/bankroll/config', {
+      localStorage.setItem('baloncesto_initial_bankroll', String(validInitial));
+      localStorage.setItem('baloncesto_paper_trading', String(paperTrading));
+    } catch (e) {}
+
+    try {
+      fetch('/api/bankroll/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ initial, isPaperTrading })
-      });
-      const data = await res.json();
-      if (data.success) {
-        setBankroll(data.bankroll);
-        if (firebaseUser) {
-          saveUserSettingsToCloud(firebaseUser.uid, {
-            currency,
-            theme,
-            initialBankroll: initial,
-            isPaperTrading,
-            updatedAt: new Date().toISOString()
-          });
-        }
-        showToast('Configuración de Bankroll guardada.');
-      }
+        body: JSON.stringify({ initial: validInitial, isPaperTrading: paperTrading })
+      }).catch(() => {});
     } catch (e) {}
+
+    if (firebaseUser) {
+      saveUserSettingsToCloud(firebaseUser.uid, {
+        currency,
+        theme,
+        initialBankroll: validInitial,
+        isPaperTrading: paperTrading,
+        updatedAt: new Date().toISOString()
+      });
+    }
+    showToast('Configuración de Bankroll actualizada.');
   };
 
   const handleResetBankroll = async () => {
+    setInitialBankroll(1000);
     try {
-      const res = await fetch('/api/bankroll/reset', { method: 'POST' });
-      const data = await res.json();
-      if (data.success) {
-        setBankroll(data.bankroll);
-        if (firebaseUser) {
-          saveUserSettingsToCloud(firebaseUser.uid, {
-            currency,
-            theme,
-            initialBankroll: data.bankroll.initialBankroll || 1000,
-            isPaperTrading: false,
-            updatedAt: new Date().toISOString()
-          });
-        }
-        showToast('Bankroll reiniciado.');
-      }
+      localStorage.setItem('baloncesto_initial_bankroll', '1000');
     } catch (e) {}
+
+    try {
+      fetch('/api/bankroll/reset', { method: 'POST' }).catch(() => {});
+    } catch (e) {}
+
+    if (firebaseUser) {
+      saveUserSettingsToCloud(firebaseUser.uid, {
+        currency,
+        theme,
+        initialBankroll: 1000,
+        isPaperTrading: false,
+        updatedAt: new Date().toISOString()
+      });
+    }
+    showToast('Bankroll base reiniciado a $1,000.');
   };
 
-  // Reset complete audit and historical bets handler (Clears in Firebase too)
+  // Reset complete audit and historical bets handler
   const handleResetAuditHistory = async () => {
+    setAuditLogs([]);
     try {
-      const res = await fetch('/api/audit/reset', { method: 'POST' });
-      const data = await res.json();
-      if (data.success) {
-        setAuditLogs(data.logs || []);
-        setBankroll(data.bankroll);
-        setMarketPerformance(data.marketPerformance || {});
-        setClvSummary(data.clvSummary || { avgClvPct: 0, positiveClvCount: 0, totalTracked: 0 });
-        if (firebaseUser) {
-          clearUserBetsInCloud(firebaseUser.uid);
-          saveUserSettingsToCloud(firebaseUser.uid, {
-            currency,
-            theme,
-            initialBankroll: data.bankroll.currentBankroll || 1000,
-            isPaperTrading: false,
-            updatedAt: new Date().toISOString()
-          });
-        }
-        showToast('Historial de apuestas y saldo restablecidos a cero.');
+      localStorage.setItem('baloncesto_audit_logs', JSON.stringify([]));
+    } catch (e) {}
+
+    try {
+      fetch('/api/audit/reset', { method: 'POST' }).catch(() => {});
+    } catch (e) {}
+
+    if (firebaseUser) {
+      clearUserBetsInCloud(firebaseUser.uid);
+      saveUserSettingsToCloud(firebaseUser.uid, {
+        currency,
+        theme,
+        initialBankroll,
+        isPaperTrading: false,
+        updatedAt: new Date().toISOString()
+      });
+    }
+    showToast('Historial de apuestas restablecido a cero.');
+  };
+
+  // Evaluate all markets across all games on the current board (Hybrid Express / Browser for Vercel)
+  const handleEvaluateAllBoard = async () => {
+    setIsEvaluatingBoard(true);
+    try {
+      const result = await evaluateAllBoardHybrid(games, recommendations, auditLogs);
+      if (result.newLogs) {
+        setAuditLogs(result.newLogs);
       }
+      if (result.modelState) {
+        setBaseModelState(result.modelState);
+        if (firebaseUser) {
+          saveUserCalibrationToCloud(firebaseUser.uid, result.modelState);
+        }
+      }
+      showToast(
+        `¡Se evaluaron ${result.settledCount} predicciones de todos los mercados! Top Mercados y Acierto actualizados.`
+      );
     } catch (e) {
-      console.error('Error al restablecer historial:', e);
-      showToast('Error al restablecer el historial.');
+      console.error('Error evaluando mercados:', e);
+      showToast('Error al evaluar los mercados de la jornada.');
+    } finally {
+      setIsEvaluatingBoard(false);
     }
   };
 
@@ -681,14 +791,6 @@ export default function App() {
     });
   }, [recommendations, filters, selectedGameId]);
 
-  // Projected ROI of current Value Bets
-  const projectedRoi = useMemo(() => {
-    const valueBets = recommendations.filter((r) => r.edge > 0);
-    if (valueBets.length === 0) return 10.5;
-    const avgEdge = valueBets.reduce((acc, r) => acc + r.edge, 0) / valueBets.length;
-    return Number((avgEdge * 1.15).toFixed(1));
-  }, [recommendations]);
-
   const availableTeams = useMemo(() => {
     const set = new Set<string>();
     for (const g of games) {
@@ -709,7 +811,7 @@ export default function App() {
         onRefresh={loadData}
         lastUpdated={lastUpdated}
         bankroll={bankroll}
-        onOpenAudit={() => setShowAuditModal(true)}
+        onOpenAudit={() => setActiveView('HISTORY')}
         onOpenBacktest={() => setShowBacktestModal(true)}
         onOpenSettings={() => setShowSettingsModal(true)}
         onOpenFirebase={() => setShowFirebaseModal(true)}
@@ -724,64 +826,54 @@ export default function App() {
       <main className="flex-1 mx-auto w-full max-w-7xl px-2.5 py-3 sm:px-6 sm:py-6 space-y-3 sm:space-y-6">
         {/* Top Summary Stats Cards */}
         <TopStatsSummary
-          totalValueBets={recommendations.filter((r) => r.isPositiveValue).length}
+          totalValueBets={dynamicMetrics.totalValueBets}
           projectedRoi={projectedRoi}
           modelState={modelState}
           bankroll={bankroll}
           clvSummary={clvSummary}
-          onOpenAudit={() => setShowAuditModal(true)}
+          onOpenAudit={() => setActiveView('HISTORY')}
           theme={theme}
           currency={currency}
         />
 
-        {/* Responsive Section Bar for Mobile / Desktop */}
+        {/* Navigation Tabs: Principal | Top Mercados | Historial */}
         <div className={`flex items-center justify-between border-b pb-2 ${
           theme === 'dark' ? 'border-zinc-800' : 'border-slate-200'
         }`}>
-          <div className="flex items-center space-x-1 sm:space-x-2 text-xs font-semibold overflow-x-auto">
+          <div className="flex items-center space-x-1.5 sm:space-x-2 text-xs font-semibold overflow-x-auto">
             <button
-              onClick={() => setActiveView('ALL')}
-              className={`rounded-lg px-2.5 sm:px-3 py-1.5 transition text-xs whitespace-nowrap ${
-                activeView === 'ALL'
-                  ? theme === 'dark' ? 'bg-zinc-800 text-white font-bold border border-zinc-700' : 'bg-slate-200 text-slate-900 font-bold border border-slate-300'
-                  : 'text-zinc-400 hover:text-zinc-200'
+              onClick={() => setActiveView('MAIN')}
+              className={`rounded-lg px-3 sm:px-4 py-1.5 transition text-xs whitespace-nowrap cursor-pointer ${
+                activeView === 'MAIN'
+                  ? theme === 'dark' ? 'bg-emerald-600 text-white font-bold shadow-sm' : 'bg-emerald-600 text-white font-bold shadow-sm'
+                  : theme === 'dark' ? 'bg-zinc-900 text-zinc-400 hover:text-zinc-200 border border-zinc-800' : 'bg-slate-100 text-slate-600 hover:text-slate-900 border border-slate-200'
               }`}
             >
-              Todo
+              Principal ({games.length} Partidos • {filteredBets.length} Picks)
             </button>
             <button
-              onClick={() => setActiveView('MATCHES')}
-              className={`rounded-lg px-2.5 sm:px-3 py-1.5 transition text-xs whitespace-nowrap ${
-                activeView === 'MATCHES'
-                  ? theme === 'dark' ? 'bg-zinc-800 text-white font-bold border border-zinc-700' : 'bg-slate-200 text-slate-900 font-bold border border-slate-300'
-                  : 'text-zinc-400 hover:text-zinc-200'
+              onClick={() => setActiveView('TOP_MARKETS')}
+              className={`rounded-lg px-3 sm:px-4 py-1.5 transition text-xs whitespace-nowrap cursor-pointer ${
+                activeView === 'TOP_MARKETS'
+                  ? theme === 'dark' ? 'bg-emerald-600 text-white font-bold shadow-sm' : 'bg-emerald-600 text-white font-bold shadow-sm'
+                  : theme === 'dark' ? 'bg-zinc-900 text-zinc-400 hover:text-zinc-200 border border-zinc-800' : 'bg-slate-100 text-slate-600 hover:text-slate-900 border border-slate-200'
               }`}
             >
-              Partidos ({games.length})
+              Top Mercados (% Acierto)
             </button>
             <button
-              onClick={() => setActiveView('BETS')}
-              className={`rounded-lg px-2.5 sm:px-3 py-1.5 transition text-xs whitespace-nowrap ${
-                activeView === 'BETS'
-                  ? theme === 'dark' ? 'bg-zinc-800 text-white font-bold border border-zinc-700' : 'bg-slate-200 text-slate-900 font-bold border border-slate-300'
-                  : 'text-zinc-400 hover:text-zinc-200'
+              onClick={() => setActiveView('HISTORY')}
+              className={`rounded-lg px-3 sm:px-4 py-1.5 transition text-xs whitespace-nowrap cursor-pointer ${
+                activeView === 'HISTORY'
+                  ? theme === 'dark' ? 'bg-emerald-600 text-white font-bold shadow-sm' : 'bg-emerald-600 text-white font-bold shadow-sm'
+                  : theme === 'dark' ? 'bg-zinc-900 text-zinc-400 hover:text-zinc-200 border border-zinc-800' : 'bg-slate-100 text-slate-600 hover:text-slate-900 border border-slate-200'
               }`}
             >
-              Apuestas ({filteredBets.length})
-            </button>
-            <button
-              onClick={() => setActiveView('FILTERS')}
-              className={`sm:hidden rounded-lg px-2.5 py-1.5 transition text-xs whitespace-nowrap ${
-                activeView === 'FILTERS'
-                  ? theme === 'dark' ? 'bg-zinc-800 text-white font-bold border border-zinc-700' : 'bg-slate-200 text-slate-900 font-bold border border-slate-300'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              Filtros
+              Historial ({auditLogs.length})
             </button>
           </div>
 
-          {selectedGameId && (
+          {activeView === 'MAIN' && selectedGameId && (
             <div className="text-xs text-zinc-400 flex items-center space-x-1.5 shrink-0 ml-2">
               <span className="h-2 w-2 rounded-full bg-emerald-500"></span>
               <span className="hidden sm:inline">1 Partido filtrado</span>
@@ -795,68 +887,93 @@ export default function App() {
           )}
         </div>
 
-        {/* 1. Games Carousel / Match Board */}
-        {(activeView === 'ALL' || activeView === 'MATCHES') && (
-          <GamesCarousel
+        {/* TAB 1: PRINCIPAL (Shows Matches Carousel, Filter Panel, and Bets Table all together) */}
+        {activeView === 'MAIN' && (
+          <>
+            <GamesCarousel
+              games={games}
+              recommendations={recommendations}
+              selectedGameId={selectedGameId}
+              onSelectGame={setSelectedGameId}
+              onAnalyzeGame={(bet) => setAnalyzingBet(bet)}
+              onPlaceBet={handlePlaceBet}
+              theme={theme}
+            />
+
+            <FilterPanel
+              filters={filters}
+              onChange={setFilters}
+              onReset={handleResetFilters}
+              presets={presets}
+              onSavePreset={handleSavePreset}
+              onLoadPreset={handleLoadPreset}
+              onDeletePreset={handleDeletePreset}
+              matchingCount={filteredBets.length}
+              totalGamesCount={games.length}
+              availableTeams={availableTeams}
+              theme={theme}
+            />
+
+            <div className="space-y-3">
+              <div className="flex items-center justify-between text-xs text-zinc-400 px-1">
+                <span>
+                  Mostrando <strong className={theme === 'dark' ? 'text-white' : 'text-slate-900 font-bold font-mono'}>{filteredBets.length}</strong> predicciones
+                  {selectedGameId ? ' para el partido seleccionado' : ` en ${games.length} partidos`}
+                </span>
+                {filteredBets.length === 0 && (
+                  <button
+                    onClick={handleResetFilters}
+                    className="rounded bg-emerald-500/20 px-2.5 py-1 text-emerald-500 border border-emerald-500/30 hover:bg-emerald-500/30 font-semibold"
+                  >
+                    Restablecer Filtros
+                  </button>
+                )}
+              </div>
+
+              <BetsTable
+                bets={filteredBets}
+                filters={filters}
+                onSortChange={handleSortChange}
+                onAnalyzeBet={(bet) => setAnalyzingBet(bet)}
+                onPlaceBet={handlePlaceBet}
+                onToggleParlayLeg={handleToggleParlayLeg}
+                isBetInParlay={(id) => parlayBets.some((b) => b.id === id)}
+                isPaperTrading={bankroll?.isPaperTrading ?? true}
+                onResetFilters={handleResetFilters}
+                theme={theme}
+                currency={currency}
+              />
+            </div>
+          </>
+        )}
+
+        {/* TAB 2: TOP MERCADOS (Evaluación de todos los mercados por partido + Top Ranking de Acierto) */}
+        {activeView === 'TOP_MARKETS' && (
+          <TopMarketsTab
+            logs={auditLogs}
+            marketPerformance={marketPerformance}
             games={games}
             recommendations={recommendations}
-            selectedGameId={selectedGameId}
-            onSelectGame={setSelectedGameId}
-            onAnalyzeGame={(bet) => setAnalyzingBet(bet)}
+            onEvaluateAllBoard={handleEvaluateAllBoard}
+            isEvaluating={isEvaluatingBoard}
             onPlaceBet={handlePlaceBet}
+            onAnalyzeBet={(bet) => setAnalyzingBet(bet)}
             theme={theme}
+            currency={currency}
           />
         )}
 
-        {/* 2. Interactive Filter Panel */}
-        {(activeView === 'ALL' || activeView === 'BETS' || activeView === 'FILTERS') && (
-          <FilterPanel
-            filters={filters}
-            onChange={setFilters}
-            onReset={handleResetFilters}
-            presets={presets}
-            onSavePreset={handleSavePreset}
-            onLoadPreset={handleLoadPreset}
-            onDeletePreset={handleDeletePreset}
-            matchingCount={filteredBets.length}
-            totalGamesCount={games.length}
-            availableTeams={availableTeams}
+        {/* TAB 3: HISTORIAL (Inline Tab View - No Floating Modal) */}
+        {activeView === 'HISTORY' && (
+          <HistoricalAuditModal
+            logs={auditLogs}
+            marketPerformance={marketPerformance}
+            clvSummary={clvSummary}
+            onSettleBet={handleSettleBet}
+            onResetHistory={handleResetAuditHistory}
             theme={theme}
+            currency={currency}
           />
-        )}
-
-        {/* 3. Bets Data Table & Mobile Cards */}
-        {(activeView === 'ALL' || activeView === 'BETS') && (
-          <div className="space-y-3">
-            <div className="flex items-center justify-between text-xs text-zinc-400 px-1">
-              <span>
-                Mostrando <strong className={theme === 'dark' ? 'text-white' : 'text-slate-900 font-bold font-mono'}>{filteredBets.length}</strong> apuestas
-                {selectedGameId ? ' para el partido seleccionado' : ` en ${games.length} partidos`}
-              </span>
-              {filteredBets.length === 0 && (
-                <button
-                  onClick={handleResetFilters}
-                  className="rounded bg-emerald-500/20 px-2.5 py-1 text-emerald-500 border border-emerald-500/30 hover:bg-emerald-500/30 font-semibold"
-                >
-                  Restablecer Filtros
-                </button>
-              )}
-            </div>
-
-            <BetsTable
-              bets={filteredBets}
-              filters={filters}
-              onSortChange={handleSortChange}
-              onAnalyzeBet={(bet) => setAnalyzingBet(bet)}
-              onPlaceBet={handlePlaceBet}
-              onToggleParlayLeg={handleToggleParlayLeg}
-              isBetInParlay={(id) => parlayBets.some((b) => b.id === id)}
-              isPaperTrading={bankroll?.isPaperTrading ?? true}
-              onResetFilters={handleResetFilters}
-              theme={theme}
-              currency={currency}
-            />
-          </div>
         )}
       </main>
 
@@ -867,19 +984,9 @@ export default function App() {
           : 'bg-white/95 border-slate-200 text-slate-700 shadow-lg'
       }`}>
         <button
-          onClick={() => setActiveView('MATCHES')}
+          onClick={() => setActiveView('MAIN')}
           className={`flex flex-col items-center py-1 px-1.5 rounded-lg transition ${
-            activeView === 'MATCHES' ? 'text-emerald-500 font-bold' : ''
-          }`}
-        >
-          <span>Partidos</span>
-          <span className="text-[9px] opacity-70">({games.length})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveView('ALL')}
-          className={`flex flex-col items-center py-1 px-1.5 rounded-lg transition ${
-            activeView === 'ALL' ? 'text-emerald-500 font-bold' : ''
+            activeView === 'MAIN' ? 'text-emerald-500 font-bold' : ''
           }`}
         >
           <span>Principal</span>
@@ -887,21 +994,31 @@ export default function App() {
         </button>
 
         <button
-          onClick={() => setActiveView('BETS')}
+          onClick={() => setActiveView('TOP_MARKETS')}
           className={`flex flex-col items-center py-1 px-1.5 rounded-lg transition ${
-            activeView === 'BETS' ? 'text-emerald-500 font-bold' : ''
+            activeView === 'TOP_MARKETS' ? 'text-emerald-500 font-bold' : ''
           }`}
         >
-          <span>Apuestas</span>
-          <span className="text-[9px] opacity-70">({filteredBets.length})</span>
+          <span>Top Mercados</span>
+          <span className="text-[9px] opacity-70">Acierto</span>
         </button>
 
         <button
-          onClick={() => setShowAuditModal(true)}
-          className="flex flex-col items-center py-1 px-1.5 rounded-lg transition"
+          onClick={() => setActiveView('HISTORY')}
+          className={`flex flex-col items-center py-1 px-1.5 rounded-lg transition ${
+            activeView === 'HISTORY' ? 'text-emerald-500 font-bold' : ''
+          }`}
         >
           <span>Historial</span>
-          <span className="text-[9px] opacity-70">Auditoría</span>
+          <span className="text-[9px] opacity-70">({auditLogs.length})</span>
+        </button>
+
+        <button
+          onClick={() => setShowSettingsModal(true)}
+          className="flex flex-col items-center py-1 px-1.5 rounded-lg text-emerald-400 transition"
+        >
+          <span>⚙️ Ajustes</span>
+          <span className="text-[9px] opacity-70">Bankroll</span>
         </button>
 
         <button
@@ -910,23 +1027,6 @@ export default function App() {
         >
           <span>☁️ Nube</span>
           <span className="text-[9px] opacity-70">Firebase</span>
-        </button>
-
-        <button
-          onClick={toggleCurrency}
-          className="flex flex-col items-center py-1 px-1.5 rounded-lg text-emerald-500 font-mono transition"
-          title={`Moneda actual: ${currency}. Toca para cambiar a ${currency === 'USD' ? 'COP' : 'USD'}.`}
-        >
-          <span className="font-bold">{currency}</span>
-          <span className="text-[9px] opacity-70">Moneda</span>
-        </button>
-
-        <button
-          onClick={toggleTheme}
-          className="flex flex-col items-center py-1 px-1.5 rounded-lg text-amber-500 transition"
-        >
-          <span>{theme === 'dark' ? '☀️' : '🌙'}</span>
-          <span className="text-[9px] opacity-70">Tema</span>
         </button>
       </nav>
 
@@ -948,20 +1048,6 @@ export default function App() {
           bet={analyzingBet}
           onClose={() => setAnalyzingBet(null)}
           onPlaceBet={handlePlaceBet}
-          theme={theme}
-          currency={currency}
-        />
-      )}
-
-      {/* Audit & Settlement Modal */}
-      {showAuditModal && (
-        <HistoricalAuditModal
-          logs={auditLogs}
-          marketPerformance={marketPerformance}
-          clvSummary={clvSummary}
-          onClose={() => setShowAuditModal(false)}
-          onSettleBet={handleSettleBet}
-          onResetHistory={handleResetAuditHistory}
           theme={theme}
           currency={currency}
         />
@@ -1002,7 +1088,7 @@ export default function App() {
           bankroll={bankroll}
           onUpdateBankroll={handleUpdateBankroll}
           modelState={modelState}
-          onUpdateModelState={setModelState}
+          onUpdateModelState={setBaseModelState}
           auditLogs={auditLogs}
           onUpdateAuditLogs={setAuditLogs}
           onShowToast={showToast}

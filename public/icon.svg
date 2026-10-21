@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#090d16" />
+      <stop offset="100%" stop-color="#064e3b" />
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#10b981" />
+      <stop offset="100%" stop-color="#06b6d4" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <circle cx="256" cy="256" r="164" fill="none" stroke="url(#accent)" stroke-width="24" />
+  <path d="M92 256 H420" stroke="url(#accent)" stroke-width="18" stroke-linecap="round" />
+  <path d="M256 92 V420" stroke="url(#accent)" stroke-width="18" stroke-linecap="round" />
+  <path d="M140 140 C200 200, 200 312, 140 372" fill="none" stroke="url(#accent)" stroke-width="18" stroke-linecap="round" />
+  <path d="M372 140 C312 200, 312 312, 372 372" fill="none" stroke="url(#accent)" stroke-width="18" stroke-linecap="round" />
+  <rect x="156" y="216" width="200" height="80" rx="20" fill="#090d16" stroke="#10b981" stroke-width="8" />
+  <text x="256" y="269" font-family="monospace, sans-serif" font-weight="900" font-size="44" fill="#10b981" text-anchor="middle">+EV</text>
+</svg>

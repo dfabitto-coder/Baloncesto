@@ -20,7 +20,7 @@ interface HistoricalAuditModalProps {
   logs: BetAuditLog[];
   marketPerformance: Record<MarketType, { bets: number; wins: number; winRate: number; profit: number; roi: number }>;
   clvSummary: { avgClvPct: number; positiveClvCount: number; totalTracked: number };
-  onClose: () => void;
+  onClose?: () => void;
   onSettleBet: (betId: string, status: 'WIN' | 'LOSS' | 'PUSH', score: string, closingOdds?: number) => void;
   onResetHistory?: () => void;
   theme?: 'dark' | 'light';
@@ -31,7 +31,6 @@ export const HistoricalAuditModal: React.FC<HistoricalAuditModalProps> = ({
   logs,
   marketPerformance,
   clvSummary,
-  onClose,
   onSettleBet,
   onResetHistory,
   theme = 'dark',
@@ -60,64 +59,53 @@ export const HistoricalAuditModal: React.FC<HistoricalAuditModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-2 sm:p-4 backdrop-blur-sm animate-in fade-in duration-150">
-      <div className={`w-full max-w-4xl rounded-2xl border shadow-2xl overflow-hidden flex flex-col max-h-[94vh] transition-colors ${
+    <div className={`w-full rounded-2xl border shadow-sm overflow-hidden flex flex-col transition-colors ${
+      isDark
+        ? 'border-zinc-800 bg-zinc-900/90 text-zinc-100'
+        : 'border-slate-200 bg-white text-slate-900'
+    }`}>
+      {/* Header */}
+      <div className={`flex items-center justify-between border-b px-4 py-3 sm:px-6 sm:py-4 transition-colors ${
         isDark
-          ? 'border-zinc-700 bg-zinc-900 text-zinc-100'
-          : 'border-slate-200 bg-white text-slate-900'
+          ? 'border-zinc-800 bg-zinc-950/90 text-white'
+          : 'border-slate-200 bg-slate-50 text-slate-900'
       }`}>
-        {/* Header */}
-        <div className={`flex items-center justify-between border-b px-4 py-3 sm:px-6 sm:py-4 transition-colors ${
-          isDark
-            ? 'border-zinc-800 bg-zinc-950/90 text-white'
-            : 'border-slate-200 bg-slate-50 text-slate-900'
-        }`}>
-          <div className="flex items-center space-x-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-500/20 text-blue-500 border border-blue-500/30">
-              <History className="h-4.5 w-4.5" />
-            </div>
-            <div>
-              <div className="flex items-center space-x-2">
-                <h2 className="text-sm sm:text-base font-bold">
-                  Rendimiento Histórico & Auditoría
-                </h2>
-                <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
-                  isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-300' : 'bg-slate-200 border-slate-300 text-slate-700 font-bold'
-                }`}>
-                  Moneda: {currency}
-                </span>
-              </div>
-              <p className={`text-[11px] ${isDark ? 'text-zinc-400' : 'text-slate-500'}`}>
-                Registro verificable de apuestas pasadas, P&L y CLV (Closing Line Value)
-              </p>
-            </div>
+        <div className="flex items-center space-x-2.5">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-500/20 text-blue-500 border border-blue-500/30">
+            <History className="h-4.5 w-4.5" />
           </div>
-
-          <div className="flex items-center space-x-2">
-            {/* Reset History Trigger */}
-            {onResetHistory && (
-              <button
-                onClick={() => setShowConfirmReset(true)}
-                className="flex items-center space-x-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-xs font-semibold text-rose-500 hover:bg-rose-500/20 transition"
-                title="Restablecer historial de apuestas a cero"
-              >
-                <RotateCcw className="h-3 w-3" />
-                <span className="hidden sm:inline">Restablecer Historial</span>
-                <span className="sm:hidden">Reset</span>
-              </button>
-            )}
-
-            <button
-              onClick={onClose}
-              aria-label="Cerrar modal"
-              className={`rounded-lg p-1.5 transition ${
-                isDark ? 'text-zinc-400 hover:bg-zinc-800 hover:text-white' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'
-              }`}
-            >
-              <X className="h-5 w-5" />
-            </button>
+          <div>
+            <div className="flex items-center space-x-2">
+              <h2 className="text-sm sm:text-base font-bold">
+                Historial de Apuestas & Auditoría Cuantitativa
+              </h2>
+              <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-300' : 'bg-slate-200 border-slate-300 text-slate-700 font-bold'
+              }`}>
+                Moneda: {currency}
+              </span>
+            </div>
+            <p className={`text-[11px] ${isDark ? 'text-zinc-400' : 'text-slate-500'}`}>
+              Registro verificable de apuestas pasadas, evaluaciones de todos los mercados, P&L y CLV (Closing Line Value)
+            </p>
           </div>
         </div>
+
+        <div className="flex items-center space-x-2">
+          {/* Reset History Trigger */}
+          {onResetHistory && (
+            <button
+              onClick={() => setShowConfirmReset(true)}
+              className="flex items-center space-x-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-500 hover:bg-rose-500/20 transition cursor-pointer"
+              title="Restablecer historial de apuestas a cero"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Restablecer Historial</span>
+              <span className="sm:hidden">Reset</span>
+            </button>
+          )}
+        </div>
+      </div>
 
         {/* Confirmation Banner for Reset History */}
         {showConfirmReset && (
@@ -443,35 +431,7 @@ export const HistoricalAuditModal: React.FC<HistoricalAuditModalProps> = ({
             </div>
           )}
         </div>
-
-        {/* Footer */}
-        <div className={`border-t px-4 sm:px-6 py-3 flex items-center justify-between transition-colors ${
-          isDark ? 'border-zinc-800 bg-zinc-950' : 'border-slate-200 bg-slate-50'
-        }`}>
-          {onResetHistory ? (
-            <button
-              onClick={() => setShowConfirmReset(true)}
-              className="text-xs text-rose-500 hover:underline flex items-center space-x-1 font-semibold"
-            >
-              <RotateCcw className="h-3 w-3" />
-              <span>Restablecer Historial</span>
-            </button>
-          ) : (
-            <div></div>
-          )}
-
-          <button
-            onClick={onClose}
-            className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition ${
-              isDark
-                ? 'bg-zinc-800 text-white hover:bg-zinc-700'
-                : 'bg-slate-200 text-slate-800 hover:bg-slate-300'
-            }`}
-          >
-            Cerrar
-          </button>
-        </div>
-      </div>
     </div>
   );
 };
+

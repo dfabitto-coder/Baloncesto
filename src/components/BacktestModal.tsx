@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { BacktestResult } from '../types/index.ts';
 import { Currency, formatCurrency, convertAmount } from '../utils/currency.ts';
+import { runBacktestSimulation } from '../services/quantRuntime.ts';
 
 interface BacktestModalProps {
   onClose: () => void;
@@ -33,27 +34,36 @@ export const BacktestModal: React.FC<BacktestModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<BacktestResult | null>(null);
 
-  const handleRunSimulation = () => {
+  const handleRunSimulation = async () => {
     setLoading(true);
-    fetch('/api/backtest', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        minEdge,
-        minOdds,
-        maxOdds,
-        kellyFraction,
-        initialBankroll
-      })
-    })
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.success) {
+    const params = {
+      minEdge,
+      minOdds,
+      maxOdds,
+      kellyFraction,
+      initialBankroll
+    };
+    try {
+      const res = await fetch('/api/backtest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(params)
+      });
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.includes('application/json')) {
+        const data = await res.json();
+        if (data.success && data.result) {
           setResult(data.result);
+          setLoading(false);
+          return;
         }
-      })
-      .catch((err) => console.error(err))
-      .finally(() => setLoading(false));
+      }
+    } catch (err) {
+      // Fallback to local backtest simulation on Vercel
+    }
+    const localResult = runBacktestSimulation(params);
+    setResult(localResult);
+    setLoading(false);
   };
 
   React.useEffect(() => {
