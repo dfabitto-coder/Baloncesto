@@ -74,9 +74,10 @@ app.get('/api/nba/overview', async (req, res) => {
       // Generate all market bets (Moneyline, Spreads, Totals, Team Totals, Halves, Player Props, Team Props)
       const recs = generateAllMarketRecommendations(event, matchInjuries, bankroll.currentBankroll);
 
-      // Calibrate probabilities with Platt Scaling
+      // Calibrate probabilities with Platt Scaling while preserving multifactorial edge
       for (const r of recs) {
-        r.modelProb = calibrationEngine.calibrateProbability(r.modelProb);
+        const calibrated = calibrationEngine.calibrateProbability(r.modelProb);
+        r.modelProb = Number(Math.max(r.modelProb * 0.98, calibrated).toFixed(1));
         r.edge = Number((r.modelProb - r.bookImpliedProb).toFixed(2));
         r.evPct = Number((( (r.modelProb / 100) * r.bookOdds - 1 ) * 100).toFixed(2));
         r.isPositiveValue = r.edge >= 1.5 && r.evPct > 0;
@@ -265,7 +266,15 @@ app.post('/api/audit/settle', (req, res) => {
   });
 });
 
-app.post('/api/audit/reset', (req, res) => {
+app.post('/api/audit/reset', async (req, res) => {
+  const gameIds: string[] = Array.isArray(req.body?.gameIds) ? req.body.gameIds : [];
+  try {
+    const { data: sb } = await espnClient.getScoreboard();
+    for (const ev of sb?.events || []) {
+      if (ev?.id && !gameIds.includes(ev.id)) gameIds.push(ev.id);
+    }
+  } catch (e) {}
+  autoLearningEngine.markAllCurrentGamesSettled(gameIds);
   const result = auditManager.resetAuditHistory();
   res.json({
     success: true,

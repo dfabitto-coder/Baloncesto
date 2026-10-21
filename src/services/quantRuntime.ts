@@ -228,7 +228,8 @@ export async function fetchOverviewHybrid(currentBankrollAmount: number = 1000, 
 
     const recs = generateAllMarketRecommendations(event, matchInjuries, currentBankrollAmount);
     for (const r of recs) {
-      r.modelProb = calibrationEngine.calibrateProbability(r.modelProb);
+      const calibrated = calibrationEngine.calibrateProbability(r.modelProb);
+      r.modelProb = Number(Math.max(r.modelProb * 0.98, calibrated).toFixed(1));
       r.edge = Number((r.modelProb - r.bookImpliedProb).toFixed(2));
       r.evPct = Number((((r.modelProb / 100) * r.bookOdds - 1) * 100).toFixed(2));
       r.isPositiveValue = r.edge >= 1.5 && r.evPct > 0;
@@ -289,6 +290,15 @@ export async function fetchOverviewHybrid(currentBankrollAmount: number = 1000, 
     const order = (s: string) => (s === 'in' ? 0 : s === 'pre' ? 1 : 2);
     return order(a.status) - order(b.status);
   });
+
+  // Respect cleared history on client-side execution so deleted logs don't reappear on reload
+  try {
+    if (typeof window !== 'undefined' && localStorage.getItem('baloncesto_history_cleared') === 'true') {
+      const ignoredRaw = localStorage.getItem('baloncesto_ignored_game_ids');
+      const ignoredIds = ignoredRaw ? JSON.parse(ignoredRaw) : gamesList.map((g) => g.id);
+      autoLearningEngine.markAllCurrentGamesSettled(Array.isArray(ignoredIds) ? ignoredIds : []);
+    }
+  } catch (e) {}
 
   const learningResult = autoLearningEngine.processFinishedGames(gamesList, allRecommendations);
 

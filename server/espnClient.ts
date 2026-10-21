@@ -216,10 +216,14 @@ class EspnDataService {
           logo: `https://a.espncdn.com/i/teamlogos/nba/500/${m.away.toLowerCase()}.png`
         };
 
+        const eventDateIso = new Date(
+          Date.now() + ((m as any).offsetMinutesFromNow ?? 120) * 60 * 1000
+        ).toISOString();
+
         return {
           id: m.id,
           name: `${awayTeamData.displayName} at ${homeTeamData.displayName}`,
-          date: new Date().toISOString(),
+          date: eventDateIso,
           status: {
             type: {
               name: m.status === 'in' ? 'STATUS_IN_PROGRESS' : m.status === 'final' ? 'STATUS_FINAL' : 'STATUS_SCHEDULED',
@@ -235,7 +239,7 @@ class EspnDataService {
           competitions: [
             {
               id: m.id,
-              date: new Date().toISOString(),
+              date: eventDateIso,
               venue: { fullName: m.venue },
               competitors: [
                 {

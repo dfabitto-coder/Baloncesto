@@ -24,8 +24,8 @@ interface HeaderProps {
   onRefresh: () => void;
   lastUpdated: string;
   bankroll: BankrollState | null;
-  activeView: 'MAIN' | 'TOP_MARKETS' | 'HISTORY';
-  onChangeView: (view: 'MAIN' | 'TOP_MARKETS' | 'HISTORY') => void;
+  activeView: 'MAIN' | 'TOP_5' | 'TOP_MARKETS' | 'HISTORY';
+  onChangeView: (view: 'MAIN' | 'TOP_5' | 'TOP_MARKETS' | 'HISTORY') => void;
   gamesCount: number;
   liveGamesCount: number;
   picksCount: number;
@@ -189,7 +189,7 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         </div>
 
-        {/* Second Row: All Navigation Tabs (Principal, Top Mercados, Historial) + Utility Buttons (Ajustes, Backtest, Nube) in ONE Top Bar */}
+        {/* Second Row: All Navigation Tabs (Principal, Top 5 Semáforo, Top Mercados, Historial) + Utility Buttons in ONE Top Bar */}
         <div
           className={`flex items-center justify-between gap-1.5 overflow-x-auto no-scrollbar pt-1.5 border-t ${
             isDark ? 'border-zinc-800/70' : 'border-slate-200/80'
@@ -212,6 +212,25 @@ export const Header: React.FC<HeaderProps> = ({
               <span className="hidden md:inline text-[10px] opacity-85 font-mono">
                 ({gamesCount} Partidos • {picksCount} Picks)
               </span>
+            </button>
+
+            <button
+              onClick={() => onChangeView('TOP_5')}
+              className={`flex items-center space-x-1.5 rounded-lg px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold transition whitespace-nowrap cursor-pointer ${
+                activeView === 'TOP_5'
+                  ? 'bg-emerald-600 text-white font-bold shadow-sm'
+                  : isDark
+                  ? 'bg-zinc-900 text-zinc-300 hover:text-white border border-zinc-800'
+                  : 'bg-slate-100 text-slate-700 hover:text-slate-900 border border-slate-200'
+              }`}
+              title="Top 5 Predicciones de Mejor a Peor (Semáforo)"
+            >
+              <span className="flex items-center space-x-0.5">
+                <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                <span className="h-2 w-2 rounded-full bg-amber-400" />
+                <span className="h-2 w-2 rounded-full bg-rose-400" />
+              </span>
+              <span>Top 5 Semáforo</span>
             </button>
 
             <button

@@ -46,6 +46,7 @@ export interface BetRecommendation {
   edge: number; // Percentage points (e.g. +12.12)
   evPct: number; // Expected Value %
   isPositiveValue: boolean;
+  kellyStakePct?: number;
   kellyFraction: number; // 25% fractional Kelly (0.00 to 0.10 max)
   suggestedStake: number; // In USD based on bankroll
   confidenceScore: number; // 0 to 100
@@ -63,6 +64,7 @@ export interface BetRecommendation {
     awayOffRating: number;
     awayDefRating: number;
     injuryShiftPts: number;
+    keyInjuries?: InjuryReport[];
     // IDEA 1: Rolling Momentum & Schedule Fatigue
     homeL5NetRating?: number;
     awayL5NetRating?: number;
@@ -77,7 +79,8 @@ export interface BetRecommendation {
     bet365: number;
     draftkings: number;
     fanduel: number;
-    bestBook: 'Pinnacle' | 'Bet365' | 'DraftKings' | 'FanDuel';
+    betmgm?: number;
+    bestBook: 'Pinnacle' | 'Bet365' | 'DraftKings' | 'FanDuel' | 'BetMGM';
     bestOdds: number;
     extraEvPct: number;
   };

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowUpDown,
   ArrowUp,
@@ -6,6 +6,7 @@ import {
   Calculator,
   ChevronDown,
   ChevronUp,
+  Clock,
   Info,
   PlusCircle,
   TrendingUp,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import { BetRecommendation, FilterSettings } from '../types/index.ts';
 import { Currency, formatCurrency, formatStake } from '../utils/currency.ts';
+import { getColombiaGameTimeInfo } from '../utils/colombiaTime.ts';
 
 interface BetsTableProps {
   bets: BetRecommendation[];
@@ -47,6 +49,13 @@ export const BetsTable: React.FC<BetsTableProps> = ({
 }) => {
   const isDark = theme === 'dark';
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
+  const [, setTick] = useState(0);
+
+  // Refresh countdowns every 30 seconds
+  useEffect(() => {
+    const timer = setInterval(() => setTick((t) => t + 1), 30000);
+    return () => clearInterval(timer);
+  }, []);
 
   const toggleRow = (id: string) => {
     setExpandedRowId(expandedRowId === id ? null : id);
@@ -91,8 +100,15 @@ export const BetsTable: React.FC<BetsTableProps> = ({
           </div>
         ) : (
           bets.map((bet) => {
-            const isPositiveEdge = bet.edge >= 2.0;
+            const isPositiveEdge = bet.edge >= 1.5;
             const isExpanded = expandedRowId === bet.id;
+            const timeInfo = getColombiaGameTimeInfo(
+              bet.gameDate,
+              bet.status,
+              bet.gameId,
+              bet.period,
+              bet.clock
+            );
 
             return (
               <div
@@ -102,7 +118,7 @@ export const BetsTable: React.FC<BetsTableProps> = ({
                 }`}
               >
                 {/* Header: Matchup, Live/Date, L5 Streak & Market */}
-                <div className="flex items-center justify-between mb-2">
+                <div className="flex items-center justify-between mb-1.5">
                   <div className="flex items-center space-x-1.5 font-bold text-xs">
                     {bet.awayTeam?.logo && (
                       <img src={bet.awayTeam.logo} alt="" className="h-4 w-4 object-contain" />
@@ -131,6 +147,29 @@ export const BetsTable: React.FC<BetsTableProps> = ({
                     isDark ? 'bg-zinc-800 text-zinc-300' : 'bg-slate-100 text-slate-700'
                   }`}>
                     {bet.marketLabel}
+                  </span>
+                </div>
+
+                {/* Hora Colombia (America/Bogota) & Cuenta Regresiva */}
+                <div className={`mb-2 flex flex-wrap items-center justify-between gap-1.5 rounded-lg border px-2.5 py-1 text-[10px] ${
+                  timeInfo.state === 'live'
+                    ? 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+                    : isDark
+                    ? 'border-zinc-800 bg-zinc-950/60 text-zinc-300'
+                    : 'border-slate-200 bg-slate-50 text-slate-700'
+                }`}>
+                  <span className="flex items-center font-medium">
+                    <Clock className="h-3 w-3 mr-1 text-emerald-400 shrink-0" />
+                    <span>🇨🇴 Inicio: <strong>{timeInfo.dateLabelCol}, {timeInfo.startTimeCol}</strong></span>
+                  </span>
+                  <span className={`font-mono font-bold px-1.5 py-0.5 rounded ${
+                    timeInfo.state === 'live'
+                      ? 'bg-rose-500/20 text-rose-400 animate-pulse'
+                      : timeInfo.state === 'upcoming'
+                      ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
+                      : 'bg-zinc-800 text-zinc-400'
+                  }`}>
+                    ⏳ {timeInfo.countdownText}
                   </span>
                 </div>
 
@@ -396,8 +435,15 @@ export const BetsTable: React.FC<BetsTableProps> = ({
               </tr>
             ) : (
               bets.map((bet) => {
-                const isPositiveEdge = bet.edge >= 2.0;
+                const isPositiveEdge = bet.edge >= 1.5;
                 const isExpanded = expandedRowId === bet.id;
+                const timeInfo = getColombiaGameTimeInfo(
+                  bet.gameDate,
+                  bet.status,
+                  bet.gameId,
+                  bet.period,
+                  bet.clock
+                );
 
                 return (
                   <React.Fragment key={bet.id}>
@@ -406,7 +452,7 @@ export const BetsTable: React.FC<BetsTableProps> = ({
                         ? isExpanded ? 'bg-zinc-800/40' : 'hover:bg-zinc-800/30'
                         : isExpanded ? 'bg-slate-100' : 'hover:bg-slate-50'
                     }`}>
-                      {/* Game */}
+                      {/* Game & Hora Colombia + Countdown */}
                       <td className="py-3 pl-4 pr-3">
                         <div className="flex items-center space-x-1.5 font-bold">
                           {bet.awayTeam?.logo && (
@@ -419,8 +465,24 @@ export const BetsTable: React.FC<BetsTableProps> = ({
                           )}
                           <span>{bet.homeTeam?.abbrev}</span>
                         </div>
+                        {/* Hora Colombia y Horas que faltan */}
+                        <div className="flex flex-wrap items-center gap-1 mt-1">
+                          <span className={`text-[10px] font-medium flex items-center ${isDark ? 'text-zinc-300' : 'text-slate-700'}`}>
+                            <Clock className="h-2.5 w-2.5 mr-1 text-emerald-400 shrink-0" />
+                            🇨🇴 {timeInfo.dateLabelCol}, <strong>{timeInfo.startTimeCol}</strong>
+                          </span>
+                          <span className={`text-[9px] font-mono font-bold px-1.5 py-0.2 rounded ${
+                            timeInfo.state === 'live'
+                              ? 'bg-rose-500/20 text-rose-400 animate-pulse'
+                              : timeInfo.state === 'upcoming'
+                              ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
+                              : 'bg-zinc-800 text-zinc-400'
+                          }`}>
+                            ⏳ {timeInfo.countdownText}
+                          </span>
+                        </div>
                         {/* IDEA 1: L5 Momentum & Schedule Strain */}
-                        <div className="flex items-center space-x-1 mt-0.5">
+                        <div className="flex items-center space-x-1 mt-1">
                           {bet.factors.homeFormStreak && (
                             <span className="text-[9px] font-mono text-amber-400 bg-amber-400/10 px-1 py-0.2 rounded">
                               {bet.factors.homeFormStreak.split(' ')[0]}
@@ -431,9 +493,9 @@ export const BetsTable: React.FC<BetsTableProps> = ({
                               🏔️ Altitud
                             </span>
                           ) : null}
-                          <span className="text-[10px] text-zinc-500 font-mono">
-                            {bet.factors.homeB2B ? 'B2B' : 'Hoy'}
-                          </span>
+                          {bet.factors.homeB2B && (
+                            <span className="text-[9px] text-rose-400 font-mono">B2B</span>
+                          )}
                         </div>
                       </td>
 

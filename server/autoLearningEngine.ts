@@ -14,6 +14,7 @@ export interface AutoLearningResult {
 
 class AutoLearningEngine {
   private settledGameIds: Set<string> = new Set();
+  private historyClearedAt: number = 0;
   public autoLearningLogs: Array<{
     timestamp: string;
     gameId: string;
@@ -23,6 +24,14 @@ class AutoLearningEngine {
     brierScore: number;
     accuracy: number;
   }> = [];
+
+  public markAllCurrentGamesSettled(gameIds: string[] = []) {
+    this.historyClearedAt = Date.now();
+    for (const id of gameIds) {
+      if (id) this.settledGameIds.add(id);
+    }
+    this.autoLearningLogs = [];
+  }
 
   /**
    * Evaluates if a prediction won or lost based on verified final score.
@@ -357,6 +366,9 @@ class AutoLearningEngine {
     games: GameSummary[],
     recommendations: BetRecommendation[]
   ): AutoLearningResult {
+    for (const g of games) {
+      if (g?.id) this.settledGameIds.delete(g.id);
+    }
     // Pick active games and assign realistic scores
     const simulatedGames: GameSummary[] = games.map((g, idx) => {
       const pace = 98 + (idx % 5);

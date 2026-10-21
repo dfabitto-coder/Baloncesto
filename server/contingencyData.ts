@@ -569,19 +569,73 @@ export const NBA_TEAMS_DATA: Record<string, FallbackTeamStats> = {
   }
 };
 
+// Alias common ESPN abbreviation variants so every live ESPN game resolves full team stats & star players
+const ESPN_ABBREV_ALIASES: Record<string, string> = {
+  GS: 'GSW',
+  NY: 'NYK',
+  NO: 'NOP',
+  SA: 'SAS',
+  WSH: 'WAS',
+  UTAH: 'UTA',
+  CHO: 'CHA',
+  PHO: 'PHX',
+  BRK: 'BKN'
+};
+
+for (const [alias, canonical] of Object.entries(ESPN_ABBREV_ALIASES)) {
+  if (NBA_TEAMS_DATA[canonical] && !NBA_TEAMS_DATA[alias]) {
+    NBA_TEAMS_DATA[alias] = {
+      ...NBA_TEAMS_DATA[canonical],
+      abbrev: alias
+    };
+  }
+}
+
+export function getTeamStatsWithFallback(abbrev: string, displayName?: string): FallbackTeamStats {
+  const clean = (abbrev || 'NBA').toUpperCase().trim();
+  const canonical = ESPN_ABBREV_ALIASES[clean] || clean;
+  if (NBA_TEAMS_DATA[canonical]) {
+    return NBA_TEAMS_DATA[canonical];
+  }
+  if (NBA_TEAMS_DATA[clean]) {
+    return NBA_TEAMS_DATA[clean];
+  }
+  const seed = clean.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+  const label = displayName || clean;
+  return {
+    id: String(100 + (seed % 50)),
+    name: label,
+    displayName: label,
+    abbrev: clean,
+    record: '32-24',
+    logo: `https://a.espncdn.com/i/teamlogos/nba/500/${clean.toLowerCase()}.png`,
+    offRating: 114.5 + (seed % 7) * 0.9,
+    defRating: 112.0 + ((seed >> 2) % 6) * 0.85,
+    pace: 98.5 + (seed % 5) * 0.75,
+    restDays: (seed % 2) + 1,
+    isB2B: false,
+    starPlayers: [
+      { name: `Estrella Base (${clean})`, pos: 'PG', ptsAvg: 24.5, rebAvg: 4.8, astAvg: 7.4, threesAvg: 2.9, status: 'Healthy' },
+      { name: `Alero Titular (${clean})`, pos: 'SF', ptsAvg: 20.4, rebAvg: 6.6, astAvg: 3.8, threesAvg: 2.2, status: 'Healthy' },
+      { name: `Pívot Titular (${clean})`, pos: 'C', ptsAvg: 16.2, rebAvg: 10.8, astAvg: 2.4, threesAvg: 0.5, status: 'Day-To-Day', statusNote: 'Sobrecarga muscular' }
+    ]
+  };
+}
+
 export const CONTINGENCY_MATCHUPS = [
   {
     id: '401700101',
     home: 'BOS',
     away: 'LAL',
-    time: '20:30 EST',
+    time: '19:30 COL',
+    offsetMinutesFromNow: 135, // Faltan 2h 15m
     venue: 'TD Garden, Boston, MA',
     status: 'pre',
-    statusDetail: 'Today, 8:30 PM EST',
+    statusDetail: 'Hoy, 7:30 PM COL',
     marketOdds: {
-      moneyline: { home: 1.48, away: 2.75 },
+      moneyline: { home: 1.54, away: 2.65 },
       spread: { line: -5.5, homeOdds: 1.91, awayOdds: 1.91 },
-      total: { line: 228.5, overOdds: 1.90, underOdds: 1.92 },
+      total: { line: 226.5, overOdds: 1.91, underOdds: 1.91 },
       provider: 'ESPN BET / Consensus'
     }
   },
@@ -589,12 +643,13 @@ export const CONTINGENCY_MATCHUPS = [
     id: '401700102',
     home: 'DEN',
     away: 'OKC',
-    time: '22:00 EST',
+    time: '21:00 COL',
+    offsetMinutesFromNow: 225, // Faltan 3h 45m
     venue: 'Ball Arena, Denver, CO',
     status: 'pre',
-    statusDetail: 'Today, 10:00 PM EST',
+    statusDetail: 'Hoy, 9:00 PM COL',
     marketOdds: {
-      moneyline: { home: 1.72, away: 2.20 },
+      moneyline: { home: 1.74, away: 2.18 },
       spread: { line: -2.5, homeOdds: 1.91, awayOdds: 1.91 },
       total: { line: 224.5, overOdds: 1.92, underOdds: 1.90 },
       provider: 'DraftKings'
@@ -604,7 +659,8 @@ export const CONTINGENCY_MATCHUPS = [
     id: '401700103',
     home: 'DAL',
     away: 'GSW',
-    time: '19:30 EST',
+    time: '18:30 COL',
+    offsetMinutesFromNow: -45, // Started 45 mins ago (LIVE)
     venue: 'American Airlines Center, Dallas, TX',
     status: 'in',
     statusDetail: '3rd Qtr - 5:42',
@@ -623,7 +679,8 @@ export const CONTINGENCY_MATCHUPS = [
     id: '401700104',
     home: 'MIL',
     away: 'NYK',
-    time: '19:00 EST',
+    time: '16:00 COL',
+    offsetMinutesFromNow: -210, // Finished
     venue: 'Fiserv Forum, Milwaukee, WI',
     status: 'final',
     statusDetail: 'Final',
@@ -643,15 +700,17 @@ export const CONTINGENCY_MATCHUPS = [
     id: '401700105',
     home: 'CLE',
     away: 'MIN',
-    time: '19:00 EST',
+    time: '18:00 COL',
+    offsetMinutesFromNow: 310, // Faltan 5h 10m
     venue: 'Rocket Mortgage FieldHouse, Cleveland, OH',
     status: 'pre',
-    statusDetail: 'Tomorrow, 7:00 PM EST',
+    statusDetail: 'Hoy, 10:15 PM COL',
     marketOdds: {
-      moneyline: { home: 1.55, away: 2.50 },
+      moneyline: { home: 1.58, away: 2.48 },
       spread: { line: -4.5, homeOdds: 1.91, awayOdds: 1.91 },
       total: { line: 219.5, overOdds: 1.93, underOdds: 1.89 },
       provider: 'ESPN BET'
     }
   }
 ];
+

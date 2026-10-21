@@ -36,6 +36,9 @@ import {
   TopMarketsTab
 } from './components/TopMarketsTab.tsx';
 import {
+  Top5SemaforoTab
+} from './components/Top5SemaforoTab.tsx';
+import {
   BankrollState,
   BetAuditLog,
   BetRecommendation,
@@ -46,6 +49,7 @@ import {
   ModelCalibrationState
 } from './types/index.ts';
 import { Currency } from './utils/currency.ts';
+import { getColombiaGameTimeInfo } from './utils/colombiaTime.ts';
 import {
   auth,
   getUserSettingsFromCloud,
@@ -69,7 +73,7 @@ import {
 const DEFAULT_FILTERS: FilterSettings = {
   mode: 'VALUE',
   minEdge: 1.5,
-  minProb: 60.0,
+  minProb: 58.0,
   minOdds: 1.15,
   maxOdds: 5.50,
   selectedMarkets: [
@@ -85,6 +89,8 @@ const DEFAULT_FILTERS: FilterSettings = {
   excludedTeams: [],
   minConfidence: 45,
   onlyInjuryGames: false,
+  onlySharpMoney: false,
+  preferredBookmaker: 'ALL',
   dateFilter: 'all',
   searchQuery: '',
   sortField: 'edge',
@@ -107,10 +113,10 @@ const DEFAULT_PRESETS: FilterPreset[] = [
   },
   {
     id: 'preset-high-prob',
-    name: 'Alta Certeza (>68% Win Prob)',
+    name: 'Alta Certeza (>65% Win Prob)',
     mode: 'HIGH_PROB',
     settings: {
-      minProb: 68.0,
+      minProb: 65.0,
       minOdds: 1.20,
       maxOdds: 2.30,
       minConfidence: 60,
@@ -120,10 +126,10 @@ const DEFAULT_PRESETS: FilterPreset[] = [
   },
   {
     id: 'preset-props',
-    name: 'Player Props (+5% Edge)',
+    name: 'Player Props (+4% Edge)',
     mode: 'VALUE',
     settings: {
-      minEdge: 5.0,
+      minEdge: 4.0,
       minOdds: 1.50,
       maxOdds: 3.50,
       selectedMarkets: ['PLAYER_PROPS']
@@ -160,10 +166,17 @@ export default function App() {
 
   const [auditLogs, setAuditLogs] = useState<BetAuditLog[]>(() => {
     try {
+      const isCleared = localStorage.getItem('baloncesto_history_cleared') === 'true';
       const saved = localStorage.getItem('baloncesto_audit_logs');
-      if (saved) {
+      if (saved !== null) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) {
+          return parsed;
+        }
+      }
+      if (isCleared) {
+        auditManager.resetAuditHistory();
+        return [];
       }
     } catch (e) {}
     return auditManager.getAuditLogs();
@@ -199,7 +212,19 @@ export default function App() {
   const [filters, setFilters] = useState<FilterSettings>(() => {
     try {
       const saved = localStorage.getItem('baloncesto_filters');
-      if (saved) return JSON.parse(saved);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') {
+          return {
+            ...DEFAULT_FILTERS,
+            ...parsed,
+            selectedMarkets:
+              Array.isArray(parsed.selectedMarkets) && parsed.selectedMarkets.length > 0
+                ? parsed.selectedMarkets
+                : DEFAULT_FILTERS.selectedMarkets
+          };
+        }
+      }
     } catch (e) {}
     return DEFAULT_FILTERS;
   });
@@ -214,7 +239,7 @@ export default function App() {
 
   // Selected Game Filter (when user clicks a match card in the carousel)
   const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
-  const [activeView, setActiveView] = useState<'MAIN' | 'TOP_MARKETS' | 'HISTORY'>('MAIN');
+  const [activeView, setActiveView] = useState<'MAIN' | 'TOP_5' | 'TOP_MARKETS' | 'HISTORY'>('MAIN');
   const [isEvaluatingBoard, setIsEvaluatingBoard] = useState(false);
 
   // Theme State (Dark / Light)
@@ -335,14 +360,17 @@ export default function App() {
           setBaseModelState(cloudCalibration);
         }
 
-        // Restore user bets
-        const cloudBets = await getUserBetsFromCloud(uid);
-        if (cloudBets && cloudBets.length > 0) {
-          setAuditLogs((prev) => {
-            const cloudIds = new Set(cloudBets.map((b) => b.id));
-            const merged = [...cloudBets, ...prev.filter((p) => !cloudIds.has(p.id))];
-            return merged;
-          });
+        // Restore user bets only if user has not explicitly cleared history
+        const isHistoryCleared = localStorage.getItem('baloncesto_history_cleared') === 'true';
+        if (!isHistoryCleared) {
+          const cloudBets = await getUserBetsFromCloud(uid);
+          if (cloudBets && cloudBets.length > 0) {
+            setAuditLogs((prev) => {
+              const cloudIds = new Set(cloudBets.map((b) => b.id));
+              const merged = [...cloudBets, ...prev.filter((p) => !cloudIds.has(p.id))];
+              return merged;
+            });
+          }
         }
       } catch (err) {
         console.error('Error auto-syncing from Firebase:', err);
@@ -378,13 +406,25 @@ export default function App() {
         setLastUpdated(data.lastUpdated || new Date().toISOString());
         if (data.modelState) setBaseModelState(data.modelState);
 
-        // Merge any newly settled learning bets into auditLogs
+        // Merge any newly settled learning bets into auditLogs, respecting cleared history & ignored gameIds
         if (data.learningResult?.settledBets && data.learningResult.settledBets.length > 0) {
-          setAuditLogs((prev) => {
-            const existingIds = new Set(prev.map((l) => l.id));
-            const newItems = data.learningResult.settledBets.filter((b: BetAuditLog) => !existingIds.has(b.id));
-            return newItems.length > 0 ? [...newItems, ...prev] : prev;
-          });
+          const isCleared = localStorage.getItem('baloncesto_history_cleared') === 'true';
+          let ignoredIds: string[] = [];
+          try {
+            const rawIgnored = localStorage.getItem('baloncesto_ignored_game_ids');
+            if (rawIgnored) ignoredIds = JSON.parse(rawIgnored);
+          } catch (e) {}
+          const ignoredSet = new Set(ignoredIds);
+
+          if (!isCleared) {
+            setAuditLogs((prev) => {
+              const existingIds = new Set(prev.map((l) => l.id));
+              const newItems = data.learningResult.settledBets.filter(
+                (b: BetAuditLog) => !existingIds.has(b.id) && !ignoredSet.has(b.gameId)
+              );
+              return newItems.length > 0 ? [...newItems, ...prev] : prev;
+            });
+          }
         }
 
         if (data.learningResult?.recalibrated && firebaseUser && data.modelState) {
@@ -509,6 +549,7 @@ export default function App() {
     };
 
     try {
+      localStorage.removeItem('baloncesto_history_cleared');
       fetch('/api/bankroll/bet', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -573,6 +614,7 @@ export default function App() {
     };
 
     try {
+      localStorage.removeItem('baloncesto_history_cleared');
       fetch('/api/bankroll/bet', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -696,15 +738,23 @@ export default function App() {
     showToast('Bankroll base reiniciado a $1,000.');
   };
 
-  // Reset complete audit and historical bets handler
+  // Reset complete audit and historical bets handler (Persists permanently across reloads)
   const handleResetAuditHistory = async () => {
+    const currentGameIds = games.map((g) => g.id);
     setAuditLogs([]);
     try {
       localStorage.setItem('baloncesto_audit_logs', JSON.stringify([]));
+      localStorage.setItem('baloncesto_history_cleared', 'true');
+      localStorage.setItem('baloncesto_ignored_game_ids', JSON.stringify(currentGameIds));
     } catch (e) {}
 
     try {
-      fetch('/api/audit/reset', { method: 'POST' }).catch(() => {});
+      auditManager.resetAuditHistory();
+      fetch('/api/audit/reset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ gameIds: currentGameIds })
+      }).catch(() => {});
     } catch (e) {}
 
     if (firebaseUser) {
@@ -717,13 +767,14 @@ export default function App() {
         updatedAt: new Date().toISOString()
       });
     }
-    showToast('Historial de apuestas restablecido a cero.');
+    showToast('Historial de apuestas borrado permanentemente.');
   };
 
   // Evaluate all markets across all games on the current board (Hybrid Express / Browser for Vercel)
   const handleEvaluateAllBoard = async () => {
     setIsEvaluatingBoard(true);
     try {
+      localStorage.removeItem('baloncesto_history_cleared');
       const result = await evaluateAllBoardHybrid(games, recommendations, auditLogs);
       if (result.newLogs) {
         setAuditLogs(result.newLogs);
@@ -753,12 +804,11 @@ export default function App() {
         return false;
       }
 
-      // Mode filtering
+      // Mode filtering: VALUE (+EV) vs HIGH_PROB
       if (filters.mode === 'VALUE') {
         if (bet.edge < filters.minEdge) return false;
         if (bet.evPct <= 0) return false;
       } else {
-        // High Probability mode
         if (bet.modelProb < filters.minProb) return false;
       }
 
@@ -766,14 +816,36 @@ export default function App() {
       if (bet.bookOdds < filters.minOdds || bet.bookOdds > filters.maxOdds) return false;
 
       // Market selection
-      if (!filters.selectedMarkets.includes(bet.marketType)) return false;
+      if (
+        Array.isArray(filters.selectedMarkets) &&
+        filters.selectedMarkets.length > 0 &&
+        !filters.selectedMarkets.includes(bet.marketType)
+      ) {
+        return false;
+      }
 
-      // Confidence threshold
-      if (bet.confidenceScore < filters.minConfidence) return false;
+      // Confidence threshold (handles both 1-10 and 40-98 scales seamlessly)
+      const normalizedConf = bet.confidenceScore <= 10 ? bet.confidenceScore * 10 : bet.confidenceScore;
+      const targetMinConf = filters.minConfidence <= 10 ? filters.minConfidence * 10 : filters.minConfidence;
+      if (normalizedConf < targetMinConf) return false;
 
-      // Injury filter
+      // Date filter in Hora Colombia
+      if (filters.dateFilter && filters.dateFilter !== 'all' && filters.dateFilter !== 'week') {
+        const timeInfo = getColombiaGameTimeInfo(bet.gameDate, bet.status, bet.gameId);
+        if (filters.dateFilter === 'today' && timeInfo.dateLabelCol !== 'Hoy') {
+          return false;
+        }
+        if (filters.dateFilter === 'tomorrow' && timeInfo.dateLabelCol !== 'Mañana' && timeInfo.hoursRemaining < 10) {
+          return false;
+        }
+      }
+
+      // Injury filter (checks both bet.injuries and bet.factors.keyInjuries)
       if (filters.onlyInjuryGames) {
-        const hasOutOrGtd = bet.injuries && bet.injuries.some((i) => i.status === 'Out' || i.status === 'GTD');
+        const injs = bet.injuries && bet.injuries.length > 0 ? bet.injuries : bet.factors?.keyInjuries || [];
+        const hasOutOrGtd = injs.some(
+          (i) => i.status === 'Out' || i.status === 'GTD' || i.status === 'Day-To-Day'
+        );
         if (!hasOutOrGtd) return false;
       }
 
@@ -784,14 +856,19 @@ export default function App() {
 
       // IDEA 2: Preferred Bookmaker (Line Shopping)
       if (filters.preferredBookmaker && filters.preferredBookmaker !== 'ALL') {
-        if (bet.bookmakers && bet.bookmakers.bestBook !== filters.preferredBookmaker) {
+        const prefKey = filters.preferredBookmaker.toLowerCase() as keyof NonNullable<BetRecommendation['bookmakers']>;
+        const prefOdds = bet.bookmakers ? (bet.bookmakers[prefKey] as number | undefined) : undefined;
+        const isBestOrCompetitive =
+          bet.bookmakers?.bestBook === filters.preferredBookmaker ||
+          (typeof prefOdds === 'number' && prefOdds >= bet.bookOdds);
+        if (!isBestOrCompetitive) {
           return false;
         }
       }
 
       // Search query
-      if (filters.searchQuery.trim()) {
-        const q = filters.searchQuery.toLowerCase();
+      if (filters.searchQuery && filters.searchQuery.trim()) {
+        const q = filters.searchQuery.toLowerCase().trim();
         const matchSelection = bet.selection.toLowerCase().includes(q);
         const matchMarket = bet.marketLabel.toLowerCase().includes(q);
         const matchHome = bet.homeTeam?.name?.toLowerCase().includes(q) || bet.homeTeam?.abbrev?.toLowerCase().includes(q);
@@ -823,31 +900,13 @@ export default function App() {
     [games]
   );
 
-  // When switching back to MAIN tab, ensure predictions are immediately shown (never stuck on 0 filtered bets)
-  const handleChangeView = (view: 'MAIN' | 'TOP_MARKETS' | 'HISTORY') => {
+  // Switch navigation views cleanly without wiping user's valid filters
+  const handleChangeView = (view: 'MAIN' | 'TOP_5' | 'TOP_MARKETS' | 'HISTORY') => {
     if (view === 'MAIN') {
       setSelectedGameId(null);
-      if (filteredBets.length === 0 && recommendations.length > 0) {
-        setFilters(DEFAULT_FILTERS);
-        try {
-          localStorage.setItem('baloncesto_filters', JSON.stringify(DEFAULT_FILTERS));
-        } catch (e) {}
-      }
     }
     setActiveView(view);
   };
-
-  useEffect(() => {
-    if (
-      activeView === 'MAIN' &&
-      recommendations.length > 0 &&
-      filteredBets.length === 0 &&
-      !filters.searchQuery.trim() &&
-      !selectedGameId
-    ) {
-      setFilters(DEFAULT_FILTERS);
-    }
-  }, [activeView, recommendations.length]);
 
   return (
     <div className={`min-h-screen flex flex-col selection:bg-emerald-500 selection:text-zinc-950 transition-colors pb-6 ${
@@ -950,7 +1009,18 @@ export default function App() {
           </>
         )}
 
-        {/* TAB 2: TOP MERCADOS (Evaluación de todos los mercados por partido + Top Ranking de Acierto) */}
+        {/* TAB 2: TOP 5 SEMÁFORO (De Mejor #1 a Menor #5 en Semáforo Verde/Amarillo/Rojo) */}
+        {activeView === 'TOP_5' && (
+          <Top5SemaforoTab
+            recommendations={recommendations}
+            onAnalyzeBet={(bet) => setAnalyzingBet(bet)}
+            onPlaceBet={handlePlaceBet}
+            theme={theme}
+            currency={currency}
+          />
+        )}
+
+        {/* TAB 3: TOP MERCADOS (Evaluación de todos los mercados por partido + Top Ranking de Acierto) */}
         {activeView === 'TOP_MARKETS' && (
           <TopMarketsTab
             logs={auditLogs}

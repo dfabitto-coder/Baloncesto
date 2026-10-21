@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Calendar,
   Clock,
   Flame
 } from 'lucide-react';
 import { BetRecommendation, GameSummary } from '../types/index.ts';
+import { getColombiaGameTimeInfo } from '../utils/colombiaTime.ts';
 
 interface GamesCarouselProps {
   games: GameSummary[];
@@ -24,6 +25,13 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
   theme = 'dark'
 }) => {
   const isDark = theme === 'dark';
+  const [, setTick] = useState(0);
+
+  useEffect(() => {
+    const timer = setInterval(() => setTick((t) => t + 1), 30000);
+    return () => clearInterval(timer);
+  }, []);
+
   if (games.length === 0) return null;
 
   const liveGamesCount = games.filter((g) => g.status === 'in').length;
@@ -50,7 +58,7 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
             <span className={`text-[10px] sm:text-[11px] ${
               isDark ? 'text-zinc-400' : 'text-slate-500 font-medium'
             }`}>
-              • En directo automático al iniciar (20s)
+              • 🇨🇴 Hora Colombia • Actualización en vivo (20s)
             </span>
           )}
         </div>
@@ -74,12 +82,19 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
           const gameRecs = recommendations.filter((r) => r.gameId === game.id);
           const valueBetsCount = gameRecs.filter((r) => r.isPositiveValue).length;
           const topValueBet = [...gameRecs].sort((a, b) => b.edge - a.edge)[0];
+          const timeInfo = getColombiaGameTimeInfo(
+            game.date,
+            game.status,
+            game.id,
+            game.period,
+            game.clock
+          );
 
           return (
             <div
               key={game.id}
               onClick={() => onSelectGame(isSelected ? null : game.id)}
-              className={`cursor-pointer shrink-0 w-[240px] sm:w-auto relative rounded-xl border p-3 transition duration-150 select-none ${
+              className={`cursor-pointer shrink-0 w-[250px] sm:w-auto relative rounded-xl border p-3 transition duration-150 select-none ${
                 isSelected
                   ? 'border-emerald-500 bg-emerald-950/20 shadow-md ring-1 ring-emerald-500'
                   : isLive
@@ -92,7 +107,7 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
               }`}
             >
               {/* Match Header: Time & Status */}
-              <div className="flex items-center justify-between text-[11px] mb-2">
+              <div className="flex items-center justify-between text-[11px] mb-1.5">
                 <div className="flex items-center space-x-1.5 font-medium">
                   {isLive ? (
                     <span className="inline-flex items-center rounded bg-rose-500/20 border border-rose-500/40 px-1.5 py-0.5 text-[10px] text-rose-400 font-extrabold">
@@ -101,12 +116,12 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
                     </span>
                   ) : isFinal ? (
                     <span className="rounded bg-zinc-800/80 px-1.5 py-0.5 text-[10px] text-zinc-400 font-semibold">
-                      Finalizado
+                      Finalizado ({timeInfo.startTimeCol})
                     </span>
                   ) : (
-                    <span className="text-zinc-400 flex items-center text-[10px]">
-                      <Clock className="mr-1 h-3 w-3 text-zinc-500" />
-                      {game.time.replace('EDT', '').replace('EST', '').trim()}
+                    <span className="text-zinc-300 flex items-center text-[10px] font-semibold">
+                      <Clock className="mr-1 h-3 w-3 text-emerald-400" />
+                      🇨🇴 {timeInfo.startTimeCol}
                     </span>
                   )}
                 </div>
@@ -122,6 +137,14 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
                   </span>
                 )}
               </div>
+
+              {/* Countdown Pill for Upcoming Games */}
+              {!isLive && !isFinal && (
+                <div className="mb-2 flex items-center justify-between rounded bg-amber-500/10 border border-amber-500/25 px-2 py-0.5 text-[9px] font-mono text-amber-400">
+                  <span>{timeInfo.dateLabelCol}</span>
+                  <span className="font-bold">⏳ {timeInfo.countdownText}</span>
+                </div>
+              )}
 
               {/* Competitors & Scores */}
               <div className="space-y-1.5">
