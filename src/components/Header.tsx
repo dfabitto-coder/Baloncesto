@@ -8,7 +8,9 @@ import {
   Sun,
   Moon,
   Cloud,
-  CheckCircle2
+  CheckCircle2,
+  LayoutDashboard,
+  Trophy
 } from 'lucide-react';
 import { User } from 'firebase/auth';
 import { AppUser } from '../lib/firebase.ts';
@@ -22,7 +24,12 @@ interface HeaderProps {
   onRefresh: () => void;
   lastUpdated: string;
   bankroll: BankrollState | null;
-  onOpenAudit: () => void;
+  activeView: 'MAIN' | 'TOP_MARKETS' | 'HISTORY';
+  onChangeView: (view: 'MAIN' | 'TOP_MARKETS' | 'HISTORY') => void;
+  gamesCount: number;
+  liveGamesCount: number;
+  picksCount: number;
+  auditLogsCount: number;
   onOpenBacktest: () => void;
   onOpenSettings: () => void;
   onOpenFirebase: () => void;
@@ -37,7 +44,13 @@ export const Header: React.FC<HeaderProps> = ({
   activeSource,
   isRefreshing,
   onRefresh,
-  onOpenAudit,
+  lastUpdated,
+  activeView,
+  onChangeView,
+  gamesCount,
+  liveGamesCount,
+  picksCount,
+  auditLogsCount,
   onOpenBacktest,
   onOpenSettings,
   onOpenFirebase,
@@ -49,6 +62,10 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const isDark = theme === 'dark';
 
+  const formattedTime = lastUpdated
+    ? new Date(lastUpdated).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    : '';
+
   return (
     <header
       className={`sticky top-0 z-40 border-b backdrop-blur-md transition-colors ${
@@ -57,8 +74,8 @@ export const Header: React.FC<HeaderProps> = ({
           : 'border-slate-200/90 bg-white/95 text-slate-900 shadow-sm'
       }`}
     >
-      <div className="mx-auto max-w-7xl px-2.5 py-2 sm:px-6 sm:py-2.5 flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-        {/* Top Row on Mobile / Left+Center on Desktop: Brand + Live Status + Refresh + Install App */}
+      <div className="mx-auto max-w-7xl px-2.5 py-2 sm:px-6 sm:py-2.5 flex flex-col gap-2">
+        {/* Top Row: Brand + Live Real-Time Status + Quick Controls (Refresh, Install, Currency, Theme) */}
         <div className="flex items-center justify-between gap-2">
           {/* Brand */}
           <div className="flex items-center space-x-2 shrink-0">
@@ -76,13 +93,23 @@ export const Header: React.FC<HeaderProps> = ({
                 </span>
               </div>
               <span className="text-[10px] text-zinc-400 hidden sm:inline">
-                Detección cuantitativa de valor & Kelly
+                Detección cuantitativa de valor & Kelly • Tiempo real
               </span>
             </div>
           </div>
 
-          {/* Live Status + Refresh + PWA Install */}
+          {/* Right Quick Actions: Live Indicator + Refresh + PWA Install + Currency + Theme */}
           <div className="flex items-center space-x-1.5 sm:space-x-2">
+            {liveGamesCount > 0 && (
+              <div
+                className="flex items-center space-x-1.5 rounded-full px-2 py-0.5 text-[10px] sm:text-[11px] font-bold border border-rose-500/40 bg-rose-950/50 text-rose-300"
+                title="Partidos jugándose en directo ahora mismo"
+              >
+                <span className="h-2 w-2 rounded-full bg-rose-500 animate-ping"></span>
+                <span>{liveGamesCount} EN DIRECTO</span>
+              </div>
+            )}
+
             {activeSource === 'ESPN' ? (
               <div
                 className={`flex items-center space-x-1.5 rounded-full px-2 py-0.5 text-[10px] sm:text-[11px] font-medium border ${
@@ -90,9 +117,15 @@ export const Header: React.FC<HeaderProps> = ({
                     ? 'border-emerald-500/30 bg-emerald-950/40 text-emerald-300'
                     : 'border-emerald-500/30 bg-emerald-50 text-emerald-700'
                 }`}
+                title={formattedTime ? `Última actualización: ${formattedTime}` : 'Conectado a ESPN en tiempo real'}
               >
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
                 <span>ESPN Vivo</span>
+                {formattedTime && (
+                  <span className="hidden lg:inline font-mono text-[9px] opacity-75">
+                    ({formattedTime})
+                  </span>
+                )}
               </div>
             ) : (
               <div
@@ -110,7 +143,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               onClick={onRefresh}
               disabled={isRefreshing}
-              title="Actualizar partidos y cuotas en tiempo real"
+              title="Actualizar marcadores y cuotas en tiempo real"
               className={`flex items-center space-x-1 rounded-lg border px-2 py-1.5 text-xs transition disabled:opacity-50 cursor-pointer ${
                 isDark
                   ? 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'
@@ -123,105 +156,144 @@ export const Header: React.FC<HeaderProps> = ({
 
             {/* PWA Install / Shortcut Button */}
             <PWAInstallButton theme={theme} compact />
+
+            {/* Currency Toggle (USD / COP) */}
+            <button
+              onClick={onToggleCurrency}
+              className={`flex items-center justify-center rounded-lg border px-2 py-1.5 text-[11px] sm:text-xs font-mono font-bold transition shrink-0 cursor-pointer ${
+                currency === 'COP'
+                  ? isDark
+                    ? 'border-emerald-500/50 bg-emerald-950/40 text-emerald-400'
+                    : 'border-emerald-500/50 bg-emerald-50 text-emerald-800'
+                  : isDark
+                  ? 'border-zinc-800 bg-zinc-900 text-cyan-400'
+                  : 'border-slate-300 bg-slate-100 text-cyan-700'
+              }`}
+              title={`Moneda activa: ${currency}. Toca para cambiar USD/COP`}
+            >
+              <span>{currency}</span>
+            </button>
+
+            {/* Theme Toggle */}
+            <button
+              onClick={onToggleTheme}
+              className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-lg border transition shrink-0 cursor-pointer ${
+                isDark
+                  ? 'border-zinc-800 bg-zinc-900 text-amber-300 hover:bg-zinc-800'
+                  : 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
+              }`}
+              title={isDark ? 'Cambiar a Modo Claro' : 'Cambiar a Modo Oscuro'}
+            >
+              {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+            </button>
           </div>
         </div>
 
-        {/* Second Row on Mobile / Right Action Toolbar on Desktop: All Controls Clearly Visible on Mobile */}
-        <div className="flex items-center justify-between sm:justify-end gap-1.5 overflow-x-auto no-scrollbar pt-1 md:pt-0 border-t md:border-t-0 border-zinc-800/60">
-          {/* Ajustes / Bankroll Button (Always visible with label on mobile & desktop) */}
-          <button
-            onClick={onOpenSettings}
-            className={`flex items-center justify-center space-x-1 rounded-lg border px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold transition shrink-0 cursor-pointer ${
-              isDark
-                ? 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'
-                : 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
-            }`}
-            title="Configuración de Bankroll, Moneda y Alertas"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
-            <span>Ajustes</span>
-          </button>
+        {/* Second Row: All Navigation Tabs (Principal, Top Mercados, Historial) + Utility Buttons (Ajustes, Backtest, Nube) in ONE Top Bar */}
+        <div
+          className={`flex items-center justify-between gap-1.5 overflow-x-auto no-scrollbar pt-1.5 border-t ${
+            isDark ? 'border-zinc-800/70' : 'border-slate-200/80'
+          }`}
+        >
+          {/* Main Navigation Tabs */}
+          <div className="flex items-center space-x-1 sm:space-x-1.5 shrink-0">
+            <button
+              onClick={() => onChangeView('MAIN')}
+              className={`flex items-center space-x-1.5 rounded-lg px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold transition whitespace-nowrap cursor-pointer ${
+                activeView === 'MAIN'
+                  ? 'bg-emerald-600 text-white font-bold shadow-sm'
+                  : isDark
+                  ? 'bg-zinc-900 text-zinc-300 hover:text-white border border-zinc-800'
+                  : 'bg-slate-100 text-slate-700 hover:text-slate-900 border border-slate-200'
+              }`}
+            >
+              <LayoutDashboard className="h-3.5 w-3.5 shrink-0" />
+              <span>Principal</span>
+              <span className="hidden md:inline text-[10px] opacity-85 font-mono">
+                ({gamesCount} Partidos • {picksCount} Picks)
+              </span>
+            </button>
 
-          {/* Backtest Button (Now visible on mobile too!) */}
-          <button
-            onClick={onOpenBacktest}
-            className={`flex items-center justify-center space-x-1 rounded-lg border px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold transition shrink-0 cursor-pointer ${
-              isDark
-                ? 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
-                : 'border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
-            }`}
-            title="Simulador de Backtesting Histórico"
-          >
-            <Activity className="h-3.5 w-3.5 text-amber-500 shrink-0" />
-            <span>Backtest</span>
-          </button>
+            <button
+              onClick={() => onChangeView('TOP_MARKETS')}
+              className={`flex items-center space-x-1.5 rounded-lg px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold transition whitespace-nowrap cursor-pointer ${
+                activeView === 'TOP_MARKETS'
+                  ? 'bg-emerald-600 text-white font-bold shadow-sm'
+                  : isDark
+                  ? 'bg-zinc-900 text-zinc-300 hover:text-white border border-zinc-800'
+                  : 'bg-slate-100 text-slate-700 hover:text-slate-900 border border-slate-200'
+              }`}
+            >
+              <Trophy className="h-3.5 w-3.5 shrink-0" />
+              <span>Top Mercados</span>
+            </button>
 
-          {/* Historial Button */}
-          <button
-            onClick={onOpenAudit}
-            className={`flex items-center justify-center space-x-1 rounded-lg border px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold transition shrink-0 cursor-pointer ${
-              isDark
-                ? 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
-                : 'border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
-            }`}
-            title="Ir a la pestaña de Historial y Auditoría"
-          >
-            <History className="h-3.5 w-3.5 text-blue-500 shrink-0" />
-            <span>Historial</span>
-          </button>
+            <button
+              onClick={() => onChangeView('HISTORY')}
+              className={`flex items-center space-x-1.5 rounded-lg px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold transition whitespace-nowrap cursor-pointer ${
+                activeView === 'HISTORY'
+                  ? 'bg-emerald-600 text-white font-bold shadow-sm'
+                  : isDark
+                  ? 'bg-zinc-900 text-zinc-300 hover:text-white border border-zinc-800'
+                  : 'bg-slate-100 text-slate-700 hover:text-slate-900 border border-slate-200'
+              }`}
+            >
+              <History className="h-3.5 w-3.5 shrink-0" />
+              <span>Historial ({auditLogsCount})</span>
+            </button>
+          </div>
 
-          {/* Firebase Cloud Sync Button */}
-          <button
-            onClick={onOpenFirebase}
-            className={`flex items-center justify-center space-x-1 rounded-lg border px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold transition shrink-0 cursor-pointer ${
-              firebaseUser
-                ? isDark
-                  ? 'border-emerald-500/50 bg-emerald-950/40 text-emerald-400'
-                  : 'border-emerald-500/60 bg-emerald-50 text-emerald-800'
-                : isDark
-                ? 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
-                : 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
-            }`}
-            title={firebaseUser ? `Conectado en Firebase: ${firebaseUser.email}` : 'Sincronizar cuenta en Firebase'}
-          >
-            <Cloud className={`h-3.5 w-3.5 shrink-0 ${firebaseUser ? 'text-emerald-500' : 'text-cyan-400'}`} />
-            <span className="max-w-[75px] truncate">
-              {firebaseUser ? firebaseUser.email?.split('@')[0] : 'Nube'}
-            </span>
-            {firebaseUser && <CheckCircle2 className="h-3 w-3 text-emerald-500 shrink-0" />}
-          </button>
+          {/* Right Tools in Top Bar: Ajustes, Backtest, Nube */}
+          <div className="flex items-center space-x-1 sm:space-x-1.5 shrink-0">
+            <button
+              onClick={onOpenSettings}
+              className={`flex items-center justify-center space-x-1 rounded-lg border px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold transition shrink-0 cursor-pointer ${
+                isDark
+                  ? 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'
+                  : 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
+              }`}
+              title="Configuración de Bankroll, Moneda y Alertas"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+              <span>Ajustes</span>
+            </button>
 
-          {/* Currency Toggle (USD / COP) */}
-          <button
-            onClick={onToggleCurrency}
-            className={`flex items-center justify-center space-x-1 rounded-lg border px-2 py-1.5 text-[11px] sm:text-xs font-mono font-bold transition shrink-0 cursor-pointer ${
-              currency === 'COP'
-                ? isDark
-                  ? 'border-emerald-500/50 bg-emerald-950/40 text-emerald-400'
-                  : 'border-emerald-500/50 bg-emerald-50 text-emerald-800'
-                : isDark
-                ? 'border-zinc-800 bg-zinc-900 text-cyan-400'
-                : 'border-slate-300 bg-slate-100 text-cyan-700'
-            }`}
-            title={`Moneda activa: ${currency}. Toca para cambiar USD/COP`}
-          >
-            <span>{currency}</span>
-          </button>
+            <button
+              onClick={onOpenBacktest}
+              className={`flex items-center justify-center space-x-1 rounded-lg border px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold transition shrink-0 cursor-pointer ${
+                isDark
+                  ? 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
+                  : 'border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+              title="Simulador de Backtesting Histórico"
+            >
+              <Activity className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+              <span>Backtest</span>
+            </button>
 
-          {/* Theme Toggle */}
-          <button
-            onClick={onToggleTheme}
-            className={`flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-lg border transition shrink-0 cursor-pointer ${
-              isDark
-                ? 'border-zinc-800 bg-zinc-900 text-amber-300 hover:bg-zinc-800'
-                : 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
-            }`}
-            title={isDark ? 'Cambiar a Modo Claro' : 'Cambiar a Modo Oscuro'}
-          >
-            {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-          </button>
+            <button
+              onClick={onOpenFirebase}
+              className={`flex items-center justify-center space-x-1 rounded-lg border px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold transition shrink-0 cursor-pointer ${
+                firebaseUser
+                  ? isDark
+                    ? 'border-emerald-500/50 bg-emerald-950/40 text-emerald-400'
+                    : 'border-emerald-500/60 bg-emerald-50 text-emerald-800'
+                  : isDark
+                  ? 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
+                  : 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
+              }`}
+              title={firebaseUser ? `Conectado en Firebase: ${firebaseUser.email}` : 'Sincronizar cuenta en Firebase'}
+            >
+              <Cloud className={`h-3.5 w-3.5 shrink-0 ${firebaseUser ? 'text-emerald-500' : 'text-cyan-400'}`} />
+              <span className="max-w-[75px] truncate">
+                {firebaseUser ? firebaseUser.email?.split('@')[0] : 'Nube'}
+              </span>
+              {firebaseUser && <CheckCircle2 className="h-3 w-3 text-emerald-500 shrink-0" />}
+            </button>
+          </div>
         </div>
       </div>
     </header>
   );
 };
+

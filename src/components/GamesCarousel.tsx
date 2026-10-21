@@ -26,10 +26,12 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
   const isDark = theme === 'dark';
   if (games.length === 0) return null;
 
+  const liveGamesCount = games.filter((g) => g.status === 'in').length;
+
   return (
     <div className="space-y-2.5">
       {/* Header Bar */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center space-x-2">
           <div className="flex h-6 w-6 items-center justify-center rounded-md bg-emerald-500/20 text-emerald-500 border border-emerald-500/30">
             <Calendar className="h-3.5 w-3.5" />
@@ -39,17 +41,24 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
           }`}>
             Partidos NBA ({games.length})
           </h2>
-          <span className={`text-[11px] hidden sm:inline ${
-            isDark ? 'text-zinc-400' : 'text-slate-500 font-medium'
-          }`}>
-            — Toca un partido para filtrar sus apuestas
-          </span>
+          {liveGamesCount > 0 ? (
+            <span className="inline-flex items-center space-x-1 rounded-full bg-rose-500/20 border border-rose-500/40 px-2 py-0.5 text-[10px] font-bold text-rose-400">
+              <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-ping"></span>
+              <span>{liveGamesCount} EN DIRECTO (Tiempo Real)</span>
+            </span>
+          ) : (
+            <span className={`text-[10px] sm:text-[11px] ${
+              isDark ? 'text-zinc-400' : 'text-slate-500 font-medium'
+            }`}>
+              • En directo automático al iniciar (20s)
+            </span>
+          )}
         </div>
 
         {selectedGameId && (
           <button
             onClick={() => onSelectGame(null)}
-            className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-xs text-emerald-500 font-semibold hover:bg-emerald-500/20 transition"
+            className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-xs text-emerald-500 font-semibold hover:bg-emerald-500/20 transition cursor-pointer"
           >
             ✕ Ver Todos ({games.length})
           </button>
@@ -60,9 +69,11 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
       <div className="flex gap-2.5 overflow-x-auto pb-2 pt-0.5 scrollbar-thin scrollbar-thumb-zinc-700 sm:grid sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 sm:overflow-visible">
         {games.map((game) => {
           const isSelected = selectedGameId === game.id;
+          const isLive = game.status === 'in';
+          const isFinal = game.status === 'final';
           const gameRecs = recommendations.filter((r) => r.gameId === game.id);
           const valueBetsCount = gameRecs.filter((r) => r.isPositiveValue).length;
-          const topValueBet = gameRecs.sort((a, b) => b.edge - a.edge)[0];
+          const topValueBet = [...gameRecs].sort((a, b) => b.edge - a.edge)[0];
 
           return (
             <div
@@ -71,6 +82,10 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
               className={`cursor-pointer shrink-0 w-[240px] sm:w-auto relative rounded-xl border p-3 transition duration-150 select-none ${
                 isSelected
                   ? 'border-emerald-500 bg-emerald-950/20 shadow-md ring-1 ring-emerald-500'
+                  : isLive
+                  ? isDark
+                    ? 'border-rose-500/50 bg-zinc-900/95 hover:border-rose-500 shadow-sm shadow-rose-500/10'
+                    : 'border-rose-500/50 bg-white hover:border-rose-500 shadow-sm'
                   : isDark
                     ? 'border-zinc-800 bg-zinc-900/80 hover:border-zinc-700 hover:bg-zinc-850'
                     : 'border-slate-200 bg-white hover:border-slate-300 shadow-sm'
@@ -79,13 +94,15 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
               {/* Match Header: Time & Status */}
               <div className="flex items-center justify-between text-[11px] mb-2">
                 <div className="flex items-center space-x-1.5 font-medium">
-                  {game.status === 'in' ? (
-                    <span className="flex items-center text-amber-500 font-bold">
-                      <span className="mr-1 h-2 w-2 rounded-full bg-amber-500 animate-ping"></span>
-                      Q{game.period} {game.clock}
+                  {isLive ? (
+                    <span className="inline-flex items-center rounded bg-rose-500/20 border border-rose-500/40 px-1.5 py-0.5 text-[10px] text-rose-400 font-extrabold">
+                      <span className="mr-1.5 h-1.5 w-1.5 rounded-full bg-rose-500 animate-ping"></span>
+                      EN VIVO • {game.period ? `Q${game.period}` : ''} {game.clock || game.statusDetail}
                     </span>
-                  ) : game.status === 'final' ? (
-                    <span className="text-zinc-500 font-semibold">Final</span>
+                  ) : isFinal ? (
+                    <span className="rounded bg-zinc-800/80 px-1.5 py-0.5 text-[10px] text-zinc-400 font-semibold">
+                      Finalizado
+                    </span>
                   ) : (
                     <span className="text-zinc-400 flex items-center text-[10px]">
                       <Clock className="mr-1 h-3 w-3 text-zinc-500" />
@@ -126,8 +143,12 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
                       {game.awayTeam.displayName || game.awayTeam.name}
                     </span>
                   </div>
-                  <span className="font-mono text-sm font-extrabold shrink-0">
-                    {game.awayTeam.score !== undefined ? game.awayTeam.score : '-'}
+                  <span className={`font-mono text-sm font-extrabold shrink-0 ${
+                    isLive && game.awayTeam.score > game.homeTeam.score
+                      ? 'text-emerald-400'
+                      : isDark ? 'text-white' : 'text-slate-900'
+                  }`}>
+                    {isLive || isFinal || game.awayTeam.score > 0 ? game.awayTeam.score : '-'}
                   </span>
                 </div>
 
@@ -150,9 +171,11 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
                     </span>
                   </div>
                   <span className={`font-mono text-sm font-extrabold shrink-0 ${
-                    isDark ? 'text-white' : 'text-slate-900'
+                    isLive && game.homeTeam.score > game.awayTeam.score
+                      ? 'text-emerald-400'
+                      : isDark ? 'text-white' : 'text-slate-900'
                   }`}>
-                    {game.homeTeam.score !== undefined ? game.homeTeam.score : '-'}
+                    {isLive || isFinal || game.homeTeam.score > 0 ? game.homeTeam.score : '-'}
                   </span>
                 </div>
               </div>

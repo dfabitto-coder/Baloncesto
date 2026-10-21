@@ -6,7 +6,7 @@ interface CacheEntry<T> {
   timestamp: number;
 }
 
-const CACHE_TTL_MS = 60 * 1000; // 60 seconds as required
+const CACHE_TTL_MS = 15 * 1000; // 15 seconds for real-time live game updates
 
 class EspnDataService {
   private scoreboardCache: CacheEntry<any> | null = null;
@@ -14,6 +14,25 @@ class EspnDataService {
   public activeSource: 'ESPN' | 'FALLBACK' = 'ESPN';
   public lastError: string | null = null;
   public lastSuccessfulFetch: string = new Date().toISOString();
+
+  private getUsEasternDateString(): string {
+    try {
+      const formatter = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/New_York',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+      });
+      // en-CA formats as YYYY-MM-DD
+      return formatter.format(new Date()).replace(/-/g, '');
+    } catch (e) {
+      const today = new Date();
+      const yyyy = today.getFullYear();
+      const mm = String(today.getMonth() + 1).padStart(2, '0');
+      const dd = String(today.getDate()).padStart(2, '0');
+      return `${yyyy}${mm}${dd}`;
+    }
+  }
 
   public async getScoreboard(dateParam?: string, forceRefresh = false): Promise<{ data: any; source: 'ESPN' | 'FALLBACK'; cached: boolean }> {
     const now = Date.now();
@@ -28,50 +47,55 @@ class EspnDataService {
     }
 
     try {
-      // Calculate today's date in YYYYMMDD for NBA scoreboard
-      const today = new Date();
-      const yyyy = today.getFullYear();
-      const mm = String(today.getMonth() + 1).padStart(2, '0');
-      const dd = String(today.getDate()).padStart(2, '0');
-      const todayStr = `${yyyy}${mm}${dd}`;
-
+      const cacheBuster = `_t=${Math.floor(now / 15000)}`;
+      const todayStr = this.getUsEasternDateString();
       const targetDate = dateParam || todayStr;
-      const urlWithDate = `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${targetDate}`;
-      const defaultUrl = `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard`;
 
-      // Fetch today's slate
-      const response = await fetchWithExponentialBackoff(urlWithDate, {
-        headers: {
-          'Accept': 'application/json'
+      const defaultUrl = `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?${cacheBuster}`;
+      const urlWithDate = `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${targetDate}&${cacheBuster}`;
+
+      // Fetch primary live scoreboard first (always includes games currently in progress)
+      const [defaultRes, dateRes] = await Promise.allSettled([
+        fetchWithExponentialBackoff(defaultUrl, { headers: { 'Accept': 'application/json' } }, 2),
+        fetchWithExponentialBackoff(urlWithDate, { headers: { 'Accept': 'application/json' } }, 2)
+      ]);
+
+      const eventsMap = new Map<string, any>();
+      let baseJson: any = { leagues: [], events: [] };
+
+      if (defaultRes.status === 'fulfilled' && defaultRes.value.ok) {
+        const defJson = await defaultRes.value.json();
+        baseJson = defJson;
+        for (const ev of (defJson.events || [])) {
+          if (ev?.id) eventsMap.set(ev.id, ev);
         }
-      }, 3);
-
-      if (!response.ok) {
-        throw new Error(`ESPN responded with status ${response.status}`);
       }
 
-      const json = await response.json();
-      let events = json.events || [];
-
-      // If todayStr returned fewer than 2 games, also fetch default scoreboard and merge
-      if (events.length < 2) {
-        try {
-          const defRes = await fetchWithExponentialBackoff(defaultUrl, {
-            headers: { 'Accept': 'application/json' }
-          }, 2);
-          if (defRes.ok) {
-            const defJson = await defRes.json();
-            const existingIds = new Set(events.map((e: any) => e.id));
-            for (const ev of (defJson.events || [])) {
-              if (!existingIds.has(ev.id)) {
-                events.push(ev);
-              }
+      if (dateRes.status === 'fulfilled' && dateRes.value.ok) {
+        const dtJson = await dateRes.value.json();
+        if (!baseJson.leagues?.length && dtJson.leagues) baseJson.leagues = dtJson.leagues;
+        for (const ev of (dtJson.events || [])) {
+          if (ev?.id) {
+            const existing = eventsMap.get(ev.id);
+            // Prefer whichever entry has live ('in') state or higher score
+            if (!existing || ev.status?.type?.state === 'in') {
+              eventsMap.set(ev.id, ev);
             }
           }
-        } catch (e) {}
+        }
       }
 
-      json.events = events;
+      let events = Array.from(eventsMap.values());
+
+      // Sort so LIVE games ('in') appear first, then scheduled ('pre'), then finished ('post'/'final')
+      events.sort((a: any, b: any) => {
+        const stateOrder = (s: string) => (s === 'in' ? 0 : s === 'pre' ? 1 : 2);
+        const aState = a.status?.type?.state || 'pre';
+        const bState = b.status?.type?.state || 'pre';
+        return stateOrder(aState) - stateOrder(bState);
+      });
+
+      baseJson.events = events;
 
       // If ESPN returned 0 games (off-day, season break, or timezone mismatch), activate fallback
       if (!events || events.length === 0) {
@@ -88,13 +112,13 @@ class EspnDataService {
       }
 
       // Update cache
-      this.scoreboardCache = { data: json, timestamp: now };
+      this.scoreboardCache = { data: baseJson, timestamp: now };
       this.activeSource = 'ESPN';
       this.lastError = null;
       this.lastSuccessfulFetch = new Date().toISOString();
 
       return {
-        data: json,
+        data: baseJson,
         source: 'ESPN',
         cached: false
       };

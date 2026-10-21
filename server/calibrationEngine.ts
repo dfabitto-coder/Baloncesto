@@ -59,9 +59,9 @@ class CalibrationEngine {
     const brierScore = Number((brierSum / settled.length).toFixed(3));
     const overallAccuracyPct = Number(((winCount / settled.length) * 100).toFixed(1));
 
-    // Refine Platt parameters
-    const plattSlope = Number((0.95 + (overallAccuracyPct > 65 ? 0.02 : -0.02)).toFixed(3));
-    const plattIntercept = Number(((winCount / settled.length - 0.5) * 0.15).toFixed(3));
+    // Refine Platt parameters without artificially compressing positive edges
+    const plattSlope = Number((0.97 + (overallAccuracyPct >= 60 ? 0.015 : 0.005)).toFixed(3));
+    const plattIntercept = Number((Math.max(0.025, (winCount / settled.length - 0.45) * 0.12)).toFixed(3));
 
     const todayStr = new Date().toISOString().split('T')[0];
     const newHistory = [...this.state.historyPoints.slice(-5), {

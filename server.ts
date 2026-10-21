@@ -84,12 +84,20 @@ app.get('/api/nba/overview', async (req, res) => {
 
       allRecommendations.push(...recs);
 
+      const rawState = event.status?.type?.state || 'pre';
+      const normalizedStatus =
+        rawState === 'in'
+          ? 'in'
+          : rawState === 'post' || rawState === 'final' || event.status?.type?.completed
+          ? 'final'
+          : 'pre';
+
       gamesList.push({
         id: event.id,
         date: event.date,
         time: event.status?.type?.detail || event.status?.type?.description || 'Hoy',
         venue: comp?.venue?.fullName || 'NBA Arena',
-        status: event.status?.type?.state || 'pre',
+        status: normalizedStatus,
         statusDetail: event.status?.type?.detail || event.status?.type?.shortDetail || 'Programado',
         period: event.status?.period,
         clock: event.status?.displayClock,
@@ -120,6 +128,12 @@ app.get('/api/nba/overview', async (req, res) => {
         injuries: matchInjuries
       });
     }
+
+    // Sort gamesList so LIVE ('in') games are always shown first
+    gamesList.sort((a, b) => {
+      const order = (s: string) => (s === 'in' ? 0 : s === 'pre' ? 1 : 2);
+      return order(a.status) - order(b.status);
+    });
 
     // 1. Automatic Learning & Settlement: Check if any matches have completed
     // Evaluates outcomes (WIN / LOSS), settles bets, and recalibrates Platt scaling weights
@@ -391,7 +405,11 @@ async function startServer() {
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true }
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        watch: null
+      }
     });
     app.use(vite.middlewares);
   } else {

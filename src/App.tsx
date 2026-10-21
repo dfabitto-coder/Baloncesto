@@ -366,11 +366,11 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // Fetch initial data (Hybrid Express / Direct ESPN + Quant Engine for Vercel)
-  const loadData = async () => {
-    setIsRefreshing(true);
+  // Fetch live data in real time (Hybrid Express / Direct ESPN + Quant Engine for Vercel)
+  const loadData = async (silent = false, forceRefresh = false) => {
+    if (!silent) setIsRefreshing(true);
     try {
-      const data = await fetchOverviewHybrid(bankroll?.currentBankroll || initialBankroll);
+      const data = await fetchOverviewHybrid(bankroll?.currentBankroll || initialBankroll, forceRefresh);
       if (data && data.success) {
         setGames(data.games || []);
         setRecommendations(data.recommendations || []);
@@ -394,14 +394,28 @@ export default function App() {
     } catch (err) {
       console.error('Error fetching overview:', err);
     } finally {
-      setIsRefreshing(false);
+      if (!silent) setIsRefreshing(false);
     }
   };
 
+  // Real-time live polling every 20 seconds + immediate refresh on tab focus
   useEffect(() => {
-    loadData();
-    const interval = setInterval(loadData, 90000);
-    return () => clearInterval(interval);
+    loadData(false, false);
+    const interval = setInterval(() => {
+      loadData(true, true);
+    }, 20000);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        loadData(true, true);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, []);
 
   // Save filters to localStorage whenever modified
@@ -447,7 +461,11 @@ export default function App() {
   };
 
   const handleResetFilters = () => {
+    setSelectedGameId(null);
     setFilters(DEFAULT_FILTERS);
+    try {
+      localStorage.setItem('baloncesto_filters', JSON.stringify(DEFAULT_FILTERS));
+    } catch (e) {}
     showToast('Filtros restablecidos a los valores por defecto.');
   };
 
@@ -800,18 +818,54 @@ export default function App() {
     return Array.from(set);
   }, [games]);
 
+  const liveGamesCount = useMemo(
+    () => games.filter((g) => g.status === 'in').length,
+    [games]
+  );
+
+  // When switching back to MAIN tab, ensure predictions are immediately shown (never stuck on 0 filtered bets)
+  const handleChangeView = (view: 'MAIN' | 'TOP_MARKETS' | 'HISTORY') => {
+    if (view === 'MAIN') {
+      setSelectedGameId(null);
+      if (filteredBets.length === 0 && recommendations.length > 0) {
+        setFilters(DEFAULT_FILTERS);
+        try {
+          localStorage.setItem('baloncesto_filters', JSON.stringify(DEFAULT_FILTERS));
+        } catch (e) {}
+      }
+    }
+    setActiveView(view);
+  };
+
+  useEffect(() => {
+    if (
+      activeView === 'MAIN' &&
+      recommendations.length > 0 &&
+      filteredBets.length === 0 &&
+      !filters.searchQuery.trim() &&
+      !selectedGameId
+    ) {
+      setFilters(DEFAULT_FILTERS);
+    }
+  }, [activeView, recommendations.length]);
+
   return (
-    <div className={`min-h-screen flex flex-col selection:bg-emerald-500 selection:text-zinc-950 transition-colors pb-20 sm:pb-6 ${
+    <div className={`min-h-screen flex flex-col selection:bg-emerald-500 selection:text-zinc-950 transition-colors pb-6 ${
       theme === 'dark' ? 'bg-[#090d16] text-zinc-100' : 'bg-[#f8fafc] text-slate-900'
     }`}>
-      {/* Top Navigation Bar: "baloncesto" */}
+      {/* Unified Top Navigation Bar: All Tabs & Controls in One Place */}
       <Header
         activeSource={activeSource}
         isRefreshing={isRefreshing}
-        onRefresh={loadData}
+        onRefresh={() => loadData(false, true)}
         lastUpdated={lastUpdated}
         bankroll={bankroll}
-        onOpenAudit={() => setActiveView('HISTORY')}
+        activeView={activeView}
+        onChangeView={handleChangeView}
+        gamesCount={games.length}
+        liveGamesCount={liveGamesCount}
+        picksCount={filteredBets.length}
+        auditLogsCount={auditLogs.length}
         onOpenBacktest={() => setShowBacktestModal(true)}
         onOpenSettings={() => setShowSettingsModal(true)}
         onOpenFirebase={() => setShowFirebaseModal(true)}
@@ -831,61 +885,10 @@ export default function App() {
           modelState={modelState}
           bankroll={bankroll}
           clvSummary={clvSummary}
-          onOpenAudit={() => setActiveView('HISTORY')}
+          onOpenAudit={() => handleChangeView('HISTORY')}
           theme={theme}
           currency={currency}
         />
-
-        {/* Navigation Tabs: Principal | Top Mercados | Historial */}
-        <div className={`flex items-center justify-between border-b pb-2 ${
-          theme === 'dark' ? 'border-zinc-800' : 'border-slate-200'
-        }`}>
-          <div className="flex items-center space-x-1.5 sm:space-x-2 text-xs font-semibold overflow-x-auto">
-            <button
-              onClick={() => setActiveView('MAIN')}
-              className={`rounded-lg px-3 sm:px-4 py-1.5 transition text-xs whitespace-nowrap cursor-pointer ${
-                activeView === 'MAIN'
-                  ? theme === 'dark' ? 'bg-emerald-600 text-white font-bold shadow-sm' : 'bg-emerald-600 text-white font-bold shadow-sm'
-                  : theme === 'dark' ? 'bg-zinc-900 text-zinc-400 hover:text-zinc-200 border border-zinc-800' : 'bg-slate-100 text-slate-600 hover:text-slate-900 border border-slate-200'
-              }`}
-            >
-              Principal ({games.length} Partidos • {filteredBets.length} Picks)
-            </button>
-            <button
-              onClick={() => setActiveView('TOP_MARKETS')}
-              className={`rounded-lg px-3 sm:px-4 py-1.5 transition text-xs whitespace-nowrap cursor-pointer ${
-                activeView === 'TOP_MARKETS'
-                  ? theme === 'dark' ? 'bg-emerald-600 text-white font-bold shadow-sm' : 'bg-emerald-600 text-white font-bold shadow-sm'
-                  : theme === 'dark' ? 'bg-zinc-900 text-zinc-400 hover:text-zinc-200 border border-zinc-800' : 'bg-slate-100 text-slate-600 hover:text-slate-900 border border-slate-200'
-              }`}
-            >
-              Top Mercados (% Acierto)
-            </button>
-            <button
-              onClick={() => setActiveView('HISTORY')}
-              className={`rounded-lg px-3 sm:px-4 py-1.5 transition text-xs whitespace-nowrap cursor-pointer ${
-                activeView === 'HISTORY'
-                  ? theme === 'dark' ? 'bg-emerald-600 text-white font-bold shadow-sm' : 'bg-emerald-600 text-white font-bold shadow-sm'
-                  : theme === 'dark' ? 'bg-zinc-900 text-zinc-400 hover:text-zinc-200 border border-zinc-800' : 'bg-slate-100 text-slate-600 hover:text-slate-900 border border-slate-200'
-              }`}
-            >
-              Historial ({auditLogs.length})
-            </button>
-          </div>
-
-          {activeView === 'MAIN' && selectedGameId && (
-            <div className="text-xs text-zinc-400 flex items-center space-x-1.5 shrink-0 ml-2">
-              <span className="h-2 w-2 rounded-full bg-emerald-500"></span>
-              <span className="hidden sm:inline">1 Partido filtrado</span>
-              <button
-                onClick={() => setSelectedGameId(null)}
-                className="text-emerald-500 hover:underline font-bold"
-              >
-                (Ver todos)
-              </button>
-            </div>
-          )}
-        </div>
 
         {/* TAB 1: PRINCIPAL (Shows Matches Carousel, Filter Panel, and Bets Table all together) */}
         {activeView === 'MAIN' && (
@@ -977,62 +980,9 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Bottom Navigation Toolbar (Optimized for Smartphones) */}
-      <nav className={`sm:hidden fixed bottom-0 left-0 right-0 z-40 border-t backdrop-blur-lg flex justify-around py-2 px-1 text-[10px] font-semibold transition-colors ${
-        theme === 'dark'
-          ? 'bg-zinc-950/95 border-zinc-800 text-zinc-400'
-          : 'bg-white/95 border-slate-200 text-slate-700 shadow-lg'
-      }`}>
-        <button
-          onClick={() => setActiveView('MAIN')}
-          className={`flex flex-col items-center py-1 px-1.5 rounded-lg transition ${
-            activeView === 'MAIN' ? 'text-emerald-500 font-bold' : ''
-          }`}
-        >
-          <span>Principal</span>
-          <span className="text-[9px] opacity-70">Todo</span>
-        </button>
-
-        <button
-          onClick={() => setActiveView('TOP_MARKETS')}
-          className={`flex flex-col items-center py-1 px-1.5 rounded-lg transition ${
-            activeView === 'TOP_MARKETS' ? 'text-emerald-500 font-bold' : ''
-          }`}
-        >
-          <span>Top Mercados</span>
-          <span className="text-[9px] opacity-70">Acierto</span>
-        </button>
-
-        <button
-          onClick={() => setActiveView('HISTORY')}
-          className={`flex flex-col items-center py-1 px-1.5 rounded-lg transition ${
-            activeView === 'HISTORY' ? 'text-emerald-500 font-bold' : ''
-          }`}
-        >
-          <span>Historial</span>
-          <span className="text-[9px] opacity-70">({auditLogs.length})</span>
-        </button>
-
-        <button
-          onClick={() => setShowSettingsModal(true)}
-          className="flex flex-col items-center py-1 px-1.5 rounded-lg text-emerald-400 transition"
-        >
-          <span>⚙️ Ajustes</span>
-          <span className="text-[9px] opacity-70">Bankroll</span>
-        </button>
-
-        <button
-          onClick={() => setShowFirebaseModal(true)}
-          className="flex flex-col items-center py-1 px-1.5 rounded-lg text-cyan-400 transition"
-        >
-          <span>☁️ Nube</span>
-          <span className="text-[9px] opacity-70">Firebase</span>
-        </button>
-      </nav>
-
       {/* Toast Notification */}
       {toastMessage && (
-        <div className={`fixed bottom-16 sm:bottom-5 right-4 z-50 flex items-center space-x-2 rounded-xl border px-4 py-3 text-xs font-semibold shadow-2xl backdrop-blur-md ${
+        <div className={`fixed bottom-5 right-4 z-50 flex items-center space-x-2 rounded-xl border px-4 py-3 text-xs font-semibold shadow-2xl backdrop-blur-md ${
           theme === 'dark'
             ? 'border-emerald-500/40 bg-zinc-900/95 text-emerald-300'
             : 'border-emerald-500/50 bg-white/95 text-emerald-800 shadow-emerald-500/10'

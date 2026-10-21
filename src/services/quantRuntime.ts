@@ -236,12 +236,20 @@ export async function fetchOverviewHybrid(currentBankrollAmount: number = 1000, 
 
     allRecommendations.push(...recs);
 
+    const rawState = event.status?.type?.state || 'pre';
+    const normalizedStatus =
+      rawState === 'in'
+        ? 'in'
+        : rawState === 'post' || rawState === 'final' || event.status?.type?.completed
+        ? 'final'
+        : 'pre';
+
     gamesList.push({
       id: event.id,
       date: event.date,
       time: event.status?.type?.detail || event.status?.type?.description || 'Hoy',
       venue: comp?.venue?.fullName || 'NBA Arena',
-      status: event.status?.type?.state || 'pre',
+      status: normalizedStatus,
       statusDetail: event.status?.type?.detail || event.status?.type?.shortDetail || 'Programado',
       period: event.status?.period,
       clock: event.status?.displayClock,
@@ -276,6 +284,11 @@ export async function fetchOverviewHybrid(currentBankrollAmount: number = 1000, 
       injuries: matchInjuries
     });
   }
+
+  gamesList.sort((a, b) => {
+    const order = (s: string) => (s === 'in' ? 0 : s === 'pre' ? 1 : 2);
+    return order(a.status) - order(b.status);
+  });
 
   const learningResult = autoLearningEngine.processFinishedGames(gamesList, allRecommendations);
 
