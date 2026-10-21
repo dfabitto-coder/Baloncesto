@@ -1,0 +1,93 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Catch-All Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return (request.auth != null && request.auth.uid == userId) ||
+             (request.auth == null && isValidId(userId));
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // User Profile Validation
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.email is string && data.email.size() <= 256;
+    }
+
+    // User Settings Validation
+    function isValidUserSettings(data) {
+      return data.currency is string && (data.currency == 'USD' || data.currency == 'COP') &&
+             data.theme is string && (data.theme == 'dark' || data.theme == 'light') &&
+             data.initialBankroll is number && data.initialBankroll > 0;
+    }
+
+    // User Bet Validation
+    function isValidUserBet(data, userId) {
+      return data.id is string && data.id.size() <= 128 &&
+             data.userId == userId &&
+             data.gameId is string &&
+             data.selection is string && data.selection.size() <= 200 &&
+             data.bookOdds is number && data.bookOdds > 1.0 &&
+             data.actualStake is number && data.actualStake >= 0 &&
+             data.resultStatus in ['PENDING', 'WIN', 'LOSS', 'PUSH'];
+    }
+
+    // User Calibration Validation
+    function isValidUserCalibration(data) {
+      return data.version is string &&
+             data.brierScore is number &&
+             data.overallAccuracyPct is number &&
+             data.plattSlope is number &&
+             data.plattIntercept is number;
+    }
+
+    // Users collection and subcollections
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow create: if isOwner(userId) && isValidId(userId) && isValidUserProfile(incoming(), userId);
+      allow update: if isOwner(userId) && isValidId(userId) && isValidUserProfile(incoming(), userId);
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // User Settings subcollection
+      match /settings/{settingId} {
+        allow get, list: if isOwner(userId) && isValidId(userId);
+        allow create, update: if isOwner(userId) && isValidId(userId) && isValidId(settingId) && isValidUserSettings(incoming());
+        allow delete: if isOwner(userId) && isValidId(userId);
+      }
+
+      // User Bets & History subcollection
+      match /bets/{betId} {
+        allow get, list: if isOwner(userId) && isValidId(userId);
+        allow create, update: if isOwner(userId) && isValidId(userId) && isValidId(betId) && isValidUserBet(incoming(), userId);
+        allow delete: if isOwner(userId) && isValidId(userId);
+      }
+
+      // User Calibration subcollection
+      match /calibration/{calibrationId} {
+        allow get, list: if isOwner(userId) && isValidId(userId);
+        allow create, update: if isOwner(userId) && isValidId(userId) && isValidId(calibrationId) && isValidUserCalibration(incoming());
+        allow delete: if isOwner(userId) && isValidId(userId);
+      }
+    }
+  }
+}

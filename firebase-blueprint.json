@@ -1,0 +1,203 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User profile with email and metadata",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "User email address",
+          "maxLength": 256
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO timestamp of creation"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO timestamp of last update"
+        }
+      },
+      "required": ["userId", "email"]
+    },
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "User preferences, active currency and bankroll configuration",
+      "type": "object",
+      "properties": {
+        "currency": {
+          "type": "string",
+          "enum": ["USD", "COP"],
+          "description": "Preferred active currency"
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["dark", "light"],
+          "description": "UI theme choice"
+        },
+        "initialBankroll": {
+          "type": "number",
+          "description": "Initial bankroll amount in USD"
+        },
+        "isPaperTrading": {
+          "type": "boolean",
+          "description": "Whether paper trading is active"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO timestamp of update"
+        }
+      },
+      "required": ["currency", "theme", "initialBankroll"]
+    },
+    "UserBet": {
+      "title": "UserBet",
+      "description": "Placed or audited bet record for user",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Bet ID",
+          "maxLength": 128
+        },
+        "userId": {
+          "type": "string",
+          "description": "Owner user ID",
+          "maxLength": 128
+        },
+        "gameId": {
+          "type": "string",
+          "description": "NBA game ID"
+        },
+        "gameDate": {
+          "type": "string",
+          "description": "Date of match"
+        },
+        "match": {
+          "type": "string",
+          "description": "Matchup title"
+        },
+        "marketType": {
+          "type": "string",
+          "description": "Market category"
+        },
+        "marketLabel": {
+          "type": "string",
+          "description": "Market label"
+        },
+        "selection": {
+          "type": "string",
+          "description": "Bet selection"
+        },
+        "bookOdds": {
+          "type": "number",
+          "description": "Book odds"
+        },
+        "modelProb": {
+          "type": "number",
+          "description": "Model probability percentage"
+        },
+        "edge": {
+          "type": "number",
+          "description": "Edge percentage"
+        },
+        "actualStake": {
+          "type": "number",
+          "description": "Stake amount in USD"
+        },
+        "resultStatus": {
+          "type": "string",
+          "enum": ["PENDING", "WIN", "LOSS", "PUSH"],
+          "description": "Resolution status"
+        },
+        "actualScore": {
+          "type": "string",
+          "description": "Final score verification"
+        },
+        "pnl": {
+          "type": "number",
+          "description": "Profit and loss in USD"
+        },
+        "clvPct": {
+          "type": "number",
+          "description": "Closing Line Value percentage"
+        },
+        "timestamp": {
+          "type": "string",
+          "description": "Timestamp"
+        }
+      },
+      "required": ["id", "userId", "gameId", "selection", "bookOdds", "actualStake", "resultStatus"]
+    },
+    "UserModelCalibration": {
+      "title": "UserModelCalibration",
+      "description": "User specific model calibration state and weights",
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "description": "Model version tag"
+        },
+        "brierScore": {
+          "type": "number",
+          "description": "Calculated Brier Score"
+        },
+        "overallAccuracyPct": {
+          "type": "number",
+          "description": "Accuracy percentage"
+        },
+        "plattSlope": {
+          "type": "number",
+          "description": "Platt scaling slope"
+        },
+        "plattIntercept": {
+          "type": "number",
+          "description": "Platt scaling intercept"
+        },
+        "lastCalibratedAt": {
+          "type": "string",
+          "description": "ISO timestamp"
+        }
+      },
+      "required": ["version", "brierScore", "overallAccuracyPct", "plattSlope", "plattIntercept"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Individual user profiles indexed by Auth UID"
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": {
+        "$ref": "#/entities/UserSettings"
+      },
+      "description": "User configurations, currency and bankroll"
+    },
+    "/users/{userId}/bets/{betId}": {
+      "schema": {
+        "$ref": "#/entities/UserBet"
+      },
+      "description": "User placed bets, audit records and settlements"
+    },
+    "/users/{userId}/calibration/{calibrationId}": {
+      "schema": {
+        "$ref": "#/entities/UserModelCalibration"
+      },
+      "description": "Personalized model calibration state and Platt weights"
+    }
+  }
+}

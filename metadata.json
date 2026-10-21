@@ -1,0 +1,8 @@
+{
+  "name": "Remix baloncesto",
+  "description": "Dashboard cuantitativo de valor (+EV) y probabilidades para apuestas de la NBA basado en Four Factors y criterio de Kelly.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

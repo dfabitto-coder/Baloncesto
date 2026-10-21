@@ -1,0 +1,412 @@
+import express from 'express';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import dotenv from 'dotenv';
+import { espnClient } from './server/espnClient.ts';
+import { generateAllMarketRecommendations, optimizeCorrelatedParlay } from './server/predictionEngine.ts';
+import { calibrationEngine } from './server/calibrationEngine.ts';
+import { auditManager } from './server/auditAndBankroll.ts';
+import { runBacktestSimulation } from './server/backtestEngine.ts';
+import { autoLearningEngine } from './server/autoLearningEngine.ts';
+
+dotenv.config();
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const app = express();
+const PORT = Number(process.env.PORT) || 3000;
+
+app.use(express.json());
+
+// In-memory store for alert configuration
+let alertSettings = {
+  minEdgeTrigger: 5.0,
+  minProbTrigger: 65.0,
+  notifyOnFinal: true,
+  browserNotifications: true,
+  webhookUrl: '',
+  emailAlert: ''
+};
+
+// API Route: Main NBA Overview (Scoreboard + Odds + All Market Recommendations)
+app.get('/api/nba/overview', async (req, res) => {
+  try {
+    const dateParam = req.query.date as string | undefined;
+    const forceRefresh = req.query.refresh === 'true';
+    const { data: scoreboard, source, cached } = await espnClient.getScoreboard(dateParam, forceRefresh);
+    const injuriesMap = await espnClient.getInjuries();
+
+    // Flatten injuries into list
+    const allInjuries: any[] = [];
+    for (const [teamAbbrev, injs] of Object.entries(injuriesMap)) {
+      for (const inj of injs) {
+        allInjuries.push({
+          ...inj,
+          team: teamAbbrev
+        });
+      }
+    }
+
+    let events = scoreboard.events || [];
+    let effectiveSource = source;
+    if (!events || events.length === 0) {
+      const fallbackPayload = espnClient.generateFallbackScoreboard();
+      events = fallbackPayload.events || [];
+      effectiveSource = 'FALLBACK';
+    }
+    const bankroll = auditManager.getBankroll();
+    let allRecommendations: any[] = [];
+    const gamesList: any[] = [];
+
+    for (const event of events) {
+      const comp = event.competitions?.[0];
+      const homeComp = comp?.competitors?.find((c: any) => c.homeAway === 'home');
+      const awayComp = comp?.competitors?.find((c: any) => c.homeAway === 'away');
+
+      const homeAbbrev = homeComp?.team?.abbreviation || 'NBA';
+      const awayAbbrev = awayComp?.team?.abbreviation || 'NBA';
+
+      const matchInjuries = allInjuries.filter(
+        (i) => i.team === homeAbbrev || i.team === awayAbbrev
+      );
+
+      // Generate all market bets (Moneyline, Spreads, Totals, Team Totals, Halves, Player Props, Team Props)
+      const recs = generateAllMarketRecommendations(event, matchInjuries, bankroll.currentBankroll);
+
+      // Calibrate probabilities with Platt Scaling
+      for (const r of recs) {
+        r.modelProb = calibrationEngine.calibrateProbability(r.modelProb);
+        r.edge = Number((r.modelProb - r.bookImpliedProb).toFixed(2));
+        r.evPct = Number((( (r.modelProb / 100) * r.bookOdds - 1 ) * 100).toFixed(2));
+        r.isPositiveValue = r.edge >= 1.5 && r.evPct > 0;
+      }
+
+      allRecommendations.push(...recs);
+
+      gamesList.push({
+        id: event.id,
+        date: event.date,
+        time: event.status?.type?.detail || event.status?.type?.description || 'Hoy',
+        venue: comp?.venue?.fullName || 'NBA Arena',
+        status: event.status?.type?.state || 'pre',
+        statusDetail: event.status?.type?.detail || event.status?.type?.shortDetail || 'Programado',
+        period: event.status?.period,
+        clock: event.status?.displayClock,
+        homeTeam: {
+          id: homeComp?.team?.id || '1',
+          name: homeComp?.team?.name || homeAbbrev,
+          displayName: homeComp?.team?.displayName || homeAbbrev,
+          abbrev: homeAbbrev,
+          score: homeComp?.score ? Number(homeComp.score) : 0,
+          record: homeComp?.records?.[0]?.summary || '0-0',
+          logo: homeComp?.team?.logo || `https://a.espncdn.com/i/teamlogos/nba/500/${homeAbbrev.toLowerCase()}.png`
+        },
+        awayTeam: {
+          id: awayComp?.team?.id || '2',
+          name: awayComp?.team?.name || awayAbbrev,
+          displayName: awayComp?.team?.displayName || awayAbbrev,
+          abbrev: awayAbbrev,
+          score: awayComp?.score ? Number(awayComp.score) : 0,
+          record: awayComp?.records?.[0]?.summary || '0-0',
+          logo: awayComp?.team?.logo || `https://a.espncdn.com/i/teamlogos/nba/500/${awayAbbrev.toLowerCase()}.png`
+        },
+        oddsConsensus: {
+          details: comp?.odds?.[0]?.details || `${homeAbbrev} -3.5`,
+          overUnder: comp?.odds?.[0]?.overUnder || 226.5,
+          spread: comp?.odds?.[0]?.spread || -3.5,
+          provider: comp?.odds?.[0]?.provider?.name || 'ESPN Consensus'
+        },
+        injuries: matchInjuries
+      });
+    }
+
+    // 1. Automatic Learning & Settlement: Check if any matches have completed
+    // Evaluates outcomes (WIN / LOSS), settles bets, and recalibrates Platt scaling weights
+    const learningResult = autoLearningEngine.processFinishedGames(gamesList, allRecommendations);
+
+    const modelState = calibrationEngine.getState();
+    const marketPerformance = auditManager.getMarketPerformance();
+    const clvSummary = auditManager.getClvSummary();
+    const currentBankroll = auditManager.getBankroll();
+
+    res.json({
+      success: true,
+      source: effectiveSource,
+      cached,
+      lastUpdated: espnClient.lastSuccessfulFetch,
+      games: gamesList,
+      recommendations: allRecommendations,
+      modelState,
+      bankroll: currentBankroll,
+      marketPerformance,
+      clvSummary,
+      learningResult
+    });
+  } catch (error: any) {
+    console.error('Error in /api/nba/overview:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// API Route: Pure Quantitative Factor Breakdown (Enhanced with Idea 1, 2, 3)
+app.post('/api/model/factors', (req, res) => {
+  try {
+    const { bet } = req.body;
+    if (!bet) {
+      return res.status(400).json({ success: false, error: 'Missing bet data' });
+    }
+
+    const pace = bet.factors?.paceProjected || 99.0;
+    const homeRest = bet.factors?.homeRestDays ?? 1;
+    const awayRest = bet.factors?.awayRestDays ?? 1;
+    const homeB2B = bet.factors?.homeB2B;
+    const awayB2B = bet.factors?.awayB2B;
+    const injuryShift = bet.factors?.injuryShiftPts || 0;
+    const l5NetHome = bet.factors?.homeL5NetRating ? `${bet.factors.homeL5NetRating > 0 ? '+' : ''}${bet.factors.homeL5NetRating}` : '0';
+    const l5NetAway = bet.factors?.awayL5NetRating ? `${bet.factors.awayL5NetRating > 0 ? '+' : ''}${bet.factors.awayL5NetRating}` : '0';
+    const fatigueAdv = bet.factors?.fatigueAdvantagePts || 0;
+    const bestBook = bet.bookmakers?.bestBook || 'Consenso';
+    const bestOdds = bet.bookmakers?.bestOdds || bet.bookOdds;
+    const extraEv = bet.bookmakers?.extraEvPct || 0;
+    const sharpNote = bet.sharpSignal?.divergenceNote || 'Flujo de volumen equilibrado.';
+
+    const b = (bestOdds || bet.bookOdds) - 1;
+    const p = bet.modelProb / 100;
+    const q = 1 - p;
+    const rawKelly = b > 0 ? (b * p - q) / b : 0;
+    const fractionalKelly = Number((Math.max(0, rawKelly * 0.25) * 100).toFixed(2));
+
+    const mathematicalBreakdown = {
+      summary: `Divergencia de cuota cuantificada en +${bet.edge}%: La cuota base (${bet.bookOdds}) asigna una probabilidad implícita de ${bet.bookImpliedProb}%, frente al ${bet.modelProb}% derivado del modelo multifactorial. Con Line Shopping en ${bestBook} (${bestOdds}), el EV se expande en +${extraEv}%.`,
+      edgeRationale: `Ajuste dinámico L5: Local NetRtg (${l5NetHome}) vs Visitante (${l5NetAway}). Ritmo proyectado a ${pace} posesiones/48m con impacto de descanso/fatiga de ${fatigueAdv > 0 ? `+${fatigueAdv}` : fatigueAdv} pts y ajuste de bajas de ${injuryShift > 0 ? `+${injuryShift}` : injuryShift} pts.`,
+      riskRating: bet.edge >= 6.0 ? 'Bajo' : bet.edge >= 3.0 ? 'Medio' : 'Alto',
+      matchupKey: `${sharpNote}`,
+      tacticalInsight: `Criterio de Kelly (25% fraccional): $f^* = \\frac{b \\cdot p - q}{b} \\times 0.25 = ${fractionalKelly}\\%$ del bankroll actual ($${bet.suggestedStake}).`
+    };
+
+    res.json({ success: true, analysis: mathematicalBreakdown });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// API Route: IDEA 4 - Correlated Parlay Optimizer
+app.post('/api/parlay/optimize', (req, res) => {
+  try {
+    const { bets } = req.body;
+    if (!bets || !Array.isArray(bets)) {
+      return res.status(400).json({ success: false, error: 'bets array is required' });
+    }
+    const bankroll = auditManager.getBankroll();
+    const parlay = optimizeCorrelatedParlay(bets, bankroll.currentBankroll);
+    res.json({ success: true, parlay });
+  } catch (error: any) {
+    console.error('Error optimizing parlay:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// API Route: Bankroll Management
+app.get('/api/bankroll', (req, res) => {
+  res.json({ success: true, bankroll: auditManager.getBankroll() });
+});
+
+app.post('/api/bankroll/config', (req, res) => {
+  const { initial, isPaperTrading } = req.body;
+  const updated = auditManager.setBankrollConfig(Number(initial) || 1000, isPaperTrading);
+  res.json({ success: true, bankroll: updated });
+});
+
+app.post('/api/bankroll/reset', (req, res) => {
+  const updated = auditManager.resetBankroll();
+  res.json({ success: true, bankroll: updated });
+});
+
+app.post('/api/bankroll/bet', (req, res) => {
+  const { bet } = req.body;
+  if (!bet) return res.status(400).json({ error: 'Missing bet' });
+  const placed = auditManager.placePaperBet(bet);
+  res.json({ success: true, placed, bankroll: auditManager.getBankroll() });
+});
+
+// API Route: Post-Game Verification & Audit
+app.get('/api/audit', (req, res) => {
+  res.json({
+    success: true,
+    logs: auditManager.getAuditLogs(),
+    marketPerformance: auditManager.getMarketPerformance(),
+    clvSummary: auditManager.getClvSummary()
+  });
+});
+
+app.post('/api/audit/settle', (req, res) => {
+  const { betId, resultStatus, actualScore, closingOdds } = req.body;
+  const settled = auditManager.settleBet(betId, resultStatus, actualScore, closingOdds);
+  res.json({
+    success: true,
+    settled,
+    bankroll: auditManager.getBankroll(),
+    marketPerformance: auditManager.getMarketPerformance()
+  });
+});
+
+app.post('/api/audit/reset', (req, res) => {
+  const result = auditManager.resetAuditHistory();
+  res.json({
+    success: true,
+    logs: result.logs,
+    bankroll: result.bankroll,
+    marketPerformance: auditManager.getMarketPerformance(),
+    clvSummary: auditManager.getClvSummary()
+  });
+});
+
+// API Route: Self-Calibration Engine Recalibration Trigger
+app.post('/api/calibration/recalibrate', (req, res) => {
+  const logs = auditManager.getAuditLogs();
+  const newState = calibrationEngine.recalibrate(logs);
+  res.json({ success: true, modelState: newState });
+});
+
+// API Route: Simulate Match Conclusions to demonstrate real-time auto-learning & model adaptation
+app.post('/api/learning/simulate', async (req, res) => {
+  try {
+    const { data: scoreboard } = await espnClient.getScoreboard();
+    const events = scoreboard.events || espnClient.generateFallbackScoreboard().events || [];
+    const bankroll = auditManager.getBankroll();
+    const allRecs: any[] = [];
+    const gamesList: any[] = [];
+
+    for (const event of events) {
+      const comp = event.competitions?.[0];
+      const homeComp = comp?.competitors?.find((c: any) => c.homeAway === 'home');
+      const awayComp = comp?.competitors?.find((c: any) => c.homeAway === 'away');
+      const homeAbbrev = homeComp?.team?.abbreviation || 'NBA';
+      const awayAbbrev = awayComp?.team?.abbreviation || 'NBA';
+
+      const recs = generateAllMarketRecommendations(event, [], bankroll.currentBankroll);
+      for (const r of recs) {
+        r.modelProb = calibrationEngine.calibrateProbability(r.modelProb);
+        r.edge = Number((r.modelProb - r.bookImpliedProb).toFixed(2));
+        r.evPct = Number((((r.modelProb / 100) * r.bookOdds - 1) * 100).toFixed(2));
+        r.isPositiveValue = r.edge >= 1.5 && r.evPct > 0;
+      }
+      allRecs.push(...recs);
+
+      gamesList.push({
+        id: event.id,
+        date: event.date,
+        time: 'Final',
+        venue: comp?.venue?.fullName || 'NBA Arena',
+        status: 'final',
+        statusDetail: 'Final (Simulado)',
+        homeTeam: {
+          id: homeComp?.team?.id || '1',
+          name: homeComp?.team?.name || homeAbbrev,
+          displayName: homeComp?.team?.displayName || homeAbbrev,
+          abbrev: homeAbbrev,
+          score: 104 + Math.floor(Math.random() * 20),
+          record: '30-20',
+          logo: homeComp?.team?.logo || `https://a.espncdn.com/i/teamlogos/nba/500/${homeAbbrev.toLowerCase()}.png`
+        },
+        awayTeam: {
+          id: awayComp?.team?.id || '2',
+          name: awayComp?.team?.name || awayAbbrev,
+          displayName: awayComp?.team?.displayName || awayAbbrev,
+          abbrev: awayAbbrev,
+          score: 102 + Math.floor(Math.random() * 20),
+          record: '28-22',
+          logo: awayComp?.team?.logo || `https://a.espncdn.com/i/teamlogos/nba/500/${awayAbbrev.toLowerCase()}.png`
+        },
+        oddsConsensus: { details: `${homeAbbrev} -3.5`, overUnder: 224.5, spread: -3.5, provider: 'Consenso' },
+        injuries: []
+      });
+    }
+
+    const learningResult = autoLearningEngine.simulateMatchCompletions(gamesList, allRecs);
+    res.json({
+      success: true,
+      learningResult,
+      modelState: calibrationEngine.getState(),
+      bankroll: auditManager.getBankroll(),
+      auditLogs: auditManager.getAuditLogs(),
+      marketPerformance: auditManager.getMarketPerformance()
+    });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// API Route: Get Auto-Learning Logs
+app.get('/api/learning/logs', (req, res) => {
+  res.json({
+    success: true,
+    logs: autoLearningEngine.autoLearningLogs,
+    modelState: calibrationEngine.getState()
+  });
+});
+
+// API Route: Historical Backtesting Engine
+app.post('/api/backtest', (req, res) => {
+  try {
+    const result = runBacktestSimulation(req.body);
+    res.json({ success: true, result });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// API Route: Alert configuration
+app.get('/api/alerts', (req, res) => {
+  res.json({ success: true, alerts: alertSettings });
+});
+
+app.post('/api/alerts', (req, res) => {
+  alertSettings = { ...alertSettings, ...req.body };
+  res.json({ success: true, alerts: alertSettings });
+});
+
+app.post('/api/alerts/test', (req, res) => {
+  res.json({
+    success: true,
+    message: `Notificación enviada: Se simuló disparo de alerta para apuesta con Edge > ${alertSettings.minEdgeTrigger}%`
+  });
+});
+
+// Health check
+app.get('/api/health', (req, res) => {
+  res.json({
+    status: 'ok',
+    activeSource: espnClient.activeSource,
+    model: calibrationEngine.getState().version,
+    timestamp: new Date().toISOString()
+  });
+});
+
+// Development vs Production serving
+async function startServer() {
+  const isProduction = process.env.NODE_ENV === 'production';
+
+  if (!isProduction) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true }
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (req, res) => {
+      res.sendFile(path.resolve(distPath, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`[CourtEdge Server] Running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('[CourtEdge] Startup failure:', err);
+});
