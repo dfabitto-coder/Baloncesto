@@ -445,8 +445,13 @@ export default function App() {
         setLastUpdated(data.lastUpdated || new Date().toISOString());
         if (data.modelState) setBaseModelState(data.modelState);
 
-        // Merge any newly settled learning bets into auditLogs, respecting ignored gameIds from cleared history
-        if (data.learningResult?.settledBets && data.learningResult.settledBets.length > 0) {
+        // Merge any newly settled learning bets (from 5-minute background worker or live check) into auditLogs
+        const incomingSettled: BetAuditLog[] = [
+          ...(data.learningResult?.settledBets || []),
+          ...(Array.isArray(data.auditLogs) ? data.auditLogs : [])
+        ];
+
+        if (incomingSettled.length > 0) {
           let ignoredIds: string[] = [];
           try {
             const rawIgnored = localStorage.getItem('baloncesto_ignored_game_ids');
@@ -454,8 +459,8 @@ export default function App() {
           } catch (e) {}
           const ignoredSet = new Set(ignoredIds);
 
-          const validNewBets = data.learningResult.settledBets.filter(
-            (b: BetAuditLog) => !ignoredSet.has(b.gameId)
+          const validNewBets = incomingSettled.filter(
+            (b: BetAuditLog) => b && b.id && !ignoredSet.has(b.gameId)
           );
 
           if (validNewBets.length > 0) {
@@ -481,12 +486,17 @@ export default function App() {
     }
   };
 
-  // Real-time live polling every 20 seconds + immediate refresh on tab focus
+  // Real-time live polling every 20 seconds + 5-minute background verification worker + immediate refresh on tab focus
   useEffect(() => {
     loadData(false, false);
-    const interval = setInterval(() => {
+    const liveInterval = setInterval(() => {
       loadData(true, true);
     }, 20000);
+
+    // 5-Minute Background Worker: Queries API, evaluates finished games, and updates Historial, Bankroll & Top Mercados without reload
+    const fiveMinWorkerInterval = setInterval(() => {
+      loadData(true, true);
+    }, 5 * 60 * 1000);
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
@@ -496,7 +506,8 @@ export default function App() {
     document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
-      clearInterval(interval);
+      clearInterval(liveInterval);
+      clearInterval(fiveMinWorkerInterval);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, []);
@@ -932,6 +943,41 @@ export default function App() {
     });
   }, [scaledRecommendations, filters, selectedGameId]);
 
+  // Global filtering applied to Historical Audit Logs (for Top Mercados & Historial tabs)
+  const filteredAuditLogs = useMemo(() => {
+    return auditLogs.filter((log) => {
+      if (selectedGameId && log.gameId !== selectedGameId) return false;
+
+      if (filters.mode === 'VALUE') {
+        if (log.edge < filters.minEdge) return false;
+      } else {
+        if (log.modelProb < filters.minProb) return false;
+      }
+
+      if (log.bookOdds < filters.minOdds || log.bookOdds > filters.maxOdds) return false;
+
+      if (
+        Array.isArray(filters.selectedMarkets) &&
+        filters.selectedMarkets.length > 0 &&
+        !filters.selectedMarkets.includes(log.marketType)
+      ) {
+        return false;
+      }
+
+      if (filters.searchQuery && filters.searchQuery.trim()) {
+        const q = filters.searchQuery.toLowerCase().trim();
+        const matchSel = log.selection.toLowerCase().includes(q);
+        const matchMkt = log.marketLabel.toLowerCase().includes(q);
+        const matchGame = log.match.toLowerCase().includes(q);
+        if (!matchSel && !matchMkt && !matchGame) return false;
+      }
+
+      return true;
+    });
+  }, [auditLogs, filters, selectedGameId]);
+
+  const [showLiveOnly, setShowLiveOnly] = useState(false);
+
   const availableTeams = useMemo(() => {
     const set = new Set<string>();
     for (const g of games) {
@@ -946,7 +992,7 @@ export default function App() {
     [games]
   );
 
-  // Switch navigation views cleanly without wiping user's valid filters
+  // Switch navigation views cleanly without wiping user's valid global filters
   const handleChangeView = (view: 'MAIN' | 'TOP_5' | 'TOP_MARKETS' | 'HISTORY') => {
     if (view === 'MAIN') {
       setSelectedGameId(null);
@@ -970,7 +1016,7 @@ export default function App() {
         gamesCount={games.length}
         liveGamesCount={liveGamesCount}
         picksCount={filteredBets.length}
-        auditLogsCount={auditLogs.length}
+        auditLogsCount={filteredAuditLogs.length}
         onOpenBacktest={() => setShowBacktestModal(true)}
         onOpenSettings={() => setShowSettingsModal(true)}
         onOpenFirebase={() => setShowFirebaseModal(true)}
@@ -979,23 +1025,13 @@ export default function App() {
         onToggleTheme={toggleTheme}
         currency={currency}
         onToggleCurrency={toggleCurrency}
+        showLiveOnly={showLiveOnly}
+        onToggleLiveOnly={() => setShowLiveOnly((prev) => !prev)}
       />
 
       {/* Main Content Area */}
       <main className="flex-1 mx-auto w-full max-w-7xl px-2.5 py-3 sm:px-6 sm:py-6 space-y-3 sm:space-y-6">
-        {/* Top Summary Stats Cards */}
-        <TopStatsSummary
-          totalValueBets={dynamicMetrics.totalValueBets}
-          projectedRoi={projectedRoi}
-          modelState={modelState}
-          bankroll={bankroll}
-          clvSummary={clvSummary}
-          onOpenAudit={() => handleChangeView('HISTORY')}
-          theme={theme}
-          currency={currency}
-        />
-
-        {/* TAB 1: PRINCIPAL (Filter Panel + Game Cards with Filtered Markets Inside + Comparative Table) */}
+        {/* TAB 1: PRINCIPAL (Filter Panel + Game Cards with Filtered Markets Inside + En Directo + Comparative Table) */}
         {activeView === 'MAIN' && (
           <>
             <FilterPanel
@@ -1020,12 +1056,12 @@ export default function App() {
               selectedGameId={selectedGameId}
               onSelectGame={setSelectedGameId}
               onAnalyzeGame={(bet) => setAnalyzingBet(bet)}
-              onPlaceBet={handlePlaceBet}
-              onToggleParlayLeg={handleToggleParlayLeg}
-              isBetInParlay={(id) => parlayBets.some((b) => b.id === id)}
               onResetFilters={handleResetFilters}
               currency={currency}
               theme={theme}
+              showLiveOnly={showLiveOnly}
+              onToggleLiveOnly={() => setShowLiveOnly((prev) => !prev)}
+              currentBankroll={bankroll?.currentBankroll || initialBankroll}
             />
 
             <div className="space-y-3 pt-2">
@@ -1050,8 +1086,6 @@ export default function App() {
                 onSortChange={handleSortChange}
                 onAnalyzeBet={(bet) => setAnalyzingBet(bet)}
                 onPlaceBet={handlePlaceBet}
-                onToggleParlayLeg={handleToggleParlayLeg}
-                isBetInParlay={(id) => parlayBets.some((b) => b.id === id)}
                 isPaperTrading={bankroll?.isPaperTrading ?? true}
                 onResetFilters={handleResetFilters}
                 theme={theme}
@@ -1061,24 +1095,24 @@ export default function App() {
           </>
         )}
 
-        {/* TAB 2: TOP 5 SEMÁFORO (De Mejor #1 a Menor #5 en Semáforo Verde/Amarillo/Rojo) */}
+        {/* TAB 2: TOP 5 (Las 5 mejores propuestas del día según filtros globales) */}
         {activeView === 'TOP_5' && (
           <Top5SemaforoTab
-            recommendations={scaledRecommendations}
+            recommendations={filteredBets}
             onAnalyzeBet={(bet) => setAnalyzingBet(bet)}
-            onPlaceBet={handlePlaceBet}
+            onResetFilters={handleResetFilters}
             theme={theme}
             currency={currency}
           />
         )}
 
-        {/* TAB 3: TOP MERCADOS (Evaluación de todos los mercados por partido + Top Ranking de Acierto) */}
+        {/* TAB 3: TOP MERCADOS (Ranking dinámico basado en historial y filtros globales) */}
         {activeView === 'TOP_MARKETS' && (
           <TopMarketsTab
-            logs={auditLogs}
+            logs={filteredAuditLogs}
             marketPerformance={marketPerformance}
             games={games}
-            recommendations={scaledRecommendations}
+            recommendations={filteredBets}
             onEvaluateAllBoard={handleEvaluateAllBoard}
             isEvaluating={isEvaluatingBoard}
             onPlaceBet={handlePlaceBet}
@@ -1088,17 +1122,34 @@ export default function App() {
           />
         )}
 
-        {/* TAB 3: HISTORIAL (Inline Tab View - No Floating Modal) */}
+        {/* TAB 4: HISTORIAL (Métricas Globales + Partidos Finalizados agrupados con desplegable) */}
         {activeView === 'HISTORY' && (
-          <HistoricalAuditModal
-            logs={auditLogs}
-            marketPerformance={marketPerformance}
-            clvSummary={clvSummary}
-            onSettleBet={handleSettleBet}
-            onResetHistory={handleResetAuditHistory}
-            theme={theme}
-            currency={currency}
-          />
+          <div className="space-y-4 sm:space-y-6">
+            <TopStatsSummary
+              totalValueBets={filteredBets.filter((b) => b.isPositiveValue || (b.edge >= 1.5 && b.evPct > 0)).length}
+              projectedRoi={projectedRoi}
+              modelState={modelState}
+              bankroll={bankroll}
+              clvSummary={clvSummary}
+              onOpenAudit={() => {}}
+              theme={theme}
+              currency={currency}
+            />
+
+            <HistoricalAuditModal
+              logs={filteredAuditLogs}
+              marketPerformance={marketPerformance}
+              clvSummary={clvSummary}
+              onSettleBet={handleSettleBet}
+              onResetHistory={handleResetAuditHistory}
+              onEvaluateFinishedGames={handleEvaluateAllBoard}
+              isEvaluating={isEvaluatingBoard}
+              onResetFilters={handleResetFilters}
+              totalUnfilteredCount={auditLogs.length}
+              theme={theme}
+              currency={currency}
+            />
+          </div>
         )}
       </main>
 
@@ -1166,19 +1217,6 @@ export default function App() {
           onShowToast={showToast}
         />
       )}
-
-      {/* IDEA 4: Interactive Correlated Parlay Slip */}
-      <CorrelatedParlaySlip
-        selectedBets={parlayBets}
-        onRemoveBet={(betId) => setParlayBets((prev) => prev.filter((b) => b.id !== betId))}
-        onClearAll={() => setParlayBets([])}
-        onPlaceParlay={handlePlaceParlay}
-        isOpen={isParlayOpen}
-        onToggleOpen={() => setIsParlayOpen((prev) => !prev)}
-        bankroll={bankroll?.currentBankroll || 1000}
-        currency={currency}
-        theme={theme}
-      />
     </div>
   );
 }

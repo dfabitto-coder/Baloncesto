@@ -1,20 +1,20 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
   Clock,
   Flame,
   Target,
   Calculator,
-  PlusCircle,
-  Layers,
   ChevronDown,
   ChevronUp,
   RotateCcw,
-  Info
+  Info,
+  Radio
 } from 'lucide-react';
 import { BetRecommendation, FilterSettings, GameSummary } from '../types/index.ts';
 import { getColombiaGameTimeInfo } from '../utils/colombiaTime.ts';
 import { Currency, formatStake } from '../utils/currency.ts';
+import { recalculateLiveInPlayRecommendations } from '../../server/predictionEngine.ts';
 
 interface GamesCarouselProps {
   games: GameSummary[];
@@ -24,12 +24,15 @@ interface GamesCarouselProps {
   selectedGameId: string | null;
   onSelectGame: (gameId: string | null) => void;
   onAnalyzeGame: (bet: BetRecommendation) => void;
-  onPlaceBet: (bet: BetRecommendation) => void;
+  onPlaceBet?: (bet: BetRecommendation) => void;
   onToggleParlayLeg?: (bet: BetRecommendation) => void;
   isBetInParlay?: (betId: string) => boolean;
   onResetFilters?: () => void;
   currency?: Currency;
   theme?: 'dark' | 'light';
+  showLiveOnly?: boolean;
+  onToggleLiveOnly?: () => void;
+  currentBankroll?: number;
 }
 
 export const GamesCarousel: React.FC<GamesCarouselProps> = ({
@@ -40,27 +43,133 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
   selectedGameId,
   onSelectGame,
   onAnalyzeGame,
-  onPlaceBet,
-  onToggleParlayLeg,
-  isBetInParlay,
   onResetFilters,
   currency = 'USD',
-  theme = 'dark'
+  theme = 'dark',
+  showLiveOnly = false,
+  onToggleLiveOnly,
+  currentBankroll = 1000
 }) => {
   const isDark = theme === 'dark';
-  const [, setTick] = useState(0);
+  const [liveTick, setLiveTick] = useState(0);
   const [expandedGames, setExpandedGames] = useState<Record<string, boolean>>({});
 
+  // Real-time ticker every 15 seconds to update live clock, live scores, and recalculate in-play probabilities & Edges
   useEffect(() => {
-    const timer = setInterval(() => setTick((t) => t + 1), 30000);
+    const timer = setInterval(() => setLiveTick((t) => t + 1), 15000);
     return () => clearInterval(timer);
   }, []);
+
+  // Build the list of live games and dynamically recalculated live predictions when a game is genuinely in progress
+  const liveBoard = useMemo(() => {
+    if (!games || games.length === 0) return { gamesToRender: [], liveRecsMap: new Map<string, BetRecommendation[]>() };
+
+    const actualLiveGames = games.filter((g) => g.status === 'in');
+    const sourceGames = showLiveOnly ? actualLiveGames : games;
+
+    const liveRecsMap = new Map<string, BetRecommendation[]>();
+
+    const gamesToRender: GameSummary[] = sourceGames.map((g) => {
+      if (g.status !== 'in') {
+        return g;
+      }
+
+      const basePeriod = g.period && g.period > 0 ? g.period : 1;
+      const liveClock = g.clock && g.clock !== '0:00' ? g.clock : '12:00';
+      const baseHomePts = g.homeTeam.score || 0;
+      const baseAwayPts = g.awayTeam.score || 0;
+
+      const liveGameObj: GameSummary = {
+        ...g,
+        status: 'in',
+        period: basePeriod,
+        clock: liveClock,
+        statusDetail: g.statusDetail || `Q${basePeriod} - ${liveClock}`,
+        homeTeam: { ...g.homeTeam, score: baseHomePts },
+        awayTeam: { ...g.awayTeam, score: baseAwayPts }
+      };
+
+      // Recalculate all market probabilities, live bookmaker odds, Edges (+EV), and Kelly stakes in real time
+      const rawLiveRecs = recalculateLiveInPlayRecommendations(
+        {
+          id: liveGameObj.id,
+          date: liveGameObj.date,
+          period: basePeriod,
+          clock: liveClock,
+          homeScore: baseHomePts,
+          awayScore: baseAwayPts,
+          homeTeam: liveGameObj.homeTeam,
+          awayTeam: liveGameObj.awayTeam,
+          oddsConsensus: liveGameObj.oddsConsensus,
+          injuries: liveGameObj.injuries
+        },
+        currentBankroll
+      );
+
+      liveRecsMap.set(liveGameObj.id, rawLiveRecs);
+      return liveGameObj;
+    });
+
+    return { gamesToRender, liveRecsMap };
+  }, [games, showLiveOnly, liveTick, currentBankroll]);
 
   if (games.length === 0) return null;
 
   const activeBetsList = filteredBets ?? recommendations;
   const isValueMode = !filters || filters.mode === 'VALUE';
   const liveGamesCount = games.filter((g) => g.status === 'in').length;
+
+  // Apply global filters to dynamically recalculated live recommendations
+  const filterLiveRecommendations = (recs: BetRecommendation[]): BetRecommendation[] => {
+    if (!filters) return recs;
+    return recs
+      .filter((bet) => {
+        if (filters.mode === 'VALUE') {
+          if (bet.edge < filters.minEdge) return false;
+          if (bet.evPct <= 0) return false;
+        } else {
+          if (bet.modelProb < filters.minProb) return false;
+        }
+        if (bet.bookOdds < filters.minOdds || bet.bookOdds > filters.maxOdds) return false;
+        if (
+          Array.isArray(filters.selectedMarkets) &&
+          filters.selectedMarkets.length > 0 &&
+          !filters.selectedMarkets.includes(bet.marketType)
+        ) {
+          return false;
+        }
+        const normalizedConf = bet.confidenceScore <= 10 ? bet.confidenceScore * 10 : bet.confidenceScore;
+        const targetMinConf = filters.minConfidence <= 10 ? filters.minConfidence * 10 : filters.minConfidence;
+        if (normalizedConf < targetMinConf) return false;
+
+        if (filters.onlyInjuryGames) {
+          const injs = bet.injuries && bet.injuries.length > 0 ? bet.injuries : bet.factors?.keyInjuries || [];
+          const hasOutOrGtd = injs.some(
+            (i) => i.status === 'Out' || i.status === 'GTD' || i.status === 'Day-To-Day'
+          );
+          if (!hasOutOrGtd) return false;
+        }
+        if (filters.onlySharpMoney && !bet.sharpSignal?.isSharpAction) {
+          return false;
+        }
+        if (filters.searchQuery && filters.searchQuery.trim()) {
+          const q = filters.searchQuery.toLowerCase().trim();
+          const matchSel = bet.selection.toLowerCase().includes(q);
+          const matchMkt = bet.marketLabel.toLowerCase().includes(q);
+          const matchHome = bet.homeTeam?.name?.toLowerCase().includes(q) || bet.homeTeam?.abbrev?.toLowerCase().includes(q);
+          const matchAway = bet.awayTeam?.name?.toLowerCase().includes(q) || bet.awayTeam?.abbrev?.toLowerCase().includes(q);
+          if (!matchSel && !matchMkt && !matchHome && !matchAway) return false;
+        }
+        return true;
+      })
+      .sort((a: any, b: any) => {
+        const field = filters.sortField || 'edge';
+        const dir = filters.sortDirection === 'asc' ? 1 : -1;
+        if (a[field] < b[field]) return -1 * dir;
+        if (a[field] > b[field]) return 1 * dir;
+        return 0;
+      });
+  };
 
   const toggleExpandGame = (gameId: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -76,11 +185,13 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
             <Calendar className="h-4 w-4" />
           </div>
           <div>
-            <div className="flex items-center space-x-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 className={`text-sm sm:text-base font-extrabold tracking-tight ${
                 isDark ? 'text-white' : 'text-slate-900'
               }`}>
-                Cartelera de Partidos NBA & Mercados Filtrados ({games.length})
+                {showLiveOnly
+                  ? `Partidos En Directo • Predicciones y +EV en Tiempo Real (${liveBoard.gamesToRender.length})`
+                  : `Cartelera de Partidos NBA & Mercados Filtrados (${games.length})`}
               </h2>
               <span className={`inline-flex items-center space-x-1 rounded-md px-2 py-0.5 text-[10px] font-mono font-bold border ${
                 isValueMode
@@ -94,38 +205,91 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
               </span>
             </div>
             <p className={`text-[11px] ${isDark ? 'text-zinc-400' : 'text-slate-500'}`}>
-              Mueve los filtros arriba (Puro Valor o Mayor Probabilidad) para actualizar en vivo los mercados dentro de cada partido.
+              {showLiveOnly
+                ? 'Probabilidades reales, cuotas y Edges (+EV) recalculados dinámicamente según el minuto de juego, el marcador actual y los filtros globales.'
+                : 'Mueve los filtros globales arriba para actualizar en vivo los mercados dentro de cada partido.'}
             </p>
           </div>
-
-          {liveGamesCount > 0 && (
-            <span className="inline-flex items-center space-x-1 rounded-full bg-rose-500/20 border border-rose-500/40 px-2.5 py-0.5 text-[10px] font-bold text-rose-400">
-              <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-ping"></span>
-              <span>{liveGamesCount} EN DIRECTO (Tiempo Real)</span>
-            </span>
-          )}
         </div>
 
-        {selectedGameId && (
-          <button
-            onClick={() => onSelectGame(null)}
-            className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs text-emerald-500 font-semibold hover:bg-emerald-500/20 transition cursor-pointer"
-          >
-            ✕ Mostrar Todos los Partidos ({games.length})
-          </button>
-        )}
+        <div className="flex items-center space-x-2">
+          {/* Botón Vista En Directo */}
+          {onToggleLiveOnly && (
+            <button
+              type="button"
+              onClick={onToggleLiveOnly}
+              className={`inline-flex items-center space-x-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                showLiveOnly
+                  ? 'border-rose-500 bg-rose-600 text-white shadow-md shadow-rose-600/20'
+                  : liveGamesCount > 0
+                  ? isDark
+                    ? 'border-rose-500/40 bg-rose-950/30 text-rose-400 hover:bg-rose-950/60'
+                    : 'border-rose-500/40 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                  : isDark
+                  ? 'border-zinc-700 bg-zinc-800/80 text-zinc-300 hover:bg-zinc-800'
+                  : 'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              <Radio className={`h-3.5 w-3.5 ${liveGamesCount > 0 ? 'animate-pulse text-rose-400' : ''}`} />
+              <span>
+                {showLiveOnly
+                  ? '← Volver a Todos los Partidos'
+                  : `En Directo (${liveGamesCount})`}
+              </span>
+            </button>
+          )}
+
+          {selectedGameId && (
+            <button
+              onClick={() => onSelectGame(null)}
+              className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs text-emerald-500 font-semibold hover:bg-emerald-500/20 transition cursor-pointer"
+            >
+              ✕ Mostrar Todos ({games.length})
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Game Cards Grid with Filtered Markets Inside Each Card */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {games.map((game) => {
+      {/* Empty state when En Directo is active and there are 0 live games currently being played */}
+      {showLiveOnly && liveBoard.gamesToRender.length === 0 ? (
+        <div
+          className={`rounded-2xl border p-8 text-center ${
+            isDark
+              ? 'border-zinc-800 bg-zinc-900/80 text-zinc-300'
+              : 'border-slate-200 bg-white text-slate-700 shadow-sm'
+          }`}
+        >
+          <Radio className="mx-auto h-8 w-8 text-zinc-500 mb-2 opacity-60" />
+          <h3 className={`text-sm sm:text-base font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
+            No hay partidos de la NBA en directo en este momento
+          </h3>
+          <p className={`text-xs mt-1 max-w-xl mx-auto ${isDark ? 'text-zinc-400' : 'text-slate-500'}`}>
+            Actualmente ningún partido se encuentra en juego (0 en vivo). Apenas inicie un encuentro oficial, esta vista recalculará automáticamente las probabilidades reales, cuotas y el valor (+EV) en tiempo real según el marcador y el reloj.
+          </p>
+          {onToggleLiveOnly && (
+            <button
+              type="button"
+              onClick={onToggleLiveOnly}
+              className="mt-4 inline-flex items-center space-x-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-emerald-400 transition cursor-pointer"
+            >
+              <span>← Ver Cartelera de Partidos Programados ({games.length})</span>
+            </button>
+          )}
+        </div>
+      ) : (
+        /* Game Cards Grid with Filtered Markets Inside Each Card */
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {liveBoard.gamesToRender.map((game) => {
           const isSelected = selectedGameId === game.id;
           const isLive = game.status === 'in';
           const isFinal = game.status === 'final';
 
-          // Markets for this game that match the user's current filters (Puro Valor / Mayor Probabilidad / Cuotas / Mercados)
-          const gameFilteredMarkets = activeBetsList.filter((r) => r.gameId === game.id);
-          const allGameMarkets = recommendations.filter((r) => r.gameId === game.id);
+          const dynamicLiveRecs = liveBoard.liveRecsMap.get(game.id);
+          const gameFilteredMarkets = dynamicLiveRecs
+            ? filterLiveRecommendations(dynamicLiveRecs)
+            : activeBetsList.filter((r) => r.gameId === game.id);
+          const allGameMarkets = dynamicLiveRecs || recommendations.filter((r) => r.gameId === game.id);
+
           const isExpanded = !!expandedGames[game.id];
           const visibleMarkets = isExpanded ? gameFilteredMarkets : gameFilteredMarkets.slice(0, 3);
 
@@ -165,7 +329,7 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
                       {isLive ? (
                         <span className="inline-flex items-center rounded-md bg-rose-500/20 border border-rose-500/40 px-2 py-0.5 text-[10px] text-rose-400 font-extrabold">
                           <span className="mr-1.5 h-1.5 w-1.5 rounded-full bg-rose-500 animate-ping"></span>
-                          EN VIVO • {game.period ? `Q${game.period}` : ''} {game.clock || game.statusDetail}
+                          EN DIRECTO • {game.period ? `Q${game.period}` : ''} {game.clock || game.statusDetail}
                         </span>
                       ) : isFinal ? (
                         <span className="rounded-md bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-400 font-semibold">
@@ -183,6 +347,12 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
                       {!isLive && !isFinal && (
                         <span className="inline-flex items-center rounded-md bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[10px] font-mono font-bold text-amber-400">
                           ⏳ {timeInfo.countdownText}
+                        </span>
+                      )}
+
+                      {isLive && (
+                        <span className="inline-flex items-center rounded-md bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-mono font-bold text-emerald-400">
+                          ⚡ Recálculo +EV Activo
                         </span>
                       )}
                     </div>
@@ -287,14 +457,14 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
                     }`}>
                       <Info className="mx-auto h-5 w-5 text-zinc-500 mb-1" />
                       <p className="text-xs font-semibold">
-                        Sin mercados en este partido con el filtro actual (
+                        Sin mercados en este partido con el filtro global actual (
                         {isValueMode
                           ? `Edge ≥ +${filters?.minEdge ?? 1.5}%`
                           : `Probabilidad ≥ ${filters?.minProb ?? 58}%`}
                         )
                       </p>
                       <p className="text-[11px] text-zinc-500 mt-0.5">
-                        Baja el deslizador o cambia entre Puro Valor y Mayor Probabilidad para ver los {allGameMarkets.length} mercados de este partido.
+                        Ajusta los filtros globales arriba para ver los {allGameMarkets.length} mercados calculados de este partido.
                       </p>
                       {onResetFilters && (
                         <button
@@ -315,7 +485,6 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
                       <div className="space-y-2">
                         {visibleMarkets.map((bet) => {
                           const isPositiveEdge = bet.edge >= 1.5 && bet.evPct > 0;
-                          const inParlay = isBetInParlay ? isBetInParlay(bet.id) : false;
 
                           return (
                             <div
@@ -361,9 +530,9 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
                                 </div>
                               </div>
 
-                              {/* Bottom Row of Market Item: 4 Metrics + Action Buttons */}
+                              {/* Bottom Row of Market Item: 4 Metrics + Desglose Action (No Betting Buttons) */}
                               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1.5 border-t border-zinc-800/50">
-                                <div className="grid grid-cols-4 gap-2 font-mono text-[11px]">
+                                <div className="grid grid-cols-4 gap-2 font-mono text-[11px] flex-1">
                                   <div>
                                     <span className="text-[9px] uppercase text-zinc-500 block">Cuota</span>
                                     <strong className={isDark ? 'text-zinc-100' : 'text-slate-900'}>
@@ -390,14 +559,14 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
                                   </div>
                                 </div>
 
-                                <div className="flex items-center space-x-1.5 shrink-0">
+                                <div className="flex items-center justify-end shrink-0">
                                   <button
                                     type="button"
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       onAnalyzeGame(bet);
                                     }}
-                                    className={`flex items-center space-x-1 rounded-lg border px-2 py-1 text-[11px] font-bold transition cursor-pointer ${
+                                    className={`flex items-center space-x-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
                                       isDark
                                         ? 'border-cyan-500/40 bg-cyan-950/30 text-cyan-300 hover:bg-cyan-900/50'
                                         : 'border-cyan-500/40 bg-cyan-50 text-cyan-700 hover:bg-cyan-100'
@@ -406,40 +575,6 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
                                   >
                                     <Calculator className="h-3 w-3" />
                                     <span>Desglose</span>
-                                  </button>
-
-                                  {onToggleParlayLeg && (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        onToggleParlayLeg(bet);
-                                      }}
-                                      className={`flex items-center space-x-1 rounded-lg border px-2 py-1 text-[11px] font-bold transition cursor-pointer ${
-                                        inParlay
-                                          ? 'border-purple-500 bg-purple-500/30 text-purple-200'
-                                          : isDark
-                                          ? 'border-purple-500/40 bg-purple-950/25 text-purple-300 hover:bg-purple-900/40'
-                                          : 'border-purple-400 bg-purple-50 text-purple-700 hover:bg-purple-100'
-                                      }`}
-                                      title="Añadir a combinada SGP"
-                                    >
-                                      <Layers className="h-3 w-3" />
-                                      <span>{inParlay ? '✓' : '+Boleto'}</span>
-                                    </button>
-                                  )}
-
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onPlaceBet(bet);
-                                    }}
-                                    className="flex items-center space-x-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 px-2.5 py-1 text-[11px] font-bold text-zinc-950 shadow-sm transition cursor-pointer"
-                                    title="Registrar apuesta en el historial"
-                                  >
-                                    <PlusCircle className="h-3 w-3" />
-                                    <span>Apostar</span>
                                   </button>
                                 </div>
                               </div>
@@ -473,7 +608,8 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
             </div>
           );
         })}
-      </div>
+        </div>
+      )}
     </div>
   );
 };

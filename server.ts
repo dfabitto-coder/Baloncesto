@@ -156,6 +156,7 @@ app.get('/api/nba/overview', async (req, res) => {
       bankroll: currentBankroll,
       marketPerformance,
       clvSummary,
+      auditLogs: auditManager.getAuditLogs(),
       learningResult
     });
   } catch (error: any) {
@@ -163,6 +164,100 @@ app.get('/api/nba/overview', async (req, res) => {
     res.status(500).json({ success: false, error: error.message });
   }
 });
+
+// Background Worker (Every 5 Minutes): Polls API, detects finished games, evaluates predictions with boolean/math logic, computes CLV, and updates Historial, Bankroll & Top Mercados
+async function runBackgroundVerificationWorker() {
+  try {
+    const { data: scoreboard } = await espnClient.getScoreboard(undefined, true);
+    const injuriesMap = await espnClient.getInjuries();
+    const allInjuries: any[] = [];
+    for (const [teamAbbrev, injs] of Object.entries(injuriesMap)) {
+      for (const inj of injs) {
+        allInjuries.push({ ...inj, team: teamAbbrev });
+      }
+    }
+
+    const events = scoreboard.events || [];
+    if (events.length === 0) return;
+
+    const bankroll = auditManager.getBankroll();
+    const allRecommendations: any[] = [];
+    const gamesList: any[] = [];
+
+    for (const event of events) {
+      const comp = event.competitions?.[0];
+      const homeComp = comp?.competitors?.find((c: any) => c.homeAway === 'home');
+      const awayComp = comp?.competitors?.find((c: any) => c.homeAway === 'away');
+      const homeAbbrev = homeComp?.team?.abbreviation || 'NBA';
+      const awayAbbrev = awayComp?.team?.abbreviation || 'NBA';
+
+      const matchInjuries = allInjuries.filter(
+        (i) => i.team === homeAbbrev || i.team === awayAbbrev
+      );
+
+      const recs = generateAllMarketRecommendations(event, matchInjuries, bankroll.currentBankroll);
+      for (const r of recs) {
+        const calibrated = calibrationEngine.calibrateProbability(r.modelProb);
+        r.modelProb = Number(Math.max(r.modelProb * 0.98, calibrated).toFixed(1));
+        r.edge = Number((r.modelProb - r.bookImpliedProb).toFixed(2));
+        r.evPct = Number((((r.modelProb / 100) * r.bookOdds - 1) * 100).toFixed(2));
+        r.isPositiveValue = r.edge >= 1.5 && r.evPct > 0;
+      }
+      allRecommendations.push(...recs);
+
+      const rawState = event.status?.type?.state || 'pre';
+      const normalizedStatus =
+        rawState === 'in'
+          ? 'in'
+          : rawState === 'post' || rawState === 'final' || event.status?.type?.completed
+          ? 'final'
+          : 'pre';
+
+      gamesList.push({
+        id: event.id,
+        date: event.date,
+        time: event.status?.type?.detail || 'Hoy',
+        venue: comp?.venue?.fullName || 'NBA Arena',
+        status: normalizedStatus,
+        statusDetail: event.status?.type?.detail || 'Programado',
+        period: event.status?.period,
+        clock: event.status?.displayClock,
+        homeTeam: {
+          id: homeComp?.team?.id || '1',
+          name: homeComp?.team?.name || homeAbbrev,
+          displayName: homeComp?.team?.displayName || homeAbbrev,
+          abbrev: homeAbbrev,
+          score: homeComp?.score ? Number(homeComp.score) : 0,
+          record: homeComp?.records?.[0]?.summary || '0-0',
+          logo: homeComp?.team?.logo || `https://a.espncdn.com/i/teamlogos/nba/500/${homeAbbrev.toLowerCase()}.png`
+        },
+        awayTeam: {
+          id: awayComp?.team?.id || '2',
+          name: awayComp?.team?.name || awayAbbrev,
+          displayName: awayComp?.team?.displayName || awayAbbrev,
+          abbrev: awayAbbrev,
+          score: awayComp?.score ? Number(awayComp.score) : 0,
+          record: awayComp?.records?.[0]?.summary || '0-0',
+          logo: awayComp?.team?.logo || `https://a.espncdn.com/i/teamlogos/nba/500/${awayAbbrev.toLowerCase()}.png`
+        },
+        oddsConsensus: {
+          details: comp?.odds?.[0]?.details || `${homeAbbrev} -3.5`,
+          overUnder: comp?.odds?.[0]?.overUnder || 226.5,
+          spread: comp?.odds?.[0]?.spread || -3.5,
+          provider: comp?.odds?.[0]?.provider?.name || 'ESPN Consensus'
+        },
+        injuries: matchInjuries
+      });
+    }
+
+    autoLearningEngine.processFinishedGames(gamesList, allRecommendations);
+  } catch (err) {
+    console.warn('[Background Worker] Error checking finished games:', err);
+  }
+}
+
+const FIVE_MINUTES_MS = 5 * 60 * 1000;
+setInterval(runBackgroundVerificationWorker, FIVE_MINUTES_MS);
 
 // API Route: Pure Quantitative Factor Breakdown (Enhanced with Idea 1, 2, 3)
 app.post('/api/model/factors', (req, res) => {

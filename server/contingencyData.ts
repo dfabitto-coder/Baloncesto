@@ -659,15 +659,11 @@ export const CONTINGENCY_MATCHUPS = [
     id: '401700103',
     home: 'DAL',
     away: 'GSW',
-    time: '18:30 COL',
-    offsetMinutesFromNow: -45, // Started 45 mins ago (LIVE)
+    time: '20:30 COL',
+    offsetMinutesFromNow: 195, // Programado
     venue: 'American Airlines Center, Dallas, TX',
-    status: 'in',
-    statusDetail: '3rd Qtr - 5:42',
-    period: 3,
-    clock: '5:42',
-    homeScore: 78,
-    awayScore: 74,
+    status: 'pre',
+    statusDetail: 'Hoy, 8:30 PM COL',
     marketOdds: {
       moneyline: { home: 1.62, away: 2.38 },
       spread: { line: -3.5, homeOdds: 1.92, awayOdds: 1.90 },
@@ -679,15 +675,11 @@ export const CONTINGENCY_MATCHUPS = [
     id: '401700104',
     home: 'MIL',
     away: 'NYK',
-    time: '16:00 COL',
-    offsetMinutesFromNow: -210, // Finished
+    time: '19:00 COL',
+    offsetMinutesFromNow: 105, // Programado
     venue: 'Fiserv Forum, Milwaukee, WI',
-    status: 'final',
-    statusDetail: 'Final',
-    period: 4,
-    clock: '0:00',
-    homeScore: 112,
-    awayScore: 116,
+    status: 'pre',
+    statusDetail: 'Hoy, 7:00 PM COL',
     marketOdds: {
       moneyline: { home: 2.10, away: 1.76 },
       spread: { line: 2.5, homeOdds: 1.91, awayOdds: 1.91 },

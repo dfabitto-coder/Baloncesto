@@ -229,17 +229,6 @@ export const TopMarketsTab: React.FC<TopMarketsTabProps> = ({
                 </span>
               </div>
             </div>
-
-            <button
-              onClick={onEvaluateAllBoard}
-              disabled={isEvaluating}
-              className="flex items-center space-x-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-4 py-2.5 text-xs font-bold text-white shadow-lg shadow-emerald-600/20 transition cursor-pointer"
-            >
-              <PlayCircle className={`h-4 w-4 ${isEvaluating ? 'animate-spin' : ''}`} />
-              <span>
-                {isEvaluating ? 'Evaluando todos los mercados...' : 'Evaluar Todos los Mercados de Hoy'}
-              </span>
-            </button>
           </div>
         </div>
       </div>
@@ -461,7 +450,7 @@ export const TopMarketsTab: React.FC<TopMarketsTabProps> = ({
                 <Target className="mx-auto h-8 w-8 text-zinc-500 mb-2 opacity-60" />
                 <p className="text-sm font-bold">No hay predicciones evaluadas con este filtro</p>
                 <p className="text-xs text-zinc-500 mt-1">
-                  Pulsa el botón "Evaluar Todos los Mercados de Hoy" arriba para evaluar cada mercado de la jornada actual.
+                  El modelo cuantitativo evalúa y clasifica automáticamente cada mercado una vez finalizan los partidos.
                 </p>
               </div>
             ) : (
@@ -618,17 +607,11 @@ export const TopMarketsTab: React.FC<TopMarketsTabProps> = ({
                           <div className="flex items-center space-x-1">
                             <button
                               onClick={() => onAnalyzeBet(pred)}
-                              className={`rounded px-2 py-0.5 text-[10px] font-sans font-semibold ${
+                              className={`rounded px-2.5 py-0.5 text-[10px] font-sans font-semibold cursor-pointer ${
                                 isDark ? 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700' : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
                               }`}
                             >
-                              Ver
-                            </button>
-                            <button
-                              onClick={() => onPlaceBet(pred)}
-                              className="rounded bg-emerald-600 hover:bg-emerald-500 px-2 py-0.5 text-[10px] font-sans font-bold text-white"
-                            >
-                              Apostar
+                              Desglose
                             </button>
                           </div>
                         </div>

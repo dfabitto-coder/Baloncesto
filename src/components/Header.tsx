@@ -10,7 +10,8 @@ import {
   Cloud,
   CheckCircle2,
   LayoutDashboard,
-  Trophy
+  Trophy,
+  Flame
 } from 'lucide-react';
 import { User } from 'firebase/auth';
 import { AppUser } from '../lib/firebase.ts';
@@ -38,6 +39,8 @@ interface HeaderProps {
   onToggleTheme: () => void;
   currency: Currency;
   onToggleCurrency: () => void;
+  showLiveOnly?: boolean;
+  onToggleLiveOnly?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -58,7 +61,9 @@ export const Header: React.FC<HeaderProps> = ({
   theme,
   onToggleTheme,
   currency,
-  onToggleCurrency
+  onToggleCurrency,
+  showLiveOnly = false,
+  onToggleLiveOnly
 }) => {
   const isDark = theme === 'dark';
 
@@ -100,15 +105,36 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Right Quick Actions: Live Indicator + Refresh + PWA Install + Currency + Theme */}
           <div className="flex items-center space-x-1.5 sm:space-x-2">
-            {liveGamesCount > 0 && (
-              <div
-                className="flex items-center space-x-1.5 rounded-full px-2 py-0.5 text-[10px] sm:text-[11px] font-bold border border-rose-500/40 bg-rose-950/50 text-rose-300"
-                title="Partidos jugándose en directo ahora mismo"
-              >
-                <span className="h-2 w-2 rounded-full bg-rose-500 animate-ping"></span>
-                <span>{liveGamesCount} EN DIRECTO</span>
-              </div>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (activeView !== 'MAIN') onChangeView('MAIN');
+                if (onToggleLiveOnly) onToggleLiveOnly();
+              }}
+              className={`flex items-center space-x-1.5 rounded-full px-2.5 py-1 text-[10px] sm:text-[11px] font-bold border transition cursor-pointer ${
+                showLiveOnly
+                  ? 'border-rose-500 bg-rose-600 text-white shadow-sm'
+                  : liveGamesCount > 0
+                  ? 'border-rose-500/40 bg-rose-950/50 text-rose-300 hover:bg-rose-900/60'
+                  : isDark
+                  ? 'border-zinc-700 bg-zinc-800/70 text-zinc-400 hover:bg-zinc-800'
+                  : 'border-slate-300 bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+              title="Desplegar vista de partidos En Directo con probabilidades y Edges recalculados en tiempo real"
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  showLiveOnly
+                    ? 'bg-white'
+                    : liveGamesCount > 0
+                    ? 'bg-rose-500 animate-ping'
+                    : isDark
+                    ? 'bg-zinc-500'
+                    : 'bg-slate-400'
+                }`}
+              ></span>
+              <span>{liveGamesCount > 0 ? `${liveGamesCount} EN DIRECTO` : '0 EN DIRECTO'}</span>
+            </button>
 
             {activeSource === 'ESPN' ? (
               <div
@@ -189,7 +215,7 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         </div>
 
-        {/* Second Row: All Navigation Tabs (Principal, Top 5 Semáforo, Top Mercados, Historial) + Utility Buttons in ONE Top Bar */}
+        {/* Second Row: All Navigation Tabs (Principal, Top 5, Top Mercados, Historial) + Utility Buttons in ONE Top Bar */}
         <div
           className={`flex items-center justify-between gap-1.5 overflow-x-auto no-scrollbar pt-1.5 border-t ${
             isDark ? 'border-zinc-800/70' : 'border-slate-200/80'
@@ -223,14 +249,10 @@ export const Header: React.FC<HeaderProps> = ({
                   ? 'bg-zinc-900 text-zinc-300 hover:text-white border border-zinc-800'
                   : 'bg-slate-100 text-slate-700 hover:text-slate-900 border border-slate-200'
               }`}
-              title="Top 5 Predicciones de Mejor a Peor (Semáforo)"
+              title="Top 5 mejores propuestas del día"
             >
-              <span className="flex items-center space-x-0.5">
-                <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                <span className="h-2 w-2 rounded-full bg-amber-400" />
-                <span className="h-2 w-2 rounded-full bg-rose-400" />
-              </span>
-              <span>Top 5 Semáforo</span>
+              <Flame className="h-3.5 w-3.5 shrink-0" />
+              <span>Top 5</span>
             </button>
 
             <button

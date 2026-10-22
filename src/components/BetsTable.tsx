@@ -238,42 +238,18 @@ export const BetsTable: React.FC<BetsTableProps> = ({
                   ) : null}
                 </div>
 
-                {/* Touch Actions: Statistical Breakdown, Place Bet, and IDEA 4 (+ Boleto) */}
-                <div className="grid grid-cols-3 gap-1.5">
+                {/* Touch Action: Statistical Breakdown (No Betting Buttons) */}
+                <div className="flex items-center justify-end">
                   <button
                     onClick={() => onAnalyzeBet(bet)}
-                    className={`flex items-center justify-center space-x-1 rounded-lg border py-2 text-xs font-bold active:scale-[0.98] transition min-h-[38px] ${
+                    className={`w-full flex items-center justify-center space-x-1.5 rounded-lg border py-2 text-xs font-bold active:scale-[0.98] transition min-h-[38px] cursor-pointer ${
                       isDark
                         ? 'border-cyan-500/40 bg-cyan-950/20 text-cyan-400 hover:bg-cyan-900/40'
                         : 'border-cyan-500/40 bg-cyan-50 text-cyan-700 hover:bg-cyan-100'
                     }`}
                   >
-                    <Calculator className="h-3 w-3" />
-                    <span>Desglose</span>
-                  </button>
-
-                  {/* IDEA 4: Parlay Slip Button */}
-                  <button
-                    onClick={() => onToggleParlayLeg && onToggleParlayLeg(bet)}
-                    className={`flex items-center justify-center space-x-1 rounded-lg border py-2 text-xs font-bold active:scale-[0.98] transition min-h-[38px] ${
-                      isBetInParlay && isBetInParlay(bet.id)
-                        ? 'border-purple-500 bg-purple-500/30 text-purple-200 shadow-sm shadow-purple-500/40'
-                        : isDark
-                        ? 'border-purple-500/40 bg-purple-950/20 text-purple-400 hover:bg-purple-900/40'
-                        : 'border-purple-400 bg-purple-50 text-purple-700 hover:bg-purple-100'
-                    }`}
-                    title="Añadir a la combinada inteligente"
-                  >
-                    <Layers className="h-3 w-3" />
-                    <span>{isBetInParlay && isBetInParlay(bet.id) ? '✓ Boleto' : '+ Boleto'}</span>
-                  </button>
-
-                  <button
-                    onClick={() => onPlaceBet(bet)}
-                    className="flex items-center justify-center space-x-1 rounded-lg bg-emerald-500 py-2 text-xs font-bold text-zinc-950 hover:bg-emerald-400 active:scale-[0.98] transition shadow-md shadow-emerald-500/20 min-h-[38px]"
-                  >
-                    <PlusCircle className="h-3 w-3 fill-current" />
-                    <span>Apostar</span>
+                    <Calculator className="h-3.5 w-3.5" />
+                    <span>Ver Desglose Matemático</span>
                   </button>
                 </div>
 
@@ -592,12 +568,12 @@ export const BetsTable: React.FC<BetsTableProps> = ({
                         )}
                       </td>
 
-                      {/* Actions with IDEA 4 Parlay Button */}
+                      {/* Actions: Statistical Breakdown & Expand (No Betting Buttons) */}
                       <td className="py-3 pl-3 pr-4 text-center">
                         <div className="flex items-center justify-center space-x-1.5">
                           <button
                             onClick={() => onAnalyzeBet(bet)}
-                            className={`flex items-center space-x-1 rounded-lg border px-2 py-1 text-xs font-semibold transition ${
+                            className={`flex items-center space-x-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
                               isDark
                                 ? 'border-cyan-500/40 bg-cyan-950/30 text-cyan-400 hover:bg-cyan-900/50'
                                 : 'border-cyan-500/40 bg-cyan-50 text-cyan-700 hover:bg-cyan-100'
@@ -608,34 +584,9 @@ export const BetsTable: React.FC<BetsTableProps> = ({
                             <span>Desglose</span>
                           </button>
 
-                          {/* IDEA 4: Parlay Slip Button */}
-                          <button
-                            onClick={() => onToggleParlayLeg && onToggleParlayLeg(bet)}
-                            className={`flex items-center space-x-1 rounded-lg border px-2 py-1 text-xs font-semibold transition ${
-                              isBetInParlay && isBetInParlay(bet.id)
-                                ? 'border-purple-500 bg-purple-500/30 text-purple-200 shadow-sm shadow-purple-500/30 font-bold'
-                                : isDark
-                                ? 'border-purple-500/40 bg-purple-950/30 text-purple-400 hover:bg-purple-900/50'
-                                : 'border-purple-400 bg-purple-50 text-purple-700 hover:bg-purple-100'
-                            }`}
-                            title="Añadir a la combinada inteligente"
-                          >
-                            <Layers className="h-3 w-3" />
-                            <span>{isBetInParlay && isBetInParlay(bet.id) ? '✓ Boleto' : '+ Boleto'}</span>
-                          </button>
-
-                          <button
-                            onClick={() => onPlaceBet(bet)}
-                            className="flex items-center space-x-1 rounded-lg bg-emerald-500 px-2.5 py-1 text-xs font-bold text-zinc-950 hover:bg-emerald-400 shadow-sm"
-                            title="Registrar Apuesta"
-                          >
-                            <PlusCircle className="h-3 w-3 fill-current" />
-                            <span>Apostar</span>
-                          </button>
-
                           <button
                             onClick={() => toggleRow(bet.id)}
-                            className="rounded p-1 text-zinc-500 hover:text-zinc-300"
+                            className="rounded p-1 text-zinc-500 hover:text-zinc-300 cursor-pointer"
                             title="Factores y Cuotas Multicasa"
                           >
                             {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}

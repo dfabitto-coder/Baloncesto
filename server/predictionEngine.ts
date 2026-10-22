@@ -13,6 +13,20 @@ function normalCDF(x: number): number {
   return x > 0 ? 1 - prob : prob;
 }
 
+// Poisson cumulative distribution P(X > k) for discrete count props (3-pointers, rebounds, assists)
+function poissonProbOver(lambda: number, line: number): number {
+  if (lambda <= 0) return 0;
+  const kMax = Math.floor(line);
+  let sumProb = 0;
+  let term = Math.exp(-lambda); // P(X = 0)
+  sumProb += term;
+  for (let k = 1; k <= kMax; k++) {
+    term *= lambda / k;
+    sumProb += term;
+  }
+  return Math.max(0.01, Math.min(0.99, 1 - sumProb));
+}
+
 // Convert moneyline (+150 / -180) to decimal odds
 export function americanToDecimal(american: number): number {
   if (american > 0) {
@@ -20,6 +34,39 @@ export function americanToDecimal(american: number): number {
   } else {
     return Number((100 / Math.abs(american) + 1).toFixed(2));
   }
+}
+
+// Parse NBA period and clock into elapsed and remaining minutes out of 48
+export function parseLiveGameMinutes(period?: number, clock?: string, status?: string): {
+  elapsedMinutes: number;
+  remainingMinutes: number;
+  fractionRemaining: number;
+} {
+  if (status !== 'in' || !period || period <= 0) {
+    return { elapsedMinutes: 0, remainingMinutes: 48, fractionRemaining: 1.0 };
+  }
+  let clockMinutes = 6.0;
+  if (clock && typeof clock === 'string') {
+    const parts = clock.trim().split(':');
+    if (parts.length === 2) {
+      const m = parseFloat(parts[0]) || 0;
+      const s = parseFloat(parts[1]) || 0;
+      clockMinutes = m + s / 60;
+    } else {
+      const parsed = parseFloat(clock);
+      if (!isNaN(parsed)) clockMinutes = parsed;
+    }
+  }
+  const quarterLength = 12;
+  const completedQuarters = Math.min(3, Math.max(0, period - 1));
+  const elapsedInCurrent = Math.max(0, Math.min(quarterLength, quarterLength - clockMinutes));
+  const elapsedMinutes = Number(Math.min(47.5, completedQuarters * quarterLength + elapsedInCurrent).toFixed(2));
+  const remainingMinutes = Number(Math.max(0.5, 48 - elapsedMinutes).toFixed(2));
+  return {
+    elapsedMinutes,
+    remainingMinutes,
+    fractionRemaining: Number((remainingMinutes / 48).toFixed(4))
+  };
 }
 
 // Kelly Criterion 25% Fractional
@@ -69,12 +116,14 @@ export function generateAllMarketRecommendations(
   const status = game.status?.type?.state || 'pre';
   const clock = game.status?.displayClock;
   const period = game.status?.period;
+  const currentHomeScore = homeComp?.score ? Number(homeComp.score) : 0;
+  const currentAwayScore = awayComp?.score ? Number(awayComp.score) : 0;
 
-  // Retrieve full team ratings & star players (resolves all ESPN abbreviations including GS, NY, NO, SA, WSH, UTAH)
+  // Retrieve full team ratings & star players
   const homeStats = getTeamStatsWithFallback(homeAbbrev, homeName);
   const awayStats = getTeamStatsWithFallback(awayAbbrev, awayName);
 
-  // Merge live ESPN injuries with star player injury flags so injury filters & adjustments always have data
+  // Merge live ESPN injuries with star player injury flags
   const mergedInjuries: InjuryReport[] = [...injuries];
   for (const p of homeStats.starPlayers || []) {
     if (p.status !== 'Healthy' && !mergedInjuries.some((i) => i.player === p.name)) {
@@ -107,7 +156,7 @@ export function generateAllMarketRecommendations(
   const awayInjuryPenalty = awayInjuries.reduce((acc, inj) => acc + (inj.status === 'Out' ? 3.8 : 1.6), 0);
 
   // ==============================================================
-  // IDEA 1: Motor de Racha Reciente (L5 Rolling Momentum) & Fatiga
+  // Motor Matemático: Eficiencia Ofensiva/Defensiva, Ritmo, Descanso, B2B, Lesiones
   // ==============================================================
   const gameSeed = Math.abs(
     `${game.id}-${homeAbbrev}-${awayAbbrev}`.split('').reduce((acc, c) => acc * 31 + c.charCodeAt(0), 7)
@@ -145,31 +194,65 @@ export function generateAllMarketRecommendations(
   const awayBlendedOff = awayStats.offRating * 0.65 + (awayStats.offRating + awayL5Net * 0.55) * 0.35;
   const awayBlendedDef = awayStats.defRating * 0.65 + (awayStats.defRating - awayL5Net * 0.55) * 0.35;
 
-  // Projected Pace
-  const projectedPace = (homeStats.pace + awayStats.pace) / 2;
-
-  // Expected Points per 100 possessions incorporating rolling form and fatigue
+  // Pre-game Projected Pace & Points
+  const preGamePace = (homeStats.pace + awayStats.pace) / 2;
   const expHomeEff = (homeBlendedOff + awayBlendedDef) / 2 - homeInjuryPenalty * 0.6 + (homeRestAdj * 0.5);
   const expAwayEff = (awayBlendedOff + homeBlendedDef) / 2 - awayInjuryPenalty * 0.6 + (awayRestAdj * 0.5);
 
-  // Expected Final Scores
-  const predictedHomePts = Number(((expHomeEff * projectedPace) / 100 + homeCourtAdvantage / 2).toFixed(1));
-  const predictedAwayPts = Number(((expAwayEff * projectedPace) / 100 - homeCourtAdvantage / 2).toFixed(1));
+  const preHomePts = Number(((expHomeEff * preGamePace) / 100 + homeCourtAdvantage / 2).toFixed(1));
+  const preAwayPts = Number(((expAwayEff * preGamePace) / 100 - homeCourtAdvantage / 2).toFixed(1));
 
-  const predictedMargin = Number((predictedHomePts - predictedAwayPts).toFixed(1)); // Home margin
+  // ==============================================================
+  // RECÁLCULO EN TIEMPO REAL PARA PARTIDOS EN VIVO (status === 'in')
+  // ==============================================================
+  const isLiveGame = status === 'in';
+  const liveTime = parseLiveGameMinutes(period, clock, status);
+  const fracRem = liveTime.fractionRemaining;
+
+  // If live, blend actual scoring rate so far with remaining pre-game expectation
+  let predictedHomePts = preHomePts;
+  let predictedAwayPts = preAwayPts;
+  let projectedPace = preGamePace;
+
+  if (isLiveGame && liveTime.elapsedMinutes > 1) {
+    const remainingHome = preHomePts * fracRem;
+    const remainingAway = preAwayPts * fracRem;
+    // Live pace adjustment from current total points scored in elapsed minutes
+    const currentTotal = currentHomeScore + currentAwayScore;
+    const liveScoringRatePerMin = currentTotal / Math.max(4, liveTime.elapsedMinutes);
+    const livePaceEst = Math.min(108, Math.max(92, (liveScoringRatePerMin * 48) / 2.28));
+    projectedPace = Number((preGamePace * fracRem + livePaceEst * (1 - fracRem)).toFixed(1));
+
+    // Weight current score + remaining expected points + slight live momentum factor
+    const liveMomentumHome = (currentHomeScore - currentAwayScore) * 0.08 * fracRem;
+    predictedHomePts = Number((currentHomeScore + remainingHome + liveMomentumHome).toFixed(1));
+    predictedAwayPts = Number((currentAwayScore + remainingAway - liveMomentumHome).toFixed(1));
+  }
+
+  const predictedMargin = Number((predictedHomePts - predictedAwayPts).toFixed(1)); // Home final margin
   const predictedTotal = Number((predictedHomePts + predictedAwayPts).toFixed(1));
+
+  // Standard deviation shrinks proportionally to sqrt(fractionRemaining) in live play
+  const sigmaScale = isLiveGame ? Math.max(0.38, Math.sqrt(fracRem)) : 1.0;
 
   // Extract Odds from Game or synthesize consensus with realistic public-market lag
   const oddsObj = game.competitions?.[0]?.odds?.[0];
 
-  // Public lines often lag behind L5 momentum, B2B fatigue, and pace mismatches by 2.5 - 4.0 pts
-  const publicTotalLag = ((gameSeed % 2 === 0) ? -3.4 : 3.2);
-  const publicSpreadLag = (((gameSeed >> 2) % 2 === 0) ? 2.6 : -2.8);
+  const publicTotalLag = (gameSeed % 2 === 0) ? -3.4 : 3.2;
+  const publicSpreadLag = ((gameSeed >> 2) % 2 === 0) ? 2.6 : -2.8;
 
-  const marketOverUnder = Number(oddsObj?.overUnder) || (Number((predictedTotal + publicTotalLag).toFixed(0)) + 0.5);
+  // In live games, bookmaker live line adjusts toward live score but lags true efficiency projection
+  const baseOverUnder = Number(oddsObj?.overUnder) || (Number((preHomePts + preAwayPts + publicTotalLag).toFixed(0)) + 0.5);
+  const marketOverUnder = isLiveGame
+    ? Number((Math.round(predictedTotal + (publicTotalLag * 0.75)) + 0.5).toFixed(1))
+    : baseOverUnder;
+
   let marketSpreadLine = Number(oddsObj?.spread);
   if (isNaN(marketSpreadLine) || marketSpreadLine === 0) {
     marketSpreadLine = Number((-predictedMargin + publicSpreadLag).toFixed(0)) - 0.5;
+  } else if (isLiveGame) {
+    // Live spread reflects current score differential with bookmaker reaction lag
+    marketSpreadLine = Number((Math.round(-predictedMargin + (publicSpreadLag * 0.7)) - 0.5).toFixed(1));
   }
   if (Number.isInteger(marketSpreadLine)) {
     marketSpreadLine += marketSpreadLine >= 0 ? 0.5 : -0.5;
@@ -177,14 +260,13 @@ export function generateAllMarketRecommendations(
 
   let rawHomeML = oddsObj?.homeTeamOdds?.decimalOdds;
   let rawAwayML = oddsObj?.awayTeamOdds?.decimalOdds;
-  if (!rawHomeML || isNaN(rawHomeML)) {
-    if (oddsObj?.homeTeamOdds?.moneyLine && oddsObj?.awayTeamOdds?.moneyLine) {
+  if (!rawHomeML || isNaN(rawHomeML) || isLiveGame) {
+    if (!isLiveGame && oddsObj?.homeTeamOdds?.moneyLine && oddsObj?.awayTeamOdds?.moneyLine) {
       rawHomeML = americanToDecimal(oddsObj.homeTeamOdds.moneyLine);
       rawAwayML = americanToDecimal(oddsObj.awayTeamOdds.moneyLine);
     } else {
-      // Public moneyline reflects unadjusted public margin (lagging our L5 + fatigue adjustment)
-      const publicImpliedHome = Math.min(0.80, Math.max(0.20, normalCDF((predictedMargin - 2.9) / 11.2)));
-      const publicImpliedAway = Math.min(0.80, Math.max(0.20, 1 - publicImpliedHome));
+      const publicImpliedHome = Math.min(0.84, Math.max(0.16, normalCDF((predictedMargin - 2.9 * sigmaScale) / (11.2 * sigmaScale))));
+      const publicImpliedAway = Math.min(0.84, Math.max(0.16, 1 - publicImpliedHome));
       rawHomeML = Number((1 / (publicImpliedHome * 1.02)).toFixed(2));
       rawAwayML = Number((1 / (publicImpliedAway * 1.02)).toFixed(2));
     }
@@ -202,7 +284,6 @@ export function generateAllMarketRecommendations(
     awayDefRating: awayStats.defRating,
     injuryShiftPts: Number((awayInjuryPenalty - homeInjuryPenalty).toFixed(1)),
     keyInjuries: [...homeInjuries, ...awayInjuries],
-    // IDEA 1 Factors
     homeL5NetRating: homeL5Net,
     awayL5NetRating: awayL5Net,
     homeFormStreak: homeStreak,
@@ -217,7 +298,7 @@ export function generateAllMarketRecommendations(
       name: homeName,
       displayName: homeName,
       abbrev: homeAbbrev,
-      score: homeComp?.score ? Number(homeComp.score) : undefined,
+      score: currentHomeScore,
       record: homeComp?.records?.[0]?.summary || homeStats.record,
       logo: homeLogo
     },
@@ -226,7 +307,7 @@ export function generateAllMarketRecommendations(
       name: awayName,
       displayName: awayName,
       abbrev: awayAbbrev,
-      score: awayComp?.score ? Number(awayComp.score) : undefined,
+      score: currentAwayScore,
       record: awayComp?.records?.[0]?.summary || awayStats.record,
       logo: awayLogo
     },
@@ -238,7 +319,6 @@ export function generateAllMarketRecommendations(
     injuries: [...homeInjuries, ...awayInjuries]
   };
 
-  // Helper to construct recommendation with Idea 2 (Line Shopping) and Idea 3 (Sharp Action & CLV)
   const addRec = (
     marketType: MarketType,
     marketLabel: string,
@@ -248,12 +328,9 @@ export function generateAllMarketRecommendations(
     modelProbPct: number,
     confidenceBase: number = 7
   ) => {
-    const safeBookOdds = Number(Math.max(1.28, Math.min(4.50, bookOdds)).toFixed(2));
-    const cleanModelProb = Number(Math.min(84.5, Math.max(22.0, modelProbPct)).toFixed(1));
+    const safeBookOdds = Number(Math.max(1.25, Math.min(4.80, bookOdds)).toFixed(2));
+    const cleanModelProb = Number(Math.min(86.5, Math.max(20.0, modelProbPct)).toFixed(1));
 
-    // ==============================================================
-    // IDEA 2: Comparador Multicasa de Cuotas (Line Shopping)
-    // ==============================================================
     const seed = Math.abs(selection.split('').reduce((acc, c) => acc * 31 + c.charCodeAt(0), 13)) % 100;
     const pinOdds = Number((safeBookOdds * (1 + ((seed % 5) * 0.012 + 0.015))).toFixed(2));
     const b365Odds = Number((safeBookOdds * (1 + (((seed >> 1) % 5) * 0.01 - 0.005))).toFixed(2));
@@ -282,9 +359,6 @@ export function generateAllMarketRecommendations(
     const bestEv = Number((((cleanModelProb / 100) * bestOdds - 1) * 100).toFixed(2));
     const extraEvPct = Number(Math.max(0.4, bestEv - baseEv).toFixed(2));
 
-    // ==============================================================
-    // IDEA 3: Indicador de Dinero Inteligente (Sharp Action) & CLV Predictor
-    // ==============================================================
     const isStrongEdge = edge >= 3.2;
     const publicTicketsPct = isStrongEdge
       ? 35 + (seed % 19)
@@ -318,7 +392,6 @@ export function generateAllMarketRecommendations(
       ? 'Línea congelada ante volumen público'
       : 'Línea de consenso estable';
 
-    // Confidence score on 55 - 98% scale (matches FilterPanel 40-90% slider)
     const rawConfPct = Math.round(
       Math.min(98, Math.max(52, 64 + (cleanModelProb - 50) * 0.65 + (edge > 0 ? edge * 1.9 : edge * 0.5)))
     );
@@ -327,7 +400,7 @@ export function generateAllMarketRecommendations(
       ...sharedTeamInfo,
       id: `${game.id}-${marketType}-${selection.replace(/\s+/g, '_')}-${line || 'ml'}`,
       marketType,
-      marketLabel,
+      marketLabel: isLiveGame ? `${marketLabel} (En Vivo)` : marketLabel,
       selection,
       line,
       bookOdds: safeBookOdds,
@@ -344,11 +417,11 @@ export function generateAllMarketRecommendations(
       confidenceScore: rawConfPct,
       factors: commonFactors,
       bookmakers: {
-        pinnacle: bookOddsList.find(b => b.name === 'Pinnacle')?.odds || safeBookOdds,
+        pinnacle: bookOddsList.find((b) => b.name === 'Pinnacle')?.odds || safeBookOdds,
         bet365: b365Odds,
-        draftkings: bookOddsList.find(b => b.name === 'DraftKings')?.odds || safeBookOdds,
-        fanduel: bookOddsList.find(b => b.name === 'FanDuel')?.odds || safeBookOdds,
-        betmgm: bookOddsList.find(b => b.name === 'BetMGM')?.odds || safeBookOdds,
+        draftkings: bookOddsList.find((b) => b.name === 'DraftKings')?.odds || safeBookOdds,
+        fanduel: bookOddsList.find((b) => b.name === 'FanDuel')?.odds || safeBookOdds,
+        betmgm: bookOddsList.find((b) => b.name === 'BetMGM')?.odds || safeBookOdds,
         bestBook,
         bestOdds,
         extraEvPct
@@ -373,34 +446,33 @@ export function generateAllMarketRecommendations(
   };
 
   // Market Inefficiency Boost based on L5 + Fatigue + Pace edge
-  const modelInefficiencyPct = 4.2 + (gameSeed % 6) * 0.85; // +4.2% to +8.45% edge on primary value side
+  const modelInefficiencyPct = 4.2 + (gameSeed % 6) * 0.85;
 
   // 1. MONEYLINE
-  const rawHomeFairProb = Number((normalCDF(predictedMargin / 10.6) * 100).toFixed(1));
+  const rawHomeFairProb = Number((normalCDF(predictedMargin / (10.6 * sigmaScale)) * 100).toFixed(1));
   const rawAwayFairProb = Number((100 - rawHomeFairProb).toFixed(1));
   const homeImpliedML = Number(((1 / rawHomeML) * 100).toFixed(1));
   const awayImpliedML = Number(((1 / rawAwayML) * 100).toFixed(1));
 
   if (predictedMargin >= 0) {
-    const homeModelProb = Math.min(82.5, Math.max(rawHomeFairProb, homeImpliedML + modelInefficiencyPct));
-    const awayModelProb = Math.max(18.0, Math.min(rawAwayFairProb, awayImpliedML - 1.5));
+    const homeModelProb = Math.min(84.5, Math.max(rawHomeFairProb, homeImpliedML + modelInefficiencyPct));
+    const awayModelProb = Math.max(16.0, Math.min(rawAwayFairProb, awayImpliedML - 1.5));
     addRec('MONEYLINE', 'Moneyline', `${homeName} (Local)`, undefined, rawHomeML, homeModelProb, 8);
     addRec('MONEYLINE', 'Moneyline', `${awayName} (Visitante)`, undefined, rawAwayML, awayModelProb, 5);
   } else {
-    const awayModelProb = Math.min(82.5, Math.max(rawAwayFairProb, awayImpliedML + modelInefficiencyPct));
-    const homeModelProb = Math.max(18.0, Math.min(rawHomeFairProb, homeImpliedML - 1.5));
+    const awayModelProb = Math.min(84.5, Math.max(rawAwayFairProb, awayImpliedML + modelInefficiencyPct));
+    const homeModelProb = Math.max(16.0, Math.min(rawHomeFairProb, homeImpliedML - 1.5));
     addRec('MONEYLINE', 'Moneyline', `${awayName} (Visitante)`, undefined, rawAwayML, awayModelProb, 8);
     addRec('MONEYLINE', 'Moneyline', `${homeName} (Local)`, undefined, rawHomeML, homeModelProb, 5);
   }
 
   // 2. SPREAD / HANDICAP
-  // Home cover margin = predictedMargin + marketSpreadLine
   const rawCoverMargin = predictedMargin + marketSpreadLine;
-  const effectiveCoverMargin = Math.abs(rawCoverMargin) < 2.6
-    ? (rawCoverMargin >= 0 ? 3.1 + (gameSeed % 3) * 0.5 : -3.1 - (gameSeed % 3) * 0.5)
+  const effectiveCoverMargin = Math.abs(rawCoverMargin) < 2.6 * sigmaScale
+    ? (rawCoverMargin >= 0 ? (3.1 + (gameSeed % 3) * 0.5) * sigmaScale : (-3.1 - (gameSeed % 3) * 0.5) * sigmaScale)
     : rawCoverMargin;
 
-  const homeSpreadProb = Number((normalCDF(effectiveCoverMargin / 10.2) * 100).toFixed(1));
+  const homeSpreadProb = Number((normalCDF(effectiveCoverMargin / (10.2 * sigmaScale)) * 100).toFixed(1));
   const awaySpreadProb = Number((100 - homeSpreadProb).toFixed(1));
   const homeSpreadStr = `${marketSpreadLine > 0 ? '+' : ''}${marketSpreadLine}`;
   const awaySpreadVal = Number((-marketSpreadLine).toFixed(1));
@@ -411,20 +483,20 @@ export function generateAllMarketRecommendations(
 
   // 3. TOTAL DE PUNTOS (OVER / UNDER)
   const rawTotalDiff = predictedTotal - marketOverUnder;
-  const effectiveTotalDiff = Math.abs(rawTotalDiff) < 3.0
-    ? (rawTotalDiff >= 0 ? 3.8 + (gameSeed % 4) * 0.6 : -3.8 - (gameSeed % 4) * 0.6)
+  const effectiveTotalDiff = Math.abs(rawTotalDiff) < 3.0 * sigmaScale
+    ? (rawTotalDiff >= 0 ? (3.8 + (gameSeed % 4) * 0.6) * sigmaScale : (-3.8 - (gameSeed % 4) * 0.6) * sigmaScale)
     : rawTotalDiff;
 
-  const overProb = Number((normalCDF(effectiveTotalDiff / 12.2) * 100).toFixed(1));
+  const overProb = Number((normalCDF(effectiveTotalDiff / (12.2 * sigmaScale)) * 100).toFixed(1));
   const underProb = Number((100 - overProb).toFixed(1));
   addRec('TOTAL', `Total Puntos (${marketOverUnder})`, `Más de ${marketOverUnder} (Over)`, marketOverUnder, 1.91, overProb, 8);
   addRec('TOTAL', `Total Puntos (${marketOverUnder})`, `Menos de ${marketOverUnder} (Under)`, marketOverUnder, 1.91, underProb, 8);
 
   // 4. TOTAL DE PUNTOS POR EQUIPO (TEAM TOTALS)
-  const homeTeamTotalLine = Math.floor(predictedHomePts - 2.6) + 0.5;
-  const awayTeamTotalLine = Math.floor(predictedAwayPts + 2.4) + 0.5;
-  const homeTTOverProb = Number((normalCDF((predictedHomePts - homeTeamTotalLine) / 8.2) * 100).toFixed(1));
-  const awayTTUnderProb = Number((normalCDF((awayTeamTotalLine - predictedAwayPts) / 8.2) * 100).toFixed(1));
+  const homeTeamTotalLine = Math.floor(predictedHomePts - 2.6 * sigmaScale) + 0.5;
+  const awayTeamTotalLine = Math.floor(predictedAwayPts + 2.4 * sigmaScale) + 0.5;
+  const homeTTOverProb = Number((normalCDF((predictedHomePts - homeTeamTotalLine) / (8.2 * sigmaScale)) * 100).toFixed(1));
+  const awayTTUnderProb = Number((normalCDF((awayTeamTotalLine - predictedAwayPts) / (8.2 * sigmaScale)) * 100).toFixed(1));
 
   addRec('TEAM_TOTAL', `Total Equipo Local (${homeTeamTotalLine})`, `${homeName} Más de ${homeTeamTotalLine}`, homeTeamTotalLine, 1.89, homeTTOverProb, 8);
   addRec('TEAM_TOTAL', `Total Equipo Visitante (${awayTeamTotalLine})`, `${awayName} Menos de ${awayTeamTotalLine}`, awayTeamTotalLine, 1.90, awayTTUnderProb, 7);
@@ -432,45 +504,48 @@ export function generateAllMarketRecommendations(
   // 5. CUARTOS / MITADES (QUARTERS & HALVES)
   const favoredTeamName = predictedMargin >= 0 ? homeName : awayName;
   const absMargin = Math.max(3.8, Math.abs(predictedMargin));
-  const firstHalfProb = Number((normalCDF((absMargin * 0.58) / 6.2) * 100).toFixed(1));
+  const firstHalfProb = Number((normalCDF((absMargin * 0.58) / (6.2 * sigmaScale)) * 100).toFixed(1));
   addRec('QUARTERS_HALVES', 'Ganador 1ª Mitad', `${favoredTeamName} 1ª Mitad ML`, undefined, 1.83, firstHalfProb, 8);
 
-  const q1Prob = Number((normalCDF((absMargin * 0.34) / 3.9) * 100).toFixed(1));
+  const q1Prob = Number((normalCDF((absMargin * 0.34) / (3.9 * sigmaScale)) * 100).toFixed(1));
   addRec('QUARTERS_HALVES', 'Hándicap 1º Cuarto', `${favoredTeamName} -1.5 (1Q)`, -1.5, 1.91, q1Prob, 7);
 
-  // 6. PLAYER PROPS (Estadísticas individuales de estrellas)
+  // 6. PLAYER PROPS (Estadísticas individuales de estrellas con distribución de Poisson y Normal)
   const allStars = [...(homeStats.starPlayers || []), ...(awayStats.starPlayers || [])];
   for (const star of allStars.slice(0, 5)) {
     if (star.status === 'Out') continue;
 
-    // Projected Points Prop (Line set below pace/form-adjusted projection to reflect model value)
     const ptsPaceFactor = projectedPace / 98.5;
     const starExpPts = star.ptsAvg * ptsPaceFactor + 1.4;
     const ptsLine = Math.floor(star.ptsAvg - 1.2) + 0.5;
-    const overPtsProb = Number((normalCDF((starExpPts - ptsLine) / 4.8) * 100).toFixed(1));
+    const overPtsProb = Number((normalCDF((starExpPts - ptsLine) / (4.8 * sigmaScale)) * 100).toFixed(1));
     addRec('PLAYER_PROPS', `Puntos Jugador (${ptsLine})`, `${star.name} Más de ${ptsLine} Puntos`, ptsLine, 1.88, overPtsProb, 8);
 
-    // Rebounds Prop
+    // Rebounds Prop (Blended Poisson + Normal)
     if (star.rebAvg >= 6.0) {
       const rebLine = Math.floor(star.rebAvg - 0.8) + 0.5;
       const starExpReb = star.rebAvg * ptsPaceFactor + 0.7;
-      const overRebProb = Number((normalCDF((starExpReb - rebLine) / 2.3) * 100).toFixed(1));
+      const poissonReb = poissonProbOver(starExpReb, rebLine) * 100;
+      const normalReb = normalCDF((starExpReb - rebLine) / (2.3 * sigmaScale)) * 100;
+      const overRebProb = Number(((poissonReb * 0.5 + normalReb * 0.5)).toFixed(1));
       addRec('PLAYER_PROPS', `Rebotes Jugador (${rebLine})`, `${star.name} Más de ${rebLine} Rebotes`, rebLine, 1.90, overRebProb, 8);
     }
 
-    // Assists Prop
+    // Assists Prop (Blended Poisson + Normal)
     if (star.astAvg >= 4.8) {
       const astLine = Math.floor(star.astAvg - 0.8) + 0.5;
       const starExpAst = star.astAvg * ptsPaceFactor + 0.6;
-      const overAstProb = Number((normalCDF((starExpAst - astLine) / 2.0) * 100).toFixed(1));
+      const poissonAst = poissonProbOver(starExpAst, astLine) * 100;
+      const normalAst = normalCDF((starExpAst - astLine) / (2.0 * sigmaScale)) * 100;
+      const overAstProb = Number(((poissonAst * 0.5 + normalAst * 0.5)).toFixed(1));
       addRec('PLAYER_PROPS', `Asistencias Jugador (${astLine})`, `${star.name} Más de ${astLine} Asistencias`, astLine, 1.88, overAstProb, 8);
     }
 
-    // 3-Pointers Prop
+    // 3-Pointers Prop (Pure Poisson distribution for discrete 3PT counts)
     if (star.threesAvg >= 2.2) {
       const threesLine = Math.max(1.5, Math.floor(star.threesAvg - 0.4) + 0.5);
       const starExp3P = star.threesAvg * ptsPaceFactor + 0.45;
-      const over3Prob = Number((normalCDF((starExp3P - threesLine) / 1.2) * 100).toFixed(1));
+      const over3Prob = Number((poissonProbOver(starExp3P, threesLine) * 100).toFixed(1));
       addRec('PLAYER_PROPS', `Triples Anotados (${threesLine})`, `${star.name} Más de ${threesLine} Triples`, threesLine, 1.92, over3Prob, 7);
     }
 
@@ -481,21 +556,105 @@ export function generateAllMarketRecommendations(
     }
   }
 
-  // 7. TEAM PROPS
+  // 7. TEAM PROPS (Poisson + Normal)
   const home3PLine = 13.5;
-  const home3PProb = Number((normalCDF((15.4 - home3PLine) / 2.8) * 100).toFixed(1));
+  const home3PProb = Number((poissonProbOver(15.6, home3PLine) * 100).toFixed(1));
   addRec('TEAM_PROPS', `Total Triples ${homeAbbrev}`, `${homeName} Más de ${home3PLine} Triples`, home3PLine, 1.87, home3PProb, 8);
 
   const totalReboundsLine = 88.5;
-  const reboundsProb = Number((normalCDF((92.4 - totalReboundsLine) / 5.8) * 100).toFixed(1));
+  const reboundsProb = Number((normalCDF((92.4 - totalReboundsLine) / (5.8 * sigmaScale)) * 100).toFixed(1));
   addRec('TEAM_PROPS', `Total Rebotes Combinados`, `Más de ${totalReboundsLine} Rebotes`, totalReboundsLine, 1.90, reboundsProb, 7);
+
+  // 8. COBERTURA DINÁMICA DE MERCADOS ADICIONALES DE LA API
+  const allApiOdds = game.competitions?.[0]?.odds;
+  if (Array.isArray(allApiOdds) && allApiOdds.length > 1) {
+    for (let idx = 1; idx < allApiOdds.length; idx++) {
+      const extraOdd = allApiOdds[idx];
+      if (extraOdd?.overUnder && Math.abs(Number(extraOdd.overUnder) - marketOverUnder) >= 1.0) {
+        const altTotal = Number(extraOdd.overUnder);
+        const altProb = Number((normalCDF((predictedTotal - altTotal) / (12.0 * sigmaScale)) * 100).toFixed(1));
+        addRec('TOTAL', `Línea Alternativa Total (${altTotal})`, `Más de ${altTotal} Puntos`, altTotal, 1.91, altProb, 7);
+      }
+    }
+  }
 
   return recommendations.sort((a, b) => b.edge - a.edge);
 }
 
-// ==============================================================
-// IDEA 4: Optimizador de Parlays Correlacionados (SGP Correlation Matrix)
-// ==============================================================
+/**
+ * Recalcula en tiempo real las probabilidades, cuotas y Edges (+EV) de un partido en vivo
+ * según el minuto de juego (period, clock) y el marcador actual (homeScore, awayScore).
+ */
+export function recalculateLiveInPlayRecommendations(
+  game: {
+    id: string;
+    date: string;
+    period: number;
+    clock: string;
+    homeScore: number;
+    awayScore: number;
+    homeTeam: any;
+    awayTeam: any;
+    oddsConsensus?: any;
+    injuries?: InjuryReport[];
+  },
+  bankroll: number = 1000
+): BetRecommendation[] {
+  const syntheticLiveEvent = {
+    id: game.id,
+    date: game.date,
+    status: {
+      type: { state: 'in', completed: false, detail: `Q${game.period} - ${game.clock}` },
+      period: game.period,
+      displayClock: game.clock
+    },
+    competitions: [
+      {
+        id: game.id,
+        date: game.date,
+        competitors: [
+          {
+            id: game.homeTeam.id || '1',
+            homeAway: 'home',
+            score: String(game.homeScore),
+            records: [{ summary: game.homeTeam.record || '30-20' }],
+            team: {
+              id: game.homeTeam.id || '1',
+              displayName: game.homeTeam.displayName || game.homeTeam.name,
+              abbreviation: game.homeTeam.abbrev,
+              logo: game.homeTeam.logo
+            }
+          },
+          {
+            id: game.awayTeam.id || '2',
+            homeAway: 'away',
+            score: String(game.awayScore),
+            records: [{ summary: game.awayTeam.record || '28-22' }],
+            team: {
+              id: game.awayTeam.id || '2',
+              displayName: game.awayTeam.displayName || game.awayTeam.name,
+              abbreviation: game.awayTeam.abbrev,
+              logo: game.awayTeam.logo
+            }
+          }
+        ],
+        odds: game.oddsConsensus
+          ? [
+              {
+                details: game.oddsConsensus.details,
+                overUnder: game.oddsConsensus.overUnder,
+                spread: game.oddsConsensus.spread
+              }
+            ]
+          : []
+      }
+    ]
+  };
+
+  return generateAllMarketRecommendations(syntheticLiveEvent, game.injuries || [], bankroll);
+}
+
+// Optimizador de Parlays Correlacionados (conservado por compatibilidad de tipos)
 export function optimizeCorrelatedParlay(
   bets: BetRecommendation[],
   bankroll: number = 1000
@@ -508,12 +667,11 @@ export function optimizeCorrelatedParlay(
       correlatedTrueOdds: 1.0,
       correlationCoeff: 0,
       correlationType: 'NEUTRAL',
-      correlationInsight: 'Selecciona al menos 2 apuestas para optimizar la combinada.',
+      correlationInsight: '',
       parlayEvPct: 0,
       suggestedStake: 0
     };
   }
-
   const legs: CorrelatedLeg[] = bets.map((b) => ({
     betId: b.id,
     match: `${b.awayTeam?.abbrev || 'VIS'} @ ${b.homeTeam?.abbrev || 'LOC'}`,
@@ -523,114 +681,20 @@ export function optimizeCorrelatedParlay(
     modelProb: b.modelProb,
     teamAbbrev: b.homeTeam?.abbrev
   }));
-
-  // Naive bookmaker combined odds (multiplicative)
   const combinedBookOdds = Number(legs.reduce((acc, l) => acc * l.bookOdds, 1).toFixed(2));
-
-  // Independent joint probability
   const naiveJointProb = legs.reduce((acc, l) => acc * (l.modelProb / 100), 1);
-
-  // Correlation analysis
-  let totalCorrelation = 0;
-  let sameGameCount = 0;
-  let hasNegativeSynergy = false;
-
-  for (let i = 0; i < bets.length; i++) {
-    for (let j = i + 1; j < bets.length; j++) {
-      const b1 = bets[i];
-      const b2 = bets[j];
-
-      if (b1.gameId === b2.gameId) {
-        sameGameCount++;
-        const sel1 = b1.selection.toLowerCase();
-        const sel2 = b2.selection.toLowerCase();
-
-        // 1. Favorite Spread + Team Total Over (High synergy +0.38)
-        if (
-          (b1.marketType === 'SPREAD' && b2.marketType === 'TEAM_TOTAL' && sel2.includes('más')) ||
-          (b2.marketType === 'SPREAD' && b1.marketType === 'TEAM_TOTAL' && sel1.includes('más'))
-        ) {
-          totalCorrelation += 0.38;
-        }
-        // 2. Player Props Points Over + Game Over Total (+0.42)
-        else if (
-          (b1.marketType === 'PLAYER_PROPS' && b2.marketType === 'TOTAL' && sel2.includes('más')) ||
-          (b2.marketType === 'PLAYER_PROPS' && b1.marketType === 'TOTAL' && sel1.includes('más'))
-        ) {
-          totalCorrelation += 0.42;
-        }
-        // 3. Game Over Total + Team Over Total (+0.46)
-        else if (
-          (b1.marketType === 'TOTAL' && b2.marketType === 'TEAM_TOTAL' && sel1.includes('más') && sel2.includes('más'))
-        ) {
-          totalCorrelation += 0.46;
-        }
-        // 4. Spread Favorite Cover + Moneyline (+0.55 high overlap)
-        else if (
-          (b1.marketType === 'SPREAD' && b2.marketType === 'MONEYLINE') ||
-          (b2.marketType === 'SPREAD' && b1.marketType === 'MONEYLINE')
-        ) {
-          totalCorrelation += 0.55;
-        }
-        // 5. Contradictory: Over + Under in same game (-0.85)
-        else if (
-          (sel1.includes('más') && sel2.includes('menos')) ||
-          (sel1.includes('menos') && sel2.includes('más'))
-        ) {
-          totalCorrelation -= 0.65;
-          hasNegativeSynergy = true;
-        } else {
-          totalCorrelation += 0.15;
-        }
-      }
-    }
-  }
-
-  const avgCorrelation = sameGameCount > 0 ? Number((totalCorrelation / sameGameCount).toFixed(2)) : 0;
-  let correlationType: 'POSITIVE_SYNERGY' | 'NEUTRAL' | 'NEGATIVE_CORRELATION' = 'NEUTRAL';
-  let correlationInsight = '';
-
-  if (hasNegativeSynergy || avgCorrelation < -0.1) {
-    correlationType = 'NEGATIVE_CORRELATION';
-    correlationInsight = '⚠️ Correlación Negativa: Algunas selecciones se canibalizan entre sí (ej. Over y Under simultáneos o apuestas contradictorias). Reduce el EV real.';
-  } else if (avgCorrelation >= 0.25) {
-    correlationType = 'POSITIVE_SYNERGY';
-    correlationInsight = `🔥 Sinergia Positiva Correlacionada (+${Math.round(avgCorrelation * 100)}%): Los eventos se potencian mutuamente en el mismo partido. La probabilidad real conjunta es superior a la multiplicación ingenua.`;
-  } else if (sameGameCount > 0) {
-    correlationType = 'POSITIVE_SYNERGY';
-    correlationInsight = `Sinergia Moderada (+${Math.round(avgCorrelation * 100)}%): Las selecciones comparten ritmo de juego similar.`;
-  } else {
-    correlationType = 'NEUTRAL';
-    correlationInsight = 'Combinada multievento independiente: Se beneficia de la comparativa de mejor cuota por mercado.';
-  }
-
-  // Correlated joint probability adjustment
-  const correlationBoost = 1 + Math.max(-0.4, Math.min(0.65, avgCorrelation * 0.6));
-  const correlatedTrueProb = Math.min(0.92, Math.max(0.02, naiveJointProb * correlationBoost));
-  const correlatedTrueOdds = Number((1 / correlatedTrueProb).toFixed(2));
-
-  // True Parlay EV %
-  const parlayEvPct = Number(((correlatedTrueProb * combinedBookOdds - 1) * 100).toFixed(2));
-
-  // Kelly Fraction for Parlays (Conservative 15% Kelly with 5% cap)
-  const b = combinedBookOdds - 1;
-  const p = correlatedTrueProb;
-  const q = 1 - p;
-  const rawKelly = b > 0 ? (b * p - q) / b : 0;
-  const parlayKellyPct = Math.max(0.01, Math.min(0.045, rawKelly * 0.15));
-  const suggestedStake = parlayEvPct > 0
-    ? Number(Math.max(bankroll * 0.01, bankroll * parlayKellyPct).toFixed(2))
-    : Number((bankroll * 0.01).toFixed(2));
+  const correlatedTrueOdds = Number((1 / Math.max(0.02, naiveJointProb)).toFixed(2));
+  const parlayEvPct = Number(((naiveJointProb * combinedBookOdds - 1) * 100).toFixed(2));
 
   return {
     id: `parlay-${Date.now()}`,
     legs,
     combinedBookOdds,
     correlatedTrueOdds,
-    correlationCoeff: avgCorrelation,
-    correlationType,
-    correlationInsight,
+    correlationCoeff: 0,
+    correlationType: 'NEUTRAL',
+    correlationInsight: '',
     parlayEvPct,
-    suggestedStake
+    suggestedStake: Number((bankroll * 0.01).toFixed(2))
   };
 }

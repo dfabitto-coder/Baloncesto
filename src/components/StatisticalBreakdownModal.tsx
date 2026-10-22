@@ -342,23 +342,13 @@ export const StatisticalBreakdownModal: React.FC<StatisticalBreakdownModalProps>
           <div className="flex items-center space-x-2 w-full sm:w-auto">
             <button
               onClick={onClose}
-              className={`rounded-lg border px-4 py-2 text-xs font-semibold transition flex-1 sm:flex-initial text-center ${
+              className={`rounded-lg border px-5 py-2 text-xs font-semibold transition flex-1 sm:flex-initial text-center cursor-pointer ${
                 isDark
-                  ? 'border-zinc-800 text-zinc-400 hover:bg-zinc-800'
-                  : 'border-slate-300 text-slate-600 hover:bg-slate-100'
+                  ? 'border-zinc-800 text-zinc-300 hover:bg-zinc-800'
+                  : 'border-slate-300 text-slate-700 hover:bg-slate-100'
               }`}
             >
               Cerrar
-            </button>
-            <button
-              onClick={() => {
-                onPlaceBet(bet);
-                onClose();
-              }}
-              className="flex-1 sm:flex-initial flex items-center justify-center space-x-1.5 rounded-lg bg-emerald-500 px-5 py-2 text-xs font-bold text-zinc-950 hover:bg-emerald-400 active:scale-[0.98] transition shadow-md shadow-emerald-500/25"
-            >
-              <DollarSign className="h-3.5 w-3.5" />
-              <span>Apostar ({formatStake(bet.suggestedStake, currency)})</span>
             </button>
           </div>
         </div>
