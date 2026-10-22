@@ -74,11 +74,11 @@ class EspnDataService {
 
   public getOddsApiStatus() {
     return {
+      ...this.oddsApiMeta,
       configured: Boolean(this.oddsApiKey),
       maskedKey: this.oddsApiKey
         ? `${this.oddsApiKey.slice(0, 4)}••••${this.oddsApiKey.slice(-4)}`
-        : '',
-      ...this.oddsApiMeta
+        : ''
     };
   }
 
@@ -679,8 +679,8 @@ class EspnDataService {
         const dynamicAwayScore = isLive ? ((m as any).awayScore || 74) + Math.floor(cycleTick * 1.1) : ((m as any).awayScore ?? 0);
         const dynamicClockMin = isLive ? Math.max(1, 9 - Math.floor(cycleTick / 2)) : 0;
         const dynamicClockSec = isLive ? String((59 - (cycleTick * 13) % 60)).padStart(2, '0') : '00';
-        const dynamicClock = isLive ? `${dynamicClockMin}:${dynamicClockSec}` : (m.clock || '0:00');
-        const dynamicDetail = isLive ? `${m.period || 3}Q - ${dynamicClock}` : m.statusDetail;
+        const dynamicClock = isLive ? `${dynamicClockMin}:${dynamicClockSec}` : ((m as any).clock || '0:00');
+        const dynamicDetail = isLive ? `${(m as any).period || 3}Q - ${dynamicClock}` : m.statusDetail;
 
         return {
           id: m.id,
@@ -695,7 +695,7 @@ class EspnDataService {
               detail: dynamicDetail,
               shortDetail: dynamicDetail
             },
-            period: m.period || (m.status === 'final' ? 4 : 0),
+            period: (m as any).period || (m.status === 'final' ? 4 : 0),
             displayClock: dynamicClock
           },
           competitions: [

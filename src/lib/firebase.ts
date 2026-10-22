@@ -329,3 +329,77 @@ export async function getUserCalibrationFromCloud(userId: string): Promise<Model
     return null;
   }
 }
+
+// -------------------------------------------------------------
+// Cloud Notifications & Telegram Schedule Sync
+// -------------------------------------------------------------
+
+export interface NotificationScheduleConfig {
+  enabled: boolean;
+  frequency: number; // 1 to 5
+  times: string[]; // ["10:00", "16:00", "22:00"]
+  timezone: string; // "America/Bogota"
+  telegramChatId: string;
+  telegramBotToken: string;
+  minEdge: number;
+  updatedAt?: string;
+}
+
+export const DEFAULT_NOTIFICATION_CONFIG: NotificationScheduleConfig = {
+  enabled: true,
+  frequency: 3,
+  times: ['10:00', '16:00', '22:00'],
+  timezone: 'America/Bogota',
+  telegramChatId: '5768108940',
+  telegramBotToken: '8736180052:AAGqIjWCs2stWwZK3BO__Xv3wrOUZwLsbgI',
+  minEdge: 1.5,
+  updatedAt: new Date().toISOString()
+};
+
+export async function saveUserNotificationConfigToCloud(userId: string, config: NotificationScheduleConfig) {
+  const path = `users/${userId}/notifications/config`;
+  try {
+    // Times stored as comma-joined string to strictly satisfy rules string type
+    const payload = {
+      ...config,
+      userId,
+      times: Array.isArray(config.times) ? config.times.join(',') : String(config.times),
+      updatedAt: new Date().toISOString()
+    };
+    await setDoc(doc(db, 'users', userId, 'notifications', 'config'), payload, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function getUserNotificationConfigFromCloud(userId: string): Promise<NotificationScheduleConfig | null> {
+  const path = `users/${userId}/notifications/config`;
+  try {
+    const snap = await getDoc(doc(db, 'users', userId, 'notifications', 'config'));
+    if (snap.exists()) {
+      const data = snap.data();
+      const rawTimes = data.times;
+      const parsedTimes = Array.isArray(rawTimes)
+        ? rawTimes
+        : typeof rawTimes === 'string'
+        ? rawTimes.split(',').map((t: string) => t.trim()).filter(Boolean)
+        : ['10:00', '16:00', '22:00'];
+
+      return {
+        enabled: data.enabled ?? true,
+        frequency: Number(data.frequency) || parsedTimes.length || 3,
+        times: parsedTimes,
+        timezone: data.timezone || 'America/Bogota',
+        telegramChatId: data.telegramChatId || '5768108940',
+        telegramBotToken: data.telegramBotToken || '8736180052:AAGqIjWCs2stWwZK3BO__Xv3wrOUZwLsbgI',
+        minEdge: Number(data.minEdge) || 1.5,
+        updatedAt: data.updatedAt
+      };
+    }
+    return null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+    return null;
+  }
+}
+

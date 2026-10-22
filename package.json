@@ -9,7 +9,10 @@
     "start": "tsx server.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "alerts:check": "tsx scripts/nbaAlertsRunner.ts",
+    "alerts:force": "tsx scripts/nbaAlertsRunner.ts --force",
+    "alerts:test": "tsx scripts/nbaAlertsRunner.ts --test"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

@@ -61,6 +61,13 @@ service cloud.firestore {
              data.plattIntercept is number;
     }
 
+    // User Notification Config Validation
+    function isValidNotificationConfig(data) {
+      return data.enabled is bool &&
+             data.frequency is number && data.frequency >= 1 && data.frequency <= 5 &&
+             data.times is string;
+    }
+
     // Users collection and subcollections
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
@@ -86,6 +93,13 @@ service cloud.firestore {
       match /calibration/{calibrationId} {
         allow get, list: if isOwner(userId) && isValidId(userId);
         allow create, update: if isOwner(userId) && isValidId(userId) && isValidId(calibrationId) && isValidUserCalibration(incoming());
+        allow delete: if isOwner(userId) && isValidId(userId);
+      }
+
+      // User Notifications subcollection
+      match /notifications/{notificationId} {
+        allow get, list: if isOwner(userId) && isValidId(userId);
+        allow create, update: if isOwner(userId) && isValidId(userId) && isValidId(notificationId) && isValidNotificationConfig(incoming());
         allow delete: if isOwner(userId) && isValidId(userId);
       }
     }

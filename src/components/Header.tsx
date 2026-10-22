@@ -11,7 +11,8 @@ import {
   CheckCircle2,
   LayoutDashboard,
   Trophy,
-  Flame
+  Flame,
+  Bell
 } from 'lucide-react';
 import { User } from 'firebase/auth';
 import { AppUser } from '../lib/firebase.ts';
@@ -33,6 +34,7 @@ interface HeaderProps {
   auditLogsCount: number;
   onOpenBacktest: () => void;
   onOpenSettings: () => void;
+  onOpenNotifications?: () => void;
   onOpenFirebase: () => void;
   firebaseUser: User | AppUser | null;
   theme: 'dark' | 'light';
@@ -56,6 +58,7 @@ export const Header: React.FC<HeaderProps> = ({
   auditLogsCount,
   onOpenBacktest,
   onOpenSettings,
+  onOpenNotifications,
   onOpenFirebase,
   firebaseUser,
   theme,
@@ -286,6 +289,21 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Right Tools in Top Bar: Ajustes, Backtest, Nube */}
           <div className="flex items-center space-x-1 sm:space-x-1.5 shrink-0">
+            {onOpenNotifications && (
+              <button
+                onClick={onOpenNotifications}
+                className={`flex items-center justify-center space-x-1 rounded-lg border px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold transition shrink-0 cursor-pointer ${
+                  isDark
+                    ? 'border-emerald-500/40 bg-zinc-900 text-emerald-400 hover:bg-zinc-800'
+                    : 'border-emerald-500/50 bg-emerald-50/50 text-emerald-800 hover:bg-emerald-100/50'
+                }`}
+                title="Configurar Notificaciones y Horarios en la Nube"
+              >
+                <Bell className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                <span>Alertas</span>
+              </button>
+            )}
+
             <button
               onClick={onOpenSettings}
               className={`flex items-center justify-center space-x-1 rounded-lg border px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold transition shrink-0 cursor-pointer ${

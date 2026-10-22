@@ -8,6 +8,14 @@ import { calibrationEngine } from './server/calibrationEngine.ts';
 import { auditManager } from './server/auditAndBankroll.ts';
 import { runBacktestSimulation } from './server/backtestEngine.ts';
 import { autoLearningEngine } from './server/autoLearningEngine.ts';
+import {
+  getActiveTelegramConfig,
+  setActiveTelegramConfig,
+  sendTelegramMessage,
+  runAutomatedTelegramCheck,
+  TelegramAlertConfig
+} from './server/telegramNotificationService.ts';
+import fs from 'fs';
 
 dotenv.config();
 
@@ -478,6 +486,58 @@ app.post('/api/alerts/test', (req, res) => {
     success: true,
     message: `Notificación enviada: Se simuló disparo de alerta para apuesta con Edge > ${alertSettings.minEdgeTrigger}%`
   });
+});
+
+// API Routes: Automated Telegram & Cloud Notification Schedule
+app.get('/api/notifications/config', (req, res) => {
+  res.json({ success: true, config: getActiveTelegramConfig() });
+});
+
+app.post('/api/notifications/config', (req, res) => {
+  try {
+    const updated = setActiveTelegramConfig(req.body || {});
+    // Persist to notifications-config.json for runner script access
+    try {
+      const configPath = path.resolve(__dirname, 'notifications-config.json');
+      fs.writeFileSync(configPath, JSON.stringify(updated, null, 2), 'utf-8');
+    } catch (e) {}
+
+    res.json({ success: true, config: updated });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/notifications/test-telegram', async (req, res) => {
+  const { botToken, chatId, times, timezone } = req.body || {};
+  const cfg = getActiveTelegramConfig();
+  const token = (botToken || cfg.telegramBotToken || '').trim();
+  const chat = (chatId || cfg.telegramChatId || '').trim();
+  const tz = timezone || cfg.timezone || 'America/Bogota';
+  const hours = Array.isArray(times) ? times.join(', ') : (cfg.times || []).join(', ');
+
+  const text = `🧪 <b>Prueba de Conexión — NBA Quant Analytics</b>\n\n` +
+    `✅ ¡El Bot de Telegram está conectado y activo!\n\n` +
+    `⏰ <b>Horarios programados:</b> ${hours} (${tz})\n` +
+    `🤖 <b>Despertador en la nube (GitHub Actions):</b> Activo cada hora con filtro inteligente de cuota.\n` +
+    `🟢 Los picks con valor (+EV) se enviarán individualmente con cuotas, probabilidades del modelo y stake Kelly en cada horario programado.`;
+
+  const result = await sendTelegramMessage(token, chat, text);
+  if (result.ok) {
+    res.json({ success: true, messageId: result.messageId, message: 'Mensaje de prueba enviado exitosamente a tu Telegram' });
+  } else {
+    res.status(400).json({ success: false, error: result.error });
+  }
+});
+
+app.post('/api/notifications/run-check', async (req, res) => {
+  try {
+    const force = req.query.force === 'true' || req.body?.force === true;
+    const result = await runAutomatedTelegramCheck({ force, config: req.body?.config });
+    res.json({ success: true, result });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
 });
 
 // API Route: The Odds API Configuration & Live Test

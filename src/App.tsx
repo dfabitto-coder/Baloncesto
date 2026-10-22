@@ -284,6 +284,19 @@ export default function App() {
     return DEFAULT_PRESETS;
   });
 
+  // Auto-sync active filter preferences to localStorage and server notification configuration
+  // so Telegram alerts always match the exact filters configured in the application
+  useEffect(() => {
+    try {
+      localStorage.setItem('baloncesto_filters', JSON.stringify(filters));
+    } catch (e) {}
+    fetch('/api/notifications/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filters })
+    }).catch(() => {});
+  }, [filters]);
+
   // Selected Game Filter (when user clicks a match card in the carousel)
   const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<'MAIN' | 'TOP_5' | 'TOP_MARKETS' | 'HISTORY'>('MAIN');
@@ -369,6 +382,7 @@ export default function App() {
   const [analyzingBet, setAnalyzingBet] = useState<BetRecommendation | null>(null);
   const [showBacktestModal, setShowBacktestModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'general' | 'notifications'>('general');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // IDEA 4: Correlated Parlay Slip State
@@ -1065,7 +1079,14 @@ export default function App() {
         picksCount={filteredBets.length}
         auditLogsCount={filteredAuditLogs.length}
         onOpenBacktest={() => setShowBacktestModal(true)}
-        onOpenSettings={() => setShowSettingsModal(true)}
+        onOpenSettings={() => {
+          setSettingsTab('general');
+          setShowSettingsModal(true);
+        }}
+        onOpenNotifications={() => {
+          setSettingsTab('notifications');
+          setShowSettingsModal(true);
+        }}
         onOpenFirebase={() => setShowFirebaseModal(true)}
         firebaseUser={firebaseUser}
         theme={theme}
@@ -1245,6 +1266,9 @@ export default function App() {
           theme={theme}
           currency={currency}
           onChangeCurrency={handleChangeCurrency}
+          userId={firebaseUser?.uid}
+          defaultTab={settingsTab}
+          onShowToast={showToast}
         />
       )}
 

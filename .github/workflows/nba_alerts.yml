@@ -1,0 +1,47 @@
+name: Despertador NBA Quant Telegram (Hourly Cloud Cron)
+
+on:
+  schedule:
+    # Se ejecuta en los servidores de GitHub cada hora en punto en segundo plano sin costo
+    - cron: '0 * * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Forzar análisis y envío sin validar la hora programada'
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  check-and-alert:
+    name: Filtro Inteligente & Alerta Telegram
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Instalar dependencias
+        run: npm ci || npm install
+
+      - name: Ejecutar Filtro Inteligente y Enviar Picks a Telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN || '8736180052:AAGqIjWCs2stWwZK3BO__Xv3wrOUZwLsbgI' }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID || '5768108940' }}
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY || '296c751e1fc6db445203f964692e1ec7' }}
+          NOTIFICATION_TIMEZONE: ${{ secrets.NOTIFICATION_TIMEZONE || 'America/Bogota' }}
+        run: |
+          if [ "${{ github.event.inputs.force }}" = "true" ]; then
+            echo "⚡ Modo manual: forzando verificación inmediata..."
+            npx tsx scripts/nbaAlertsRunner.ts --force
+          else
+            echo "🔍 Modo automático: evaluando filtro inteligente de cuota..."
+            npx tsx scripts/nbaAlertsRunner.ts
+          fi
