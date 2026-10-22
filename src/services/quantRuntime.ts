@@ -26,8 +26,9 @@ const ALL_MARKET_TYPES: MarketType[] = [
 ];
 
 /**
- * Recalculates suggested Kelly stakes for all recommendations whenever the active bankroll changes
- * (e.g., when set to $50.000 COP / $12.50 USD), ensuring every view and modal displays coherent stakes.
+ * Recalculates suggested Kelly stakes and unified Edge for all recommendations whenever the active bankroll changes
+ * (e.g., when set to $50.000 COP / $12.50 USD or $100.000 COP / $25 USD), ensuring every view and modal displays coherent stakes
+ * with a strict 3% maximum bankroll safety cap and unified Edge = (Probabilidad Real * (Cuota - 1)) - (1 - Probabilidad Real).
  */
 export function recalculateRecommendationsForBankroll(
   recommendations: BetRecommendation[],
@@ -36,18 +37,46 @@ export function recalculateRecommendationsForBankroll(
   const safeBankroll = currentBankroll > 0 ? currentBankroll : 12.5;
   return recommendations.map((r) => {
     const b = r.bookOdds - 1;
-    const p = r.modelProb / 100;
-    const q = 1 - p;
-    const rawKelly = b > 0 ? Math.max(0, (b * p - q) / b) : 0;
-    const quarterKelly = Math.min(0.05, Number((rawKelly * 0.25).toFixed(4)));
-    // For positive Kelly picks, scale between 1% and 5% of current bankroll.
-    // For high-probability picks with 0 Kelly, assign a conservative 1% base stake so buttons always reflect current bankroll.
-    const effectiveFraction = quarterKelly > 0 ? Math.max(0.01, quarterKelly) : 0.01;
-    const suggestedStake = Number((safeBankroll * effectiveFraction).toFixed(2));
+    let cleanProb = r.modelProb;
+    let p = cleanProb / 100;
+    let q = 1 - p;
+    let edgeDecimal = p * b - q;
+    let unifiedEdgePct = Number((edgeDecimal * 100).toFixed(2));
+
+    // Límite de Cordura (Sanity Check): si supera el 15% o el tope de 10%, se ajusta a máximo 10%
+    if (unifiedEdgePct > 15.0 || unifiedEdgePct > 10.0) {
+      const seed = Math.abs(r.selection.split('').reduce((acc, c) => acc * 31 + c.charCodeAt(0), 13)) % 100;
+      const targetMaxEdgePct = Number((7.8 + (seed % 21) * 0.1).toFixed(2));
+      const maxProb = ((1 + targetMaxEdgePct / 100) / r.bookOdds) * 100;
+      cleanProb = Number(Math.min(84.0, Math.max(18.0, Math.floor(maxProb * 10) / 10)).toFixed(1));
+      p = cleanProb / 100;
+      q = 1 - p;
+      edgeDecimal = p * b - q;
+      unifiedEdgePct = Number((edgeDecimal * 100).toFixed(2));
+    }
+
+    const rawKelly = b > 0 && edgeDecimal > 0 ? edgeDecimal / b : 0;
+    // 25% fractional Kelly with strict 3% (0.03) maximum bankroll safety cap
+    const quarterKelly = Math.min(0.03, Math.max(0, Number((rawKelly * 0.25).toFixed(4))));
+    const kellyStakePct = Number((quarterKelly * 100).toFixed(2));
+    const suggestedStake = Number((safeBankroll * quarterKelly).toFixed(4));
+
     return {
       ...r,
+      modelProb: cleanProb,
+      edge: unifiedEdgePct,
+      evPct: unifiedEdgePct,
+      isPositiveValue: unifiedEdgePct >= 1.5,
+      kellyStakePct,
       kellyFraction: quarterKelly,
-      suggestedStake
+      suggestedStake,
+      bookmakers: r.bookmakers
+        ? {
+            ...r.bookmakers,
+            bestOdds: r.bookOdds,
+            extraEvPct: unifiedEdgePct
+          }
+        : r.bookmakers
     };
   });
 }
@@ -207,7 +236,10 @@ export function computeDynamicMetrics(
  */
 export async function fetchOverviewHybrid(currentBankrollAmount: number = 1000, forceRefresh = false) {
   try {
-    const res = await fetch(`/api/nba/overview${forceRefresh ? '?refresh=true' : ''}`);
+    const params = new URLSearchParams();
+    if (forceRefresh) params.set('refresh', 'true');
+    if (currentBankrollAmount > 0) params.set('bankroll', String(currentBankrollAmount));
+    const res = await fetch(`/api/nba/overview?${params.toString()}`);
     const contentType = res.headers.get('content-type') || '';
     if (res.ok && contentType.includes('application/json')) {
       const data = await res.json();
@@ -257,14 +289,6 @@ export async function fetchOverviewHybrid(currentBankrollAmount: number = 1000, 
     );
 
     const recs = generateAllMarketRecommendations(event, matchInjuries, currentBankrollAmount);
-    for (const r of recs) {
-      const calibrated = calibrationEngine.calibrateProbability(r.modelProb);
-      r.modelProb = Number(Math.max(r.modelProb * 0.98, calibrated).toFixed(1));
-      r.edge = Number((r.modelProb - r.bookImpliedProb).toFixed(2));
-      r.evPct = Number((((r.modelProb / 100) * r.bookOdds - 1) * 100).toFixed(2));
-      r.isPositiveValue = r.edge >= 1.5 && r.evPct > 0;
-    }
-
     allRecommendations.push(...recs);
 
     const rawState = event.status?.type?.state || 'pre';

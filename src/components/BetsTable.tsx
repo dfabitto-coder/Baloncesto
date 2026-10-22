@@ -198,7 +198,7 @@ export const BetsTable: React.FC<BetsTableProps> = ({
                   }`}>
                     <span className="text-zinc-400">Line Shopping:</span>
                     <span className="font-bold text-emerald-400">
-                      ★ {bet.bookmakers.bestBook}: <strong className="text-white text-xs">{bet.bookmakers.bestOdds.toFixed(2)}</strong> (+{bet.bookmakers.extraEvPct}% EV)
+                      ★ {bet.bookmakers.bestBook}: <strong className="text-white text-xs">{bet.bookmakers.bestOdds.toFixed(2)}</strong> ({bet.edge > 0 ? `+${bet.edge.toFixed(2)}%` : `${bet.edge.toFixed(2)}%`} EV)
                     </span>
                   </div>
                 )}
@@ -220,7 +220,7 @@ export const BetsTable: React.FC<BetsTableProps> = ({
                     <span className={`text-xs font-extrabold ${
                       isPositiveEdge ? 'text-emerald-500' : 'text-zinc-400'
                     }`}>
-                      +{bet.edge.toFixed(1)}%
+                      {bet.edge > 0 ? `+${bet.edge.toFixed(2)}%` : `${bet.edge.toFixed(2)}%`}
                     </span>
                   </div>
                 </div>
@@ -228,7 +228,7 @@ export const BetsTable: React.FC<BetsTableProps> = ({
                 {/* Kelly Stake & IDEA 3 CLV */}
                 <div className="flex items-center justify-between text-xs mb-3 font-mono">
                   <span className={`text-[11px] ${isDark ? 'text-zinc-400' : 'text-slate-600'}`}>
-                    Stake Kelly: <strong className={isDark ? 'text-white' : 'text-slate-900 font-bold'}>{formatStake(bet.suggestedStake, currency)}</strong> ({(bet.kellyFraction * 100).toFixed(1)}%)
+                    Stake Kelly: <strong className={isDark ? 'text-white' : 'text-slate-900 font-bold'}>{formatStake(bet.suggestedStake, currency)}</strong> ({(bet.kellyFraction * 100).toFixed(2)}%)
                   </span>
 
                   {bet.sharpSignal?.expectedClvPct ? (
@@ -538,11 +538,11 @@ export const BetsTable: React.FC<BetsTableProps> = ({
                             ? 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/40 glow-emerald'
                             : 'bg-zinc-800 text-zinc-400'
                         }`}>
-                          +{bet.edge.toFixed(1)}%
+                          {bet.edge > 0 ? `+${bet.edge.toFixed(2)}%` : `${bet.edge.toFixed(2)}%`}
                         </span>
-                        {bet.bookmakers && bet.bookmakers.extraEvPct > 0 && (
+                        {bet.bookmakers && (
                           <span className="text-[9px] text-emerald-400 font-mono block">
-                            +{bet.bookmakers.extraEvPct}% con multicasa
+                            {bet.edge > 0 ? `+${bet.edge.toFixed(2)}%` : `${bet.edge.toFixed(2)}%`} EV ({bet.bookmakers.bestBook})
                           </span>
                         )}
                       </td>
@@ -553,7 +553,7 @@ export const BetsTable: React.FC<BetsTableProps> = ({
                           {formatStake(bet.suggestedStake, currency)}
                         </div>
                         <div className="text-[10px] text-zinc-500">
-                          {(bet.kellyFraction * 100).toFixed(1)}% Kelly
+                          {(bet.kellyFraction * 100).toFixed(2)}% Kelly
                         </div>
                       </td>
 
@@ -624,7 +624,7 @@ export const BetsTable: React.FC<BetsTableProps> = ({
                                   FanDuel: <strong>{bet.bookmakers.fanduel.toFixed(2)}</strong>
                                 </span>
                                 <span className="text-emerald-400 font-bold font-sans text-[11px]">
-                                  +{bet.bookmakers.extraEvPct}% EV extra
+                                  {bet.edge > 0 ? `+${bet.edge.toFixed(2)}%` : `${bet.edge.toFixed(2)}%`} EV
                                 </span>
                               </div>
                             </div>

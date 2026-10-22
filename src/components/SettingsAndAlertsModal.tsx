@@ -241,9 +241,9 @@ export const SettingsAndAlertsModal: React.FC<SettingsAndAlertsModalProps> = ({
                       : `Equivalente: $${Math.round(initialInput * COP_PER_USD).toLocaleString('es-CO')} COP`}
                   </span>
                   <span className="text-[10px] font-mono text-cyan-400">
-                    Kelly 1%–5%: {currency === 'COP'
-                      ? `$${Math.round(initialInput * 0.01).toLocaleString('es-CO')} – $${Math.round(initialInput * 0.05).toLocaleString('es-CO')} COP`
-                      : `$${(initialInput * 0.01).toFixed(2)} – $${(initialInput * 0.05).toFixed(2)} USD`}
+                    Tope Máx Kelly (3%): {currency === 'COP'
+                      ? `$${Math.round(initialInput * 0.03).toLocaleString('es-CO')} COP`
+                      : `$${(initialInput * 0.03).toFixed(2)} USD`}
                   </span>
                 </div>
               </div>

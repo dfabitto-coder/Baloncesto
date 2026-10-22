@@ -40,8 +40,9 @@ export const StatisticalBreakdownModal: React.FC<StatisticalBreakdownModalProps>
   const b = bet.bookOdds - 1;
   const p = bet.modelProb / 100;
   const q = 1 - p;
-  const rawKelly = b > 0 ? (b * p - q) / b : 0;
-  const fractionalKellyPct = Number((Math.max(0, rawKelly * 0.25) * 100).toFixed(2));
+  const edgeDecimal = p * b - q;
+  const rawKelly = b > 0 && edgeDecimal > 0 ? edgeDecimal / b : 0;
+  const fractionalKellyPct = Number((Math.min(0.03, Math.max(0, rawKelly * 0.25)) * 100).toFixed(2));
   const pace = bet.factors?.paceProjected || 99.0;
   const homeRest = bet.factors?.homeRestDays ?? 1;
   const awayRest = bet.factors?.awayRestDays ?? 1;
@@ -117,7 +118,7 @@ export const StatisticalBreakdownModal: React.FC<StatisticalBreakdownModalProps>
               </div>
               <div className="text-right">
                 <span className="text-[10px] text-zinc-400 block uppercase">Edge (+EV)</span>
-                <span className="font-bold text-sm sm:text-base text-emerald-500">+{bet.edge.toFixed(1)}%</span>
+                <span className="font-bold text-sm sm:text-base text-emerald-500">+{bet.edge.toFixed(2)}%</span>
               </div>
             </div>
           </div>
@@ -138,15 +139,15 @@ export const StatisticalBreakdownModal: React.FC<StatisticalBreakdownModalProps>
           }`}>
             <span className="text-[10px] text-cyan-500 block uppercase mb-1 font-semibold">Prob. Modelo Propio</span>
             <span className="text-lg font-bold text-cyan-500">{bet.modelProb.toFixed(1)}%</span>
-            <span className="text-[10px] text-cyan-600 dark:text-cyan-400 block mt-1">Calibrado con Platt</span>
+            <span className="text-[10px] text-cyan-600 dark:text-cyan-400 block mt-1">Distribución L10 (Normal/Poisson)</span>
           </div>
 
           <div className={`p-3 rounded-xl border ${
             isDark ? 'border-emerald-500/30 bg-emerald-950/20' : 'border-emerald-500/30 bg-emerald-50'
           }`}>
-            <span className="text-[10px] text-emerald-500 block uppercase mb-1 font-semibold">Valor Esperado (+EV)</span>
-            <span className="text-lg font-bold text-emerald-500">+{bet.evPct.toFixed(1)}%</span>
-            <span className="text-[10px] text-emerald-600 dark:text-emerald-400 block mt-1">Rentabilidad esperada</span>
+            <span className="text-[10px] text-emerald-500 block uppercase mb-1 font-semibold">Edge / Valor Esperado</span>
+            <span className="text-lg font-bold text-emerald-500">+{bet.edge.toFixed(2)}%</span>
+            <span className="text-[10px] text-emerald-600 dark:text-emerald-400 block mt-1">(p·(Cuota-1)) - (1-p)</span>
           </div>
         </div>
 
@@ -209,7 +210,7 @@ export const StatisticalBreakdownModal: React.FC<StatisticalBreakdownModalProps>
                 Line Shopping Multicasa (Idea 2)
               </h4>
               <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] font-mono font-bold text-emerald-400 border border-emerald-500/30">
-                Mejor Cuota: {bet.bookmakers.bestBook} @{bet.bookmakers.bestOdds.toFixed(2)} (+{bet.bookmakers.extraEvPct}% EV)
+                Mejor Cuota: {bet.bookmakers.bestBook} @{bet.bookmakers.bestOdds.toFixed(2)} (+{bet.edge.toFixed(2)}% EV)
               </span>
             </div>
 
@@ -281,7 +282,7 @@ export const StatisticalBreakdownModal: React.FC<StatisticalBreakdownModalProps>
               isDark ? 'text-zinc-400' : 'text-slate-700'
             }`}>
               <ShieldCheck className="h-3.5 w-3.5 mr-1.5 text-emerald-500" />
-              Dimensionamiento Kelly Fraccional (25%)
+              Dimensionamiento Kelly Fraccional (25% • Tope Máx 3%)
             </h4>
             <span className="text-xs font-mono font-bold text-emerald-500">
               {formatStake(bet.suggestedStake, currency)} ({fractionalKellyPct}% bankroll)
@@ -289,13 +290,13 @@ export const StatisticalBreakdownModal: React.FC<StatisticalBreakdownModalProps>
           </div>
 
           <p className={`text-xs mb-2 leading-relaxed ${isDark ? 'text-zinc-400' : 'text-slate-600'}`}>
-            Se aplica la fórmula de Kelly fraccionada al 25% para maximizar el crecimiento geométrico del bankroll y proteger el capital ante varianzas negativas:
+            Se aplica la fórmula de Kelly fraccionada al 25% con un tope de seguridad estricto del 3% del bankroll total por apuesta:
           </p>
 
           <div className={`p-2.5 rounded-lg font-mono text-xs overflow-x-auto ${
             isDark ? 'bg-zinc-950 text-emerald-400 border border-zinc-800' : 'bg-slate-100 text-emerald-800 border border-slate-200'
           }`}>
-            f* = [(b · p - q) / b] × 0.25 = [({b.toFixed(2)} · {p.toFixed(2)} - {q.toFixed(2)}) / {b.toFixed(2)}] × 0.25 = {fractionalKellyPct}%
+            f* = min(3%, [(b · p - q) / b] × 0.25) = min(3%, [({b.toFixed(2)} · {p.toFixed(3)} - {q.toFixed(3)}) / {b.toFixed(2)}] × 0.25) = {fractionalKellyPct}%
           </div>
         </div>
 

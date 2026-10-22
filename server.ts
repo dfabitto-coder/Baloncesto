@@ -56,6 +56,8 @@ app.get('/api/nba/overview', async (req, res) => {
       effectiveSource = 'FALLBACK';
     }
     const bankroll = auditManager.getBankroll();
+    const queryBankroll = Number(req.query.bankroll);
+    const activeBankroll = !isNaN(queryBankroll) && queryBankroll > 0 ? queryBankroll : bankroll.currentBankroll;
     let allRecommendations: any[] = [];
     const gamesList: any[] = [];
 
@@ -72,17 +74,7 @@ app.get('/api/nba/overview', async (req, res) => {
       );
 
       // Generate all market bets (Moneyline, Spreads, Totals, Team Totals, Halves, Player Props, Team Props)
-      const recs = generateAllMarketRecommendations(event, matchInjuries, bankroll.currentBankroll);
-
-      // Calibrate probabilities with Platt Scaling while preserving multifactorial edge
-      for (const r of recs) {
-        const calibrated = calibrationEngine.calibrateProbability(r.modelProb);
-        r.modelProb = Number(Math.max(r.modelProb * 0.98, calibrated).toFixed(1));
-        r.edge = Number((r.modelProb - r.bookImpliedProb).toFixed(2));
-        r.evPct = Number((( (r.modelProb / 100) * r.bookOdds - 1 ) * 100).toFixed(2));
-        r.isPositiveValue = r.edge >= 1.5 && r.evPct > 0;
-      }
-
+      const recs = generateAllMarketRecommendations(event, matchInjuries, activeBankroll);
       allRecommendations.push(...recs);
 
       const rawState = event.status?.type?.state || 'pre';
@@ -196,13 +188,6 @@ async function runBackgroundVerificationWorker() {
       );
 
       const recs = generateAllMarketRecommendations(event, matchInjuries, bankroll.currentBankroll);
-      for (const r of recs) {
-        const calibrated = calibrationEngine.calibrateProbability(r.modelProb);
-        r.modelProb = Number(Math.max(r.modelProb * 0.98, calibrated).toFixed(1));
-        r.edge = Number((r.modelProb - r.bookImpliedProb).toFixed(2));
-        r.evPct = Number((((r.modelProb / 100) * r.bookOdds - 1) * 100).toFixed(2));
-        r.isPositiveValue = r.edge >= 1.5 && r.evPct > 0;
-      }
       allRecommendations.push(...recs);
 
       const rawState = event.status?.type?.state || 'pre';
@@ -281,18 +266,19 @@ app.post('/api/model/factors', (req, res) => {
     const extraEv = bet.bookmakers?.extraEvPct || 0;
     const sharpNote = bet.sharpSignal?.divergenceNote || 'Flujo de volumen equilibrado.';
 
-    const b = (bestOdds || bet.bookOdds) - 1;
+    const b = bet.bookOdds - 1;
     const p = bet.modelProb / 100;
     const q = 1 - p;
-    const rawKelly = b > 0 ? (b * p - q) / b : 0;
-    const fractionalKelly = Number((Math.max(0, rawKelly * 0.25) * 100).toFixed(2));
+    const edgeDecimal = p * b - q;
+    const rawKelly = b > 0 && edgeDecimal > 0 ? edgeDecimal / b : 0;
+    const fractionalKelly = Number((Math.min(0.03, Math.max(0, rawKelly * 0.25)) * 100).toFixed(2));
 
     const mathematicalBreakdown = {
-      summary: `Divergencia de cuota cuantificada en +${bet.edge}%: La cuota base (${bet.bookOdds}) asigna una probabilidad implícita de ${bet.bookImpliedProb}%, frente al ${bet.modelProb}% derivado del modelo multifactorial. Con Line Shopping en ${bestBook} (${bestOdds}), el EV se expande en +${extraEv}%.`,
-      edgeRationale: `Ajuste dinámico L5: Local NetRtg (${l5NetHome}) vs Visitante (${l5NetAway}). Ritmo proyectado a ${pace} posesiones/48m con impacto de descanso/fatiga de ${fatigueAdv > 0 ? `+${fatigueAdv}` : fatigueAdv} pts y ajuste de bajas de ${injuryShift > 0 ? `+${injuryShift}` : injuryShift} pts.`,
+      summary: `Edge (+EV) cuantificado en +${bet.edge}%: Fórmula unificada Edge = (Probabilidad Real × (Cuota - 1)) - (1 - Probabilidad Real) con Probabilidad Real de ${bet.modelProb}% y Cuota ${bet.bookOdds} (${bestBook}).`,
+      edgeRationale: `Ajuste dinámico L5/L10: Local NetRtg (${l5NetHome}) vs Visitante (${l5NetAway}). Ritmo proyectado a ${pace} posesiones/48m con impacto de descanso/fatiga de ${fatigueAdv > 0 ? `+${fatigueAdv}` : fatigueAdv} pts y ajuste de bajas de ${injuryShift > 0 ? `+${injuryShift}` : injuryShift} pts.`,
       riskRating: bet.edge >= 6.0 ? 'Bajo' : bet.edge >= 3.0 ? 'Medio' : 'Alto',
       matchupKey: `${sharpNote}`,
-      tacticalInsight: `Criterio de Kelly (25% fraccional): $f^* = \\frac{b \\cdot p - q}{b} \\times 0.25 = ${fractionalKelly}\\%$ del bankroll actual ($${bet.suggestedStake}).`
+      tacticalInsight: `Criterio de Kelly (25% fraccional, tope máx 3%): $f^* = \\min(3\\%, \\frac{b \\cdot p - q}{b} \\times 0.25) = ${fractionalKelly}\\%$ del bankroll actual ($${bet.suggestedStake}).`
     };
 
     res.json({ success: true, analysis: mathematicalBreakdown });
@@ -408,12 +394,6 @@ app.post('/api/learning/simulate', async (req, res) => {
       const awayAbbrev = awayComp?.team?.abbreviation || 'NBA';
 
       const recs = generateAllMarketRecommendations(event, [], bankroll.currentBankroll);
-      for (const r of recs) {
-        r.modelProb = calibrationEngine.calibrateProbability(r.modelProb);
-        r.edge = Number((r.modelProb - r.bookImpliedProb).toFixed(2));
-        r.evPct = Number((((r.modelProb / 100) * r.bookOdds - 1) * 100).toFixed(2));
-        r.isPositiveValue = r.edge >= 1.5 && r.evPct > 0;
-      }
       allRecs.push(...recs);
 
       gamesList.push({

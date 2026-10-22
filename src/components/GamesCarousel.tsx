@@ -548,7 +548,7 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
                                   <div>
                                     <span className="text-[9px] uppercase text-zinc-500 block">Edge (+EV)</span>
                                     <strong className={bet.edge > 0 ? 'text-emerald-400' : 'text-zinc-400'}>
-                                      {bet.edge > 0 ? `+${bet.edge.toFixed(1)}%` : `${bet.edge.toFixed(1)}%`}
+                                      {bet.edge > 0 ? `+${bet.edge.toFixed(2)}%` : `${bet.edge.toFixed(2)}%`}
                                     </strong>
                                   </div>
                                   <div>

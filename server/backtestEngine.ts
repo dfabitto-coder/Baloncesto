@@ -48,12 +48,12 @@ export function runBacktestSimulation(params: BacktestParams): BacktestResult {
     sumEdge += item.edge;
     sumCLV += item.clv;
 
-    // Kelly staking calculation based on dynamic bankroll
+    // Kelly staking calculation based on dynamic bankroll with strict 3% max safety cap
     const b = item.bookOdds - 1;
     const p = item.modelProb / 100;
     const q = 1 - p;
-    const rawKelly = (b * p - q) / b;
-    const stakeFraction = Math.max(0.01, Math.min(0.07, rawKelly * kellyMultiplier));
+    const rawKelly = b > 0 ? Math.max(0, (b * p - q) / b) : 0;
+    const stakeFraction = Math.min(0.03, rawKelly * kellyMultiplier);
     const stake = Number((balance * stakeFraction).toFixed(2));
 
     totalWagered += stake;
@@ -137,11 +137,12 @@ function generateHistoricalMatches() {
     if (tAway === tHome) tAway = 'GSW';
 
     const market = markets[Math.floor(random() * markets.length)];
-    const bookOdds = Number((1.55 + random() * 1.6).toFixed(2));
-    const impliedProb = (1 / bookOdds) * 100;
-    const edge = Number((1.5 + random() * 12.0).toFixed(2));
-    const modelProb = Number((impliedProb + edge).toFixed(1));
-    const clv = Number((random() * 6.5 - 0.5).toFixed(2));
+    const bookOdds = Number((1.55 + random() * 1.4).toFixed(2));
+    const targetEdge = Number((1.5 + random() * 8.2).toFixed(2)); // Capped <= 10% by Sanity Check
+    const modelProb = Number((((1 + targetEdge / 100) / bookOdds) * 100).toFixed(1));
+    const p = modelProb / 100;
+    const edge = Number((((p * (bookOdds - 1)) - (1 - p)) * 100).toFixed(2));
+    const clv = Number((random() * 4.5 - 0.3).toFixed(2));
 
     // True edge confers higher win probability
     const winRoll = random() * 100;

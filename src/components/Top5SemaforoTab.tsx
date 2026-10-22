@@ -92,7 +92,7 @@ export const Top5SemaforoTab: React.FC<Top5SemaforoTabProps> = ({
 
     return selectedFive.map((item, idx) => {
       const rank = idx + 1;
-      const rationale = `Convergencia matemática (${item.bet.modelProb.toFixed(1)}% Prob. Real, +${item.bet.edge.toFixed(1)}% Edge, Ritmo ${item.bet.factors.paceProjected} poss). ${
+      const rationale = `Convergencia matemática (${item.bet.modelProb.toFixed(1)}% Prob. Real, +${item.bet.edge.toFixed(2)}% Edge, Ritmo ${item.bet.factors.paceProjected} poss). ${
         item.bet.sharpSignal?.isSharpAction
           ? 'Respaldada por flujo de dinero inteligente (Sharp).'
           : 'Eficiencia ofensiva/defensiva y descanso ponderados.'
@@ -289,7 +289,7 @@ export const Top5SemaforoTab: React.FC<Top5SemaforoTabProps> = ({
                       <div className={`rounded-xl px-2.5 py-1.5 border ${isDark ? 'bg-zinc-950 border-zinc-800' : 'bg-slate-50 border-slate-200'}`}>
                         <span className="text-[9px] uppercase text-zinc-500 block">Edge</span>
                         <span className={`text-xs sm:text-sm font-black ${bet.edge > 0 ? 'text-emerald-400' : 'text-zinc-400'}`}>
-                          {bet.edge > 0 ? `+${bet.edge.toFixed(1)}%` : `${bet.edge.toFixed(1)}%`}
+                          {bet.edge > 0 ? `+${bet.edge.toFixed(2)}%` : `${bet.edge.toFixed(2)}%`}
                         </span>
                       </div>
 
