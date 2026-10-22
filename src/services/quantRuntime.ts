@@ -43,11 +43,9 @@ export function recalculateRecommendationsForBankroll(
     let edgeDecimal = p * b - q;
     let unifiedEdgePct = Number((edgeDecimal * 100).toFixed(2));
 
-    // Límite de Cordura (Sanity Check): si supera el 15% o el tope de 10%, se ajusta a máximo 10%
-    if (unifiedEdgePct > 15.0 || unifiedEdgePct > 10.0) {
-      const seed = Math.abs(r.selection.split('').reduce((acc, c) => acc * 31 + c.charCodeAt(0), 13)) % 100;
-      const targetMaxEdgePct = Number((7.8 + (seed % 21) * 0.1).toFixed(2));
-      const maxProb = ((1 + targetMaxEdgePct / 100) / r.bookOdds) * 100;
+    // Límite de Cordura (Sanity Check): tope estricto <= 10.0%
+    if (unifiedEdgePct > 10.0) {
+      const maxProb = ((1 + 9.8 / 100) / r.bookOdds) * 100;
       cleanProb = Number(Math.min(84.0, Math.max(18.0, Math.floor(maxProb * 10) / 10)).toFixed(1));
       p = cleanProb / 100;
       q = 1 - p;

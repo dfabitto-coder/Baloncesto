@@ -90,21 +90,22 @@ export const SettingsAndAlertsModal: React.FC<SettingsAndAlertsModalProps> = ({
   const handleSaveApiKeyForm = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = apiKeyInput.trim();
-    if (onSaveOddsApiKey) {
-      onSaveOddsApiKey(trimmed);
-    }
-    setApiKeySavedMsg(trimmed ? '¡Clave guardada!' : 'Clave eliminada');
-    setTimeout(() => setApiKeySavedMsg(null), 2500);
 
     if (trimmed) {
       setIsTestingApi(true);
       setApiTestResult(null);
       const res = await testOddsApiKeyHybrid(trimmed);
+      if (onSaveOddsApiKey) {
+        await onSaveOddsApiKey(trimmed);
+      }
       setIsTestingApi(false);
+      setApiKeySavedMsg('¡Clave guardada!');
+      setTimeout(() => setApiKeySavedMsg(null), 2500);
+
       if (res.ok) {
         setApiTestResult({
           ok: true,
-          message: `Conectada correctamente (${res.gamesCount} partidos NBA con cuotas multicasa en vivo).`,
+          message: `Conectada y aplicada (${res.gamesCount} partidos NBA en The Odds API). Cuotas, Edges (+EV) y Stakes recalculados.`,
           remaining: res.remainingRequests
         });
       } else {
@@ -114,7 +115,12 @@ export const SettingsAndAlertsModal: React.FC<SettingsAndAlertsModalProps> = ({
         });
       }
     } else {
+      if (onSaveOddsApiKey) {
+        await onSaveOddsApiKey('');
+      }
       setApiTestResult(null);
+      setApiKeySavedMsg('Clave eliminada');
+      setTimeout(() => setApiKeySavedMsg(null), 2500);
     }
   };
 
@@ -130,11 +136,16 @@ export const SettingsAndAlertsModal: React.FC<SettingsAndAlertsModalProps> = ({
     setIsTestingApi(true);
     setApiTestResult(null);
     const res = await testOddsApiKeyHybrid(trimmed);
+    if (res.ok && onSaveOddsApiKey) {
+      await onSaveOddsApiKey(trimmed);
+    }
     setIsTestingApi(false);
     if (res.ok) {
+      setApiKeySavedMsg('¡Clave activa!');
+      setTimeout(() => setApiKeySavedMsg(null), 2500);
       setApiTestResult({
         ok: true,
-        message: `Conexión verificada: ${res.gamesCount} partidos NBA detectados en The Odds API.`,
+        message: `Conexión verificada y activada: ${res.gamesCount} partidos NBA detectados. Cuotas y Edges (+EV) actualizados.`,
         remaining: res.remainingRequests
       });
     } else {

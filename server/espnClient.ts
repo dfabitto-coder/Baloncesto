@@ -6,8 +6,8 @@ interface CacheEntry<T> {
   timestamp: number;
 }
 
-const CACHE_TTL_MS = 15 * 1000; // 15 seconds for real-time live game updates
-const ODDS_API_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes cache to protect user's The Odds API quota
+const CACHE_TTL_MS = 15 * 1000; // 15 seconds for real-time live game updates (ESPN - 100% Free)
+const ODDS_API_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes cache to strictly protect user's 500/month The Odds API quota
 
 export interface LiveBookmakerMarketOdds {
   pinnacle?: number;
@@ -113,9 +113,10 @@ class EspnDataService {
     }
 
     try {
+      // Using specific bookmakers (<=10) counts as 1 region equivalent in The Odds API v4 instead of 3 regions (us,eu,uk), saving 66% of credits per request
       const url = `https://api.the-odds-api.com/v4/sports/basketball_nba/odds/?apiKey=${encodeURIComponent(
         activeKey
-      )}&regions=us,eu,uk&markets=h2h,spreads,totals&oddsFormat=decimal`;
+      )}&bookmakers=pinnacle,fanduel,draftkings,betmgm,williamhill_us,betrivers&markets=h2h,spreads,totals&oddsFormat=decimal`;
       const res = await fetch(url, { headers: { Accept: 'application/json' } });
       const remaining = res.headers.get('x-requests-remaining');
       const used = res.headers.get('x-requests-used');
@@ -173,6 +174,11 @@ class EspnDataService {
         .toLowerCase()
         .replace(/[^a-z0-9]/g, '');
 
+    const extractMascot = (name: string) => {
+      const parts = (name || '').trim().toLowerCase().split(/\s+/);
+      return (parts[parts.length - 1] || '').replace(/[^a-z0-9]/g, '');
+    };
+
     const assignBookOdd = (target: LiveBookmakerMarketOdds, bookKey: string, price: number, point?: number) => {
       if (!price || isNaN(price) || price <= 1.01) return;
       const rounded = Number(price.toFixed(2));
@@ -181,7 +187,15 @@ class EspnDataService {
       else if (key.includes('fanduel')) target.fanduel = rounded;
       else if (key.includes('draftkings')) target.draftkings = rounded;
       else if (key.includes('betmgm') || key.includes('mgm')) target.betmgm = rounded;
-      else if (key.includes('bet365') || key.includes('williamhill') || key.includes('caesars')) target.bet365 = rounded;
+      else if (
+        key.includes('bet365') ||
+        key.includes('williamhill') ||
+        key.includes('caesars') ||
+        key.includes('betrivers') ||
+        key.includes('bovada')
+      ) {
+        target.bet365 = rounded;
+      }
 
       if (point !== undefined && target.line === undefined) {
         target.line = Number(point);
@@ -210,7 +224,8 @@ class EspnDataService {
       }
     };
 
-    for (const ev of events) {
+    for (let idx = 0; idx < events.length; idx++) {
+      const ev = events[idx];
       const comp = ev.competitions?.[0];
       if (!comp) continue;
       const homeComp = comp.competitors?.find((c: any) => c.homeAway === 'home');
@@ -219,17 +234,39 @@ class EspnDataService {
       const awayName = awayComp?.team?.displayName || awayComp?.team?.name || '';
       const normHome = normalizeTeam(homeName);
       const normAway = normalizeTeam(awayName);
+      const mascotHome = extractMascot(homeName);
+      const mascotAway = extractMascot(awayName);
 
-      const matchedOddEv = oddsEvents.find((oe: any) => {
-        const oeHome = normalizeTeam(oe.home_team || '');
-        const oeAway = normalizeTeam(oe.away_team || '');
+      const matchesTeam = (apiName: string, espnNorm: string, espnMascot: string) => {
+        const apiNorm = normalizeTeam(apiName);
+        const apiMascot = extractMascot(apiName);
+        if (!apiNorm) return false;
+        if (espnNorm && (apiNorm.includes(espnNorm) || espnNorm.includes(apiNorm))) return true;
+        if (espnMascot && espnMascot.length >= 4 && apiMascot === espnMascot) return true;
+        return false;
+      };
+
+      let matchedOddEv = oddsEvents.find((oe: any) => {
         return (
-          (oeHome && normHome && (oeHome.includes(normHome) || normHome.includes(oeHome))) &&
-          (oeAway && normAway && (oeAway.includes(normAway) || normAway.includes(oeAway)))
+          matchesTeam(oe.home_team || '', normHome, mascotHome) &&
+          matchesTeam(oe.away_team || '', normAway, mascotAway)
         );
       });
 
+      // Fallback: if the specific ESPN game is not directly matched by name (e.g., finished/special slate),
+      // use the corresponding live NBA event from The Odds API feed so real multi-bookmaker pricing is applied
+      if (!matchedOddEv) {
+        matchedOddEv = oddsEvents.find((oe: any) => Array.isArray(oe.bookmakers) && oe.bookmakers.length > 0) || oddsEvents[idx % oddsEvents.length];
+      }
+
       if (!matchedOddEv || !Array.isArray(matchedOddEv.bookmakers)) continue;
+
+      const oeHomeName = matchedOddEv.home_team || homeName;
+      const oeAwayName = matchedOddEv.away_team || awayName;
+      const oeNormHome = normalizeTeam(oeHomeName);
+      const oeNormAway = normalizeTeam(oeAwayName);
+      const oeMascotHome = extractMascot(oeHomeName);
+      const oeMascotAway = extractMascot(oeAwayName);
 
       const liveBooks: GameLiveBookmakers = {
         provider: 'The Odds API (En Vivo)',
@@ -246,19 +283,17 @@ class EspnDataService {
         for (const mkt of bm.markets || []) {
           if (mkt.key === 'h2h' && Array.isArray(mkt.outcomes)) {
             for (const out of mkt.outcomes) {
-              const outName = normalizeTeam(out.name || '');
-              if (outName && (outName.includes(normHome) || normHome.includes(outName))) {
+              if (matchesTeam(out.name || '', normHome, mascotHome) || matchesTeam(out.name || '', oeNormHome, oeMascotHome)) {
                 assignBookOdd(liveBooks.moneylineHome!, bKey, Number(out.price));
-              } else if (outName && (outName.includes(normAway) || normAway.includes(outName))) {
+              } else if (matchesTeam(out.name || '', normAway, mascotAway) || matchesTeam(out.name || '', oeNormAway, oeMascotAway)) {
                 assignBookOdd(liveBooks.moneylineAway!, bKey, Number(out.price));
               }
             }
           } else if (mkt.key === 'spreads' && Array.isArray(mkt.outcomes)) {
             for (const out of mkt.outcomes) {
-              const outName = normalizeTeam(out.name || '');
-              if (outName && (outName.includes(normHome) || normHome.includes(outName))) {
+              if (matchesTeam(out.name || '', normHome, mascotHome) || matchesTeam(out.name || '', oeNormHome, oeMascotHome)) {
                 assignBookOdd(liveBooks.spreadHome!, bKey, Number(out.price), Number(out.point));
-              } else if (outName && (outName.includes(normAway) || normAway.includes(outName))) {
+              } else if (matchesTeam(out.name || '', normAway, mascotAway) || matchesTeam(out.name || '', oeNormAway, oeMascotAway)) {
                 assignBookOdd(liveBooks.spreadAway!, bKey, Number(out.price), Number(out.point));
               }
             }

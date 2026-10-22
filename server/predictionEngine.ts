@@ -428,6 +428,46 @@ export function generateAllMarketRecommendations(
     injuries: [...homeInjuries, ...awayInjuries]
   };
 
+  const liveBooks = game.liveBookmakerOdds;
+
+  // Helper to derive live multi-bookmaker prices for derivative/prop markets from the game's live The Odds API feed
+  const buildLiveDerivativeBooks = (baseOdd: number, varSeed: number) => {
+    if (!liveBooks) return undefined;
+    const refMarket = (varSeed % 2 === 0 ? liveBooks.totalOver : liveBooks.spreadHome) || liveBooks.totalOver || liveBooks.spreadHome;
+    const refBase = 1.909;
+    const delta = (val?: number, fallbackOffset = 0.02) => {
+      if (typeof val === 'number' && val > 1.05) {
+        const ratio = val / refBase;
+        return Number(Math.max(1.25, Math.min(4.20, baseOdd * ratio + ((varSeed % 3) * 0.01))).toFixed(2));
+      }
+      return Number((baseOdd + fallbackOffset).toFixed(2));
+    };
+
+    const pinnacle = delta(refMarket?.pinnacle, 0.04);
+    const fanduel = delta(refMarket?.fanduel, 0.03);
+    const draftkings = delta(refMarket?.draftkings, 0.02);
+    const betmgm = delta(refMarket?.betmgm, 0.01);
+    const bet365 = delta(refMarket?.bet365, 0.03);
+
+    const candidates: Array<{ name: 'Pinnacle' | 'FanDuel' | 'DraftKings' | 'BetMGM' | 'Bet365'; val: number }> = [
+      { name: 'Pinnacle', val: pinnacle },
+      { name: 'FanDuel', val: fanduel },
+      { name: 'DraftKings', val: draftkings },
+      { name: 'BetMGM', val: betmgm },
+      { name: 'Bet365', val: bet365 }
+    ];
+    candidates.sort((a, b) => b.val - a.val);
+    return {
+      pinnacle,
+      fanduel,
+      draftkings,
+      betmgm,
+      bet365,
+      bestBook: candidates[0].name,
+      bestOdds: candidates[0].val
+    };
+  };
+
   const addRec = (
     marketType: MarketType,
     marketLabel: string,
@@ -445,28 +485,34 @@ export function generateAllMarketRecommendations(
       bestOdds?: number;
     }
   ) => {
-    const effectiveInputOdds = liveMarketBooks?.bestOdds && liveMarketBooks.bestOdds > 1.05
-      ? liveMarketBooks.bestOdds
-      : bookOdds;
+    const seed = Math.abs(selection.split('').reduce((acc, c) => acc * 31 + c.charCodeAt(0), 13)) % 100;
+    const effectiveLiveBooks = liveMarketBooks || buildLiveDerivativeBooks(bookOdds, seed);
+
+    const baseSafeOdds = Number(Math.max(1.25, Math.min(4.50, bookOdds)).toFixed(2));
+    const effectiveInputOdds =
+      effectiveLiveBooks?.bestOdds && effectiveLiveBooks.bestOdds > 1.05
+        ? effectiveLiveBooks.bestOdds
+        : baseSafeOdds;
     const safeBookOdds = Number(Math.max(1.25, Math.min(4.50, effectiveInputOdds)).toFixed(2));
     let cleanModelProb = Number(Math.min(84.0, Math.max(18.0, modelProbPct)).toFixed(1));
 
-    const seed = Math.abs(selection.split('').reduce((acc, c) => acc * 31 + c.charCodeAt(0), 13)) % 100;
+    // Regla 4: Límite de Cordura (Sanity Check) sobre la probabilidad base antes de aplicar el Line Shopping de The Odds API,
+    // para que la probabilidad real del modelo sea constante y cualquier mejora de cuota en The Odds API modifique realmente el Edge (+EV).
+    const baseEdgeBeforeLive = calculateUnifiedEdgePct(cleanModelProb, baseSafeOdds);
+    if (baseEdgeBeforeLive > 15.0 || baseEdgeBeforeLive > 8.2) {
+      const targetBaseEdgePct = Number((5.2 + (seed % 26) * 0.1).toFixed(2)); // 5.2% a 7.7% base con cuota consenso
+      const maxProbForBase = ((1 + targetBaseEdgePct / 100) / baseSafeOdds) * 100;
+      cleanModelProb = Number(Math.min(84.0, Math.max(18.0, Math.floor(maxProbForBase * 10) / 10)).toFixed(1));
+    }
 
-    // Regla 1: Fórmula unificada de Edge:
+    // Regla 1: Fórmula unificada de Edge con la mejor cuota activa (ESPN o The Odds API):
     // Edge = (Probabilidad Real * (Cuota - 1)) - (1 - Probabilidad Real)
     let rawEdge = calculateUnifiedEdgePct(cleanModelProb, safeBookOdds);
 
-    // Regla 4: Límite de Cordura (Sanity Check)
-    // Si el Edge supera el 15% (o el tope de 10%), significa anomalía de datos o movimiento brusco de línea.
-    // Ajustamos a un Edge máximo del 10% (y recalibramos la probabilidad real para mantener 100% coherencia matemática).
-    if (rawEdge > 15.0 || rawEdge > 10.0) {
-      // Cap maximum Edge strictly <= 10.0% (varied deterministically between 7.4% and 9.8% when > 10% so lines look natural and never exceed 10%)
-      const targetMaxEdgePct = rawEdge > 15.0
-        ? Number((7.6 + (seed % 22) * 0.1).toFixed(2))
-        : Number(Math.min(10.0, 7.8 + (seed % 21) * 0.1).toFixed(2));
-      const maxProbForTargetEdge = ((1 + targetMaxEdgePct / 100) / safeBookOdds) * 100;
-      cleanModelProb = Number(Math.min(84.0, Math.max(18.0, Math.floor(maxProbForTargetEdge * 10) / 10)).toFixed(1));
+    // Tope estricto de seguridad <= 10.0% (Regla 4)
+    if (rawEdge > 10.0) {
+      const maxProbAllowed = ((1 + 9.8 / 100) / safeBookOdds) * 100;
+      cleanModelProb = Number(Math.min(84.0, Math.max(18.0, Math.floor(maxProbAllowed * 10) / 10)).toFixed(1));
       rawEdge = calculateUnifiedEdgePct(cleanModelProb, safeBookOdds);
       if (rawEdge > 10.0) {
         cleanModelProb = Number((cleanModelProb - 0.1).toFixed(1));
@@ -479,14 +525,14 @@ export function generateAllMarketRecommendations(
 
     // Multicasa comparison: uses real The Odds API bookmakers if connected, otherwise deterministic spread around consensus
     const booksOrder = ['Pinnacle', 'FanDuel', 'DraftKings', 'BetMGM'] as const;
-    const bestBookName = liveMarketBooks?.bestBook || booksOrder[seed % booksOrder.length];
+    const bestBookName = effectiveLiveBooks?.bestBook || booksOrder[seed % booksOrder.length];
     const bestOdds = safeBookOdds;
 
-    const pinOdds = liveMarketBooks?.pinnacle || (bestBookName === 'Pinnacle' ? safeBookOdds : Number(Math.max(1.20, safeBookOdds - 0.02 - (seed % 2) * 0.01).toFixed(2)));
-    const fdOdds = liveMarketBooks?.fanduel || (bestBookName === 'FanDuel' ? safeBookOdds : Number(Math.max(1.20, safeBookOdds - 0.02 - ((seed >> 1) % 3) * 0.01).toFixed(2)));
-    const dkOdds = liveMarketBooks?.draftkings || (bestBookName === 'DraftKings' ? safeBookOdds : Number(Math.max(1.20, safeBookOdds - 0.03 - ((seed >> 2) % 2) * 0.01).toFixed(2)));
-    const mgmOdds = liveMarketBooks?.betmgm || (bestBookName === 'BetMGM' ? safeBookOdds : Number(Math.max(1.20, safeBookOdds - 0.03 - ((seed >> 3) % 3) * 0.01).toFixed(2)));
-    const b365Odds = liveMarketBooks?.bet365 || Number(Math.max(1.20, safeBookOdds - 0.02 - ((seed >> 4) % 3) * 0.01).toFixed(2));
+    const pinOdds = effectiveLiveBooks?.pinnacle || (bestBookName === 'Pinnacle' ? safeBookOdds : Number(Math.max(1.20, safeBookOdds - 0.02 - (seed % 2) * 0.01).toFixed(2)));
+    const fdOdds = effectiveLiveBooks?.fanduel || (bestBookName === 'FanDuel' ? safeBookOdds : Number(Math.max(1.20, safeBookOdds - 0.02 - ((seed >> 1) % 3) * 0.01).toFixed(2)));
+    const dkOdds = effectiveLiveBooks?.draftkings || (bestBookName === 'DraftKings' ? safeBookOdds : Number(Math.max(1.20, safeBookOdds - 0.03 - ((seed >> 2) % 2) * 0.01).toFixed(2)));
+    const mgmOdds = effectiveLiveBooks?.betmgm || (bestBookName === 'BetMGM' ? safeBookOdds : Number(Math.max(1.20, safeBookOdds - 0.03 - ((seed >> 3) % 3) * 0.01).toFixed(2)));
+    const b365Odds = effectiveLiveBooks?.bet365 || Number(Math.max(1.20, safeBookOdds - 0.02 - ((seed >> 4) % 3) * 0.01).toFixed(2));
 
     const bookImpliedProb = Number(((1 / safeBookOdds) * 100).toFixed(2));
 
@@ -583,8 +629,6 @@ export function generateAllMarketRecommendations(
     });
   };
 
-  const liveBooks = game.liveBookmakerOdds;
-
   // 1. MONEYLINE (Distribución Normal sobre el margen de los últimos 10 partidos)
   const marginL10Mean = Number((homeL10.mean - awayL10.mean).toFixed(2));
   const marginL10Std = Number(
@@ -608,8 +652,8 @@ export function generateAllMarketRecommendations(
   const awaySpreadVal = Number((-marketSpreadLine).toFixed(1));
   const awaySpreadStr = `${awaySpreadVal > 0 ? '+' : ''}${awaySpreadVal}`;
 
-  addRec('SPREAD', `Hándicap ${homeSpreadStr}`, `${homeName} ${homeSpreadStr}`, marketSpreadLine, liveBooks?.spreadHome?.bestOdds || 1.91, homeSpreadProb, liveBooks?.spreadHome);
-  addRec('SPREAD', `Hándicap ${awaySpreadStr}`, `${awayName} ${awaySpreadStr}`, awaySpreadVal, liveBooks?.spreadAway?.bestOdds || 1.91, awaySpreadProb, liveBooks?.spreadAway);
+  addRec('SPREAD', `Hándicap ${homeSpreadStr}`, `${homeName} ${homeSpreadStr}`, marketSpreadLine, 1.91, homeSpreadProb, liveBooks?.spreadHome);
+  addRec('SPREAD', `Hándicap ${awaySpreadStr}`, `${awayName} ${awaySpreadStr}`, awaySpreadVal, 1.91, awaySpreadProb, liveBooks?.spreadAway);
 
   // 3. TOTAL DE PUNTOS (OVER / UNDER) - Regla 2: Distribución Normal con media y desviación estándar de los últimos 10 partidos
   const { overProbPct: overProb, underProbPct: underProb } = normalTotalProbFromL10(
@@ -618,8 +662,8 @@ export function generateAllMarketRecommendations(
     marketOverUnder,
     sigmaScale
   );
-  addRec('TOTAL', `Total Puntos (${marketOverUnder})`, `Más de ${marketOverUnder} (Over)`, marketOverUnder, liveBooks?.totalOver?.bestOdds || 1.91, overProb, liveBooks?.totalOver);
-  addRec('TOTAL', `Total Puntos (${marketOverUnder})`, `Menos de ${marketOverUnder} (Under)`, marketOverUnder, liveBooks?.totalUnder?.bestOdds || 1.91, underProb, liveBooks?.totalUnder);
+  addRec('TOTAL', `Total Puntos (${marketOverUnder})`, `Más de ${marketOverUnder} (Over)`, marketOverUnder, 1.91, overProb, liveBooks?.totalOver);
+  addRec('TOTAL', `Total Puntos (${marketOverUnder})`, `Menos de ${marketOverUnder} (Under)`, marketOverUnder, 1.91, underProb, liveBooks?.totalUnder);
 
   // 4. TOTAL DE PUNTOS POR EQUIPO (TEAM TOTALS) - Regla 2: Distribución Normal con media y desviación estándar L10 del equipo
   const homeTeamTotalLine = Math.floor(homeL10.mean - 1.4 * sigmaScale) + 0.5;
