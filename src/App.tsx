@@ -165,6 +165,14 @@ export default function App() {
     return false;
   });
 
+  const [oddsApiKey, setOddsApiKey] = useState<string>(() => {
+    try {
+      return localStorage.getItem('baloncesto_odds_api_key') || '';
+    } catch (e) {
+      return '';
+    }
+  });
+
   const [auditLogs, setAuditLogs] = useState<BetAuditLog[]>(() => {
     try {
       const isCleared = localStorage.getItem('baloncesto_history_cleared') === 'true';
@@ -390,6 +398,10 @@ export default function App() {
           if (cloudSettings.initialBankroll && cloudSettings.initialBankroll > 0) {
             setInitialBankroll(cloudSettings.initialBankroll);
             try { localStorage.setItem('baloncesto_initial_bankroll', String(cloudSettings.initialBankroll)); } catch (e) {}
+          }
+          if (typeof cloudSettings.oddsApiKey === 'string') {
+            setOddsApiKey(cloudSettings.oddsApiKey);
+            try { localStorage.setItem('baloncesto_odds_api_key', cloudSettings.oddsApiKey); } catch (e) {}
           }
         }
 
@@ -793,6 +805,41 @@ export default function App() {
     showToast(`Bankroll reiniciado a ${formatCurrency(targetResetUSD, currency)}.`);
   };
 
+  // Save The Odds API Key handler
+  const handleSaveOddsApiKey = async (newKey: string) => {
+    const cleanKey = (newKey || '').trim();
+    setOddsApiKey(cleanKey);
+    try {
+      localStorage.setItem('baloncesto_odds_api_key', cleanKey);
+    } catch (e) {}
+
+    try {
+      await fetch('/api/odds-api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apiKey: cleanKey })
+      });
+    } catch (e) {}
+
+    if (firebaseUser) {
+      saveUserSettingsToCloud(firebaseUser.uid, {
+        currency,
+        theme,
+        initialBankroll,
+        isPaperTrading,
+        oddsApiKey: cleanKey,
+        updatedAt: new Date().toISOString()
+      });
+    }
+
+    await loadData(false, true);
+    showToast(
+      cleanKey
+        ? 'Clave de The Odds API guardada. Cuotas multicasa actualizadas.'
+        : 'Clave de The Odds API eliminada. Usando consenso de ESPN.'
+    );
+  };
+
   // Reset complete audit and historical bets handler (Persists permanently across reloads for already-finished games)
   const handleResetAuditHistory = async () => {
     const finishedGameIds = games
@@ -1192,6 +1239,8 @@ export default function App() {
           onUpdateBankroll={handleUpdateBankroll}
           onResetBankroll={handleResetBankroll}
           onResetAuditHistory={handleResetAuditHistory}
+          oddsApiKey={oddsApiKey}
+          onSaveOddsApiKey={handleSaveOddsApiKey}
           onClose={() => setShowSettingsModal(false)}
           theme={theme}
           currency={currency}

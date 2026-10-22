@@ -8,16 +8,24 @@ import {
   RotateCcw,
   CheckCircle2,
   TrendingUp,
-  AlertTriangle
+  AlertTriangle,
+  Key,
+  Eye,
+  EyeOff,
+  RefreshCw,
+  Trash2
 } from 'lucide-react';
 import { BankrollState } from '../types/index.ts';
 import { Currency, COP_PER_USD, formatCurrency, convertAmount, convertBackToUSD } from '../utils/currency.ts';
+import { testOddsApiKeyHybrid } from '../services/quantRuntime.ts';
 
 interface SettingsAndAlertsModalProps {
   bankroll: BankrollState | null;
   onUpdateBankroll: (initial: number, isPaperTrading: boolean) => void;
   onResetBankroll: () => void;
   onResetAuditHistory?: () => void;
+  oddsApiKey?: string;
+  onSaveOddsApiKey?: (apiKey: string) => void;
   onClose: () => void;
   theme?: 'dark' | 'light';
   currency: Currency;
@@ -29,6 +37,8 @@ export const SettingsAndAlertsModal: React.FC<SettingsAndAlertsModalProps> = ({
   onUpdateBankroll,
   onResetBankroll,
   onResetAuditHistory,
+  oddsApiKey = '',
+  onSaveOddsApiKey,
   onClose,
   theme = 'dark',
   currency,
@@ -46,12 +56,104 @@ export const SettingsAndAlertsModal: React.FC<SettingsAndAlertsModalProps> = ({
   const [showConfirmResetHistory, setShowConfirmResetHistory] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
 
+  // The Odds API Key State
+  const [apiKeyInput, setApiKeyInput] = useState<string>(() => {
+    if (oddsApiKey) return oddsApiKey;
+    try {
+      return localStorage.getItem('baloncesto_odds_api_key') || '';
+    } catch (e) {
+      return '';
+    }
+  });
+  const [showApiKey, setShowApiKey] = useState(false);
+  const [isTestingApi, setIsTestingApi] = useState(false);
+  const [apiKeySavedMsg, setApiKeySavedMsg] = useState<string | null>(null);
+  const [apiTestResult, setApiTestResult] = useState<{
+    ok: boolean;
+    message: string;
+    remaining?: string | null;
+  } | null>(null);
+
   // Sync input if bankroll prop updates externally
   React.useEffect(() => {
     if (bankroll?.initialBankroll) {
       setInitialInput(convertAmount(bankroll.initialBankroll, currency));
     }
   }, [bankroll?.initialBankroll, currency]);
+
+  React.useEffect(() => {
+    if (oddsApiKey !== undefined) {
+      setApiKeyInput(oddsApiKey);
+    }
+  }, [oddsApiKey]);
+
+  const handleSaveApiKeyForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = apiKeyInput.trim();
+    if (onSaveOddsApiKey) {
+      onSaveOddsApiKey(trimmed);
+    }
+    setApiKeySavedMsg(trimmed ? '¡Clave guardada!' : 'Clave eliminada');
+    setTimeout(() => setApiKeySavedMsg(null), 2500);
+
+    if (trimmed) {
+      setIsTestingApi(true);
+      setApiTestResult(null);
+      const res = await testOddsApiKeyHybrid(trimmed);
+      setIsTestingApi(false);
+      if (res.ok) {
+        setApiTestResult({
+          ok: true,
+          message: `Conectada correctamente (${res.gamesCount} partidos NBA con cuotas multicasa en vivo).`,
+          remaining: res.remainingRequests
+        });
+      } else {
+        setApiTestResult({
+          ok: false,
+          message: res.error || 'Clave inválida o sin cuota disponible en The Odds API.'
+        });
+      }
+    } else {
+      setApiTestResult(null);
+    }
+  };
+
+  const handleTestApiKeyOnly = async () => {
+    const trimmed = apiKeyInput.trim();
+    if (!trimmed) {
+      setApiTestResult({
+        ok: false,
+        message: 'Ingresa primero una clave API de The Odds API para probar la conexión.'
+      });
+      return;
+    }
+    setIsTestingApi(true);
+    setApiTestResult(null);
+    const res = await testOddsApiKeyHybrid(trimmed);
+    setIsTestingApi(false);
+    if (res.ok) {
+      setApiTestResult({
+        ok: true,
+        message: `Conexión verificada: ${res.gamesCount} partidos NBA detectados en The Odds API.`,
+        remaining: res.remainingRequests
+      });
+    } else {
+      setApiTestResult({
+        ok: false,
+        message: res.error || 'Error al verificar la clave API.'
+      });
+    }
+  };
+
+  const handleClearApiKey = () => {
+    setApiKeyInput('');
+    setApiTestResult(null);
+    if (onSaveOddsApiKey) {
+      onSaveOddsApiKey('');
+    }
+    setApiKeySavedMsg('Clave borrada');
+    setTimeout(() => setApiKeySavedMsg(null), 2500);
+  };
 
   // When currency changes, update the input display
   const handleCurrencySelect = (newCurrency: Currency) => {
@@ -318,7 +420,123 @@ export const SettingsAndAlertsModal: React.FC<SettingsAndAlertsModalProps> = ({
             </div>
           </form>
 
-          {/* 3. RESTABLECER HISTORIAL DE APUESTAS - REQUERIMIENTO EXPLÍCITO */}
+          {/* 3. CONEXIÓN THE ODDS API (CUOTAS REALES MULTICASA EN VIVO) */}
+          <form onSubmit={handleSaveApiKeyForm} className={`rounded-xl border p-4 space-y-3 transition-colors ${
+            isDark ? 'border-zinc-800 bg-zinc-950/70' : 'border-slate-200 bg-slate-50'
+          }`}>
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center space-x-1.5">
+                <Key className="h-4 w-4" />
+                <span>Clave API de The Odds API</span>
+              </h3>
+              <span className={`text-[10px] font-mono px-2 py-0.5 rounded border ${
+                oddsApiKey && oddsApiKey.trim().length > 0
+                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400 font-bold'
+                  : isDark
+                  ? 'bg-zinc-900 border-zinc-700 text-zinc-400'
+                  : 'bg-white border-slate-300 text-slate-600'
+              }`}>
+                {oddsApiKey && oddsApiKey.trim().length > 0 ? 'API Activa' : 'Modo ESPN Consenso'}
+              </span>
+            </div>
+
+            <p className={`text-xs leading-relaxed ${isDark ? 'text-zinc-300' : 'text-slate-600'}`}>
+              Conecta tu clave de <strong>The Odds API</strong> (<span className="font-mono text-[11px]">the-odds-api.com</span>) para obtener las cuotas reales en vivo de <strong>Pinnacle, FanDuel, DraftKings, BetMGM y Bet365</strong> en todos los partidos de la NBA.
+            </p>
+
+            <div className="space-y-2">
+              <label className={`block text-xs font-semibold ${isDark ? 'text-zinc-300' : 'text-slate-700'}`}>
+                API Key (The Odds API v4):
+              </label>
+              <div className="relative flex items-center">
+                <input
+                  type={showApiKey ? 'text' : 'password'}
+                  value={apiKeyInput}
+                  onChange={(e) => {
+                    setApiKeyInput(e.target.value);
+                    setApiTestResult(null);
+                  }}
+                  placeholder="Ingresa tu API Key de the-odds-api.com..."
+                  className={`w-full rounded-lg border pl-3 pr-10 py-2 font-mono text-xs focus:outline-none focus:border-emerald-500 ${
+                    isDark
+                      ? 'border-zinc-700 bg-zinc-800 text-white placeholder-zinc-500'
+                      : 'border-slate-300 bg-white text-slate-900 placeholder-slate-400'
+                  }`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowApiKey((prev) => !prev)}
+                  title={showApiKey ? 'Ocultar clave' : 'Mostrar clave'}
+                  className={`absolute right-2.5 p-1 rounded transition ${
+                    isDark ? 'text-zinc-400 hover:text-zinc-200' : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+
+            {apiTestResult && (
+              <div className={`rounded-lg border px-3 py-2 text-[11px] font-semibold flex items-start justify-between gap-2 ${
+                apiTestResult.ok
+                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+                  : 'border-rose-500/40 bg-rose-500/10 text-rose-400'
+              }`}>
+                <div className="flex items-center space-x-1.5">
+                  {apiTestResult.ok ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                  ) : (
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-500" />
+                  )}
+                  <span>{apiTestResult.message}</span>
+                </div>
+                {apiTestResult.remaining && (
+                  <span className="font-mono text-[10px] shrink-0 px-1.5 py-0.5 rounded bg-black/20">
+                    Cuota disp: {apiTestResult.remaining}
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex items-center space-x-2">
+                <button
+                  type="button"
+                  onClick={handleTestApiKeyOnly}
+                  disabled={isTestingApi}
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition flex items-center space-x-1.5 ${
+                    isDark
+                      ? 'border-zinc-700 bg-zinc-800 text-zinc-200 hover:bg-zinc-700'
+                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${isTestingApi ? 'animate-spin text-emerald-400' : ''}`} />
+                  <span>{isTestingApi ? 'Verificando...' : 'Probar Conexión'}</span>
+                </button>
+
+                {(apiKeyInput || oddsApiKey) && (
+                  <button
+                    type="button"
+                    onClick={handleClearApiKey}
+                    className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-400 hover:bg-rose-500/20 transition flex items-center space-x-1"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Quitar</span>
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                disabled={isTestingApi}
+                className="rounded-lg bg-emerald-500 px-4 py-1.5 text-xs font-bold text-zinc-950 hover:bg-emerald-400 shadow-md transition"
+              >
+                {apiKeySavedMsg || 'Guardar Clave API'}
+              </button>
+            </div>
+          </form>
+
+          {/* 4. RESTABLECER HISTORIAL DE APUESTAS - REQUERIMIENTO EXPLÍCITO */}
           {onResetAuditHistory && (
             <div className={`rounded-xl border p-4 space-y-3 transition-colors ${
               isDark ? 'border-rose-900/40 bg-rose-950/20' : 'border-rose-200 bg-rose-50/50'

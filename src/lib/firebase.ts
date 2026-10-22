@@ -232,6 +232,7 @@ export interface CloudUserSettings {
   theme: 'dark' | 'light';
   initialBankroll: number;
   isPaperTrading: boolean;
+  oddsApiKey?: string;
   updatedAt: string;
 }
 

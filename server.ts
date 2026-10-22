@@ -34,6 +34,10 @@ app.get('/api/nba/overview', async (req, res) => {
   try {
     const dateParam = req.query.date as string | undefined;
     const forceRefresh = req.query.refresh === 'true';
+    const queryOddsKey = req.query.oddsApiKey as string | undefined;
+    if (queryOddsKey !== undefined) {
+      espnClient.setOddsApiKey(queryOddsKey);
+    }
     const { data: scoreboard, source, cached } = await espnClient.getScoreboard(dateParam, forceRefresh);
     const injuriesMap = await espnClient.getInjuries();
 
@@ -473,6 +477,43 @@ app.post('/api/alerts/test', (req, res) => {
   res.json({
     success: true,
     message: `Notificación enviada: Se simuló disparo de alerta para apuesta con Edge > ${alertSettings.minEdgeTrigger}%`
+  });
+});
+
+// API Route: The Odds API Configuration & Live Test
+app.get('/api/odds-api/status', (req, res) => {
+  res.json({ success: true, status: espnClient.getOddsApiStatus() });
+});
+
+app.post('/api/odds-api/config', async (req, res) => {
+  const { apiKey } = req.body || {};
+  const cleanKey = typeof apiKey === 'string' ? apiKey.trim() : '';
+  espnClient.setOddsApiKey(cleanKey);
+  if (cleanKey) {
+    const testResult = await espnClient.testAndFetchOddsApi(cleanKey, true);
+    return res.json({
+      success: true,
+      status: espnClient.getOddsApiStatus(),
+      testResult
+    });
+  }
+  res.json({
+    success: true,
+    status: espnClient.getOddsApiStatus()
+  });
+});
+
+app.post('/api/odds-api/test', async (req, res) => {
+  const { apiKey } = req.body || {};
+  const cleanKey = typeof apiKey === 'string' ? apiKey.trim() : espnClient.getOddsApiKey();
+  const result = await espnClient.testAndFetchOddsApi(cleanKey, true);
+  res.json({
+    success: true,
+    ok: result.ok,
+    gamesCount: result.gamesCount,
+    remainingRequests: result.remainingRequests,
+    usedRequests: result.usedRequests,
+    error: result.error
   });
 });
 

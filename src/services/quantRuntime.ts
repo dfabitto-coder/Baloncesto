@@ -231,14 +231,67 @@ export function computeDynamicMetrics(
 }
 
 /**
+ * Tests and verifies a The Odds API key both on the backend and client-side.
+ */
+export async function testOddsApiKeyHybrid(apiKey: string): Promise<{
+  ok: boolean;
+  gamesCount: number;
+  remainingRequests: string | null;
+  usedRequests: string | null;
+  error?: string;
+}> {
+  const cleanKey = (apiKey || '').trim();
+  try {
+    const res = await fetch('/api/odds-api/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ apiKey: cleanKey })
+    });
+    const contentType = res.headers.get('content-type') || '';
+    if (res.ok && contentType.includes('application/json')) {
+      const data = await res.json();
+      if (data && typeof data.ok === 'boolean') {
+        return data;
+      }
+    }
+  } catch (e) {
+    // Fallback to direct client test
+  }
+
+  espnClient.setOddsApiKey(cleanKey);
+  const res = await espnClient.testAndFetchOddsApi(cleanKey, true);
+  return {
+    ok: res.ok,
+    gamesCount: res.gamesCount,
+    remainingRequests: res.remainingRequests,
+    usedRequests: res.usedRequests,
+    error: res.error
+  };
+}
+
+/**
  * Fetches NBA overview data from backend `/api/nba/overview`, or automatically
  * runs the full ESPN + quantitative engine client-side when deployed on Vercel static hosting.
  */
-export async function fetchOverviewHybrid(currentBankrollAmount: number = 1000, forceRefresh = false) {
+export async function fetchOverviewHybrid(
+  currentBankrollAmount: number = 1000,
+  forceRefresh = false,
+  customOddsApiKey?: string
+) {
+  let storedOddsKey = customOddsApiKey;
+  if (storedOddsKey === undefined && typeof window !== 'undefined') {
+    try {
+      storedOddsKey = localStorage.getItem('baloncesto_odds_api_key') || '';
+    } catch (e) {
+      storedOddsKey = '';
+    }
+  }
+
   try {
     const params = new URLSearchParams();
     if (forceRefresh) params.set('refresh', 'true');
     if (currentBankrollAmount > 0) params.set('bankroll', String(currentBankrollAmount));
+    if (storedOddsKey !== undefined) params.set('oddsApiKey', storedOddsKey);
     const res = await fetch(`/api/nba/overview?${params.toString()}`);
     const contentType = res.headers.get('content-type') || '';
     if (res.ok && contentType.includes('application/json')) {
@@ -249,6 +302,10 @@ export async function fetchOverviewHybrid(currentBankrollAmount: number = 1000, 
     }
   } catch (e) {
     // Fallback to client-side direct ESPN + quant engine (e.g., on Vercel static deployment)
+  }
+
+  if (storedOddsKey !== undefined) {
+    espnClient.setOddsApiKey(storedOddsKey);
   }
 
   // Client-side execution for Vercel static hosting / offline PWA

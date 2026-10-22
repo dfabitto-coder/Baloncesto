@@ -7,13 +7,307 @@ interface CacheEntry<T> {
 }
 
 const CACHE_TTL_MS = 15 * 1000; // 15 seconds for real-time live game updates
+const ODDS_API_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes cache to protect user's The Odds API quota
+
+export interface LiveBookmakerMarketOdds {
+  pinnacle?: number;
+  fanduel?: number;
+  draftkings?: number;
+  betmgm?: number;
+  bet365?: number;
+  bestBook?: 'Pinnacle' | 'FanDuel' | 'DraftKings' | 'BetMGM' | 'Bet365';
+  bestOdds?: number;
+  line?: number;
+}
+
+export interface GameLiveBookmakers {
+  provider: string;
+  moneylineHome?: LiveBookmakerMarketOdds;
+  moneylineAway?: LiveBookmakerMarketOdds;
+  spreadHome?: LiveBookmakerMarketOdds;
+  spreadAway?: LiveBookmakerMarketOdds;
+  totalOver?: LiveBookmakerMarketOdds;
+  totalUnder?: LiveBookmakerMarketOdds;
+}
 
 class EspnDataService {
   private scoreboardCache: CacheEntry<any> | null = null;
   private injuriesCache: CacheEntry<any> | null = null;
+  private oddsApiCache: CacheEntry<any[]> | null = null;
+  private oddsApiKey: string = (typeof process !== 'undefined' && process.env?.THE_ODDS_API_KEY) ? process.env.THE_ODDS_API_KEY : '';
+  public oddsApiMeta: {
+    configured: boolean;
+    lastChecked: string | null;
+    remainingRequests: string | null;
+    usedRequests: string | null;
+    matchedGamesCount: number;
+    lastError: string | null;
+  } = {
+    configured: Boolean(typeof process !== 'undefined' && process.env?.THE_ODDS_API_KEY),
+    lastChecked: null,
+    remainingRequests: null,
+    usedRequests: null,
+    matchedGamesCount: 0,
+    lastError: null
+  };
   public activeSource: 'ESPN' | 'FALLBACK' = 'ESPN';
   public lastError: string | null = null;
   public lastSuccessfulFetch: string = new Date().toISOString();
+
+  public setOddsApiKey(key: string) {
+    const clean = (key || '').trim();
+    if (clean !== this.oddsApiKey) {
+      this.oddsApiKey = clean;
+      this.oddsApiCache = null;
+      this.scoreboardCache = null;
+    }
+    this.oddsApiMeta.configured = clean.length > 0;
+    if (!clean) {
+      this.oddsApiMeta.lastError = null;
+      this.oddsApiMeta.matchedGamesCount = 0;
+    }
+  }
+
+  public getOddsApiKey(): string {
+    return this.oddsApiKey;
+  }
+
+  public getOddsApiStatus() {
+    return {
+      configured: Boolean(this.oddsApiKey),
+      maskedKey: this.oddsApiKey
+        ? `${this.oddsApiKey.slice(0, 4)}••••${this.oddsApiKey.slice(-4)}`
+        : '',
+      ...this.oddsApiMeta
+    };
+  }
+
+  public async testAndFetchOddsApi(customKey?: string, forceRefresh = true): Promise<{
+    ok: boolean;
+    gamesCount: number;
+    remainingRequests: string | null;
+    usedRequests: string | null;
+    error?: string;
+    events?: any[];
+  }> {
+    const activeKey = (customKey !== undefined ? customKey : this.oddsApiKey).trim();
+    if (!activeKey) {
+      return {
+        ok: false,
+        gamesCount: 0,
+        remainingRequests: null,
+        usedRequests: null,
+        error: 'No se ha proporcionado una clave API.'
+      };
+    }
+
+    const now = Date.now();
+    if (!forceRefresh && this.oddsApiCache && (now - this.oddsApiCache.timestamp < ODDS_API_CACHE_TTL_MS)) {
+      return {
+        ok: true,
+        gamesCount: this.oddsApiCache.data.length,
+        remainingRequests: this.oddsApiMeta.remainingRequests,
+        usedRequests: this.oddsApiMeta.usedRequests,
+        events: this.oddsApiCache.data
+      };
+    }
+
+    try {
+      const url = `https://api.the-odds-api.com/v4/sports/basketball_nba/odds/?apiKey=${encodeURIComponent(
+        activeKey
+      )}&regions=us,eu,uk&markets=h2h,spreads,totals&oddsFormat=decimal`;
+      const res = await fetch(url, { headers: { Accept: 'application/json' } });
+      const remaining = res.headers.get('x-requests-remaining');
+      const used = res.headers.get('x-requests-used');
+
+      this.oddsApiMeta.remainingRequests = remaining;
+      this.oddsApiMeta.usedRequests = used;
+      this.oddsApiMeta.lastChecked = new Date().toISOString();
+
+      if (!res.ok) {
+        let errMsg = `Error HTTP ${res.status} al conectar con The Odds API`;
+        try {
+          const errJson = await res.json();
+          if (errJson?.message) errMsg = errJson.message;
+        } catch (e) {}
+        this.oddsApiMeta.lastError = errMsg;
+        return {
+          ok: false,
+          gamesCount: 0,
+          remainingRequests: remaining,
+          usedRequests: used,
+          error: errMsg
+        };
+      }
+
+      const data = await res.json();
+      const list = Array.isArray(data) ? data : [];
+      this.oddsApiCache = { data: list, timestamp: now };
+      this.oddsApiMeta.matchedGamesCount = list.length;
+      this.oddsApiMeta.lastError = null;
+      return {
+        ok: true,
+        gamesCount: list.length,
+        remainingRequests: remaining,
+        usedRequests: used,
+        events: list
+      };
+    } catch (err: any) {
+      const msg = err?.message || 'Error de red al consultar The Odds API';
+      this.oddsApiMeta.lastError = msg;
+      return {
+        ok: false,
+        gamesCount: 0,
+        remainingRequests: this.oddsApiMeta.remainingRequests,
+        usedRequests: this.oddsApiMeta.usedRequests,
+        error: msg
+      };
+    }
+  }
+
+  private enrichEventsWithTheOddsApi(events: any[], oddsEvents: any[]): void {
+    if (!Array.isArray(events) || !Array.isArray(oddsEvents) || oddsEvents.length === 0) return;
+
+    const normalizeTeam = (name: string) =>
+      (name || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '');
+
+    const assignBookOdd = (target: LiveBookmakerMarketOdds, bookKey: string, price: number, point?: number) => {
+      if (!price || isNaN(price) || price <= 1.01) return;
+      const rounded = Number(price.toFixed(2));
+      const key = bookKey.toLowerCase();
+      if (key.includes('pinnacle')) target.pinnacle = rounded;
+      else if (key.includes('fanduel')) target.fanduel = rounded;
+      else if (key.includes('draftkings')) target.draftkings = rounded;
+      else if (key.includes('betmgm') || key.includes('mgm')) target.betmgm = rounded;
+      else if (key.includes('bet365') || key.includes('williamhill') || key.includes('caesars')) target.bet365 = rounded;
+
+      if (point !== undefined && target.line === undefined) {
+        target.line = Number(point);
+      }
+    };
+
+    const finalizeBestBook = (target: LiveBookmakerMarketOdds) => {
+      const candidates: Array<{ name: 'Pinnacle' | 'FanDuel' | 'DraftKings' | 'BetMGM' | 'Bet365'; val?: number }> = [
+        { name: 'Pinnacle', val: target.pinnacle },
+        { name: 'FanDuel', val: target.fanduel },
+        { name: 'DraftKings', val: target.draftkings },
+        { name: 'BetMGM', val: target.betmgm },
+        { name: 'Bet365', val: target.bet365 }
+      ];
+      let bestName: 'Pinnacle' | 'FanDuel' | 'DraftKings' | 'BetMGM' | 'Bet365' | undefined;
+      let bestVal = 0;
+      for (const c of candidates) {
+        if (typeof c.val === 'number' && c.val > bestVal) {
+          bestVal = c.val;
+          bestName = c.name;
+        }
+      }
+      if (bestVal > 1.01 && bestName) {
+        target.bestOdds = bestVal;
+        target.bestBook = bestName;
+      }
+    };
+
+    for (const ev of events) {
+      const comp = ev.competitions?.[0];
+      if (!comp) continue;
+      const homeComp = comp.competitors?.find((c: any) => c.homeAway === 'home');
+      const awayComp = comp.competitors?.find((c: any) => c.homeAway === 'away');
+      const homeName = homeComp?.team?.displayName || homeComp?.team?.name || '';
+      const awayName = awayComp?.team?.displayName || awayComp?.team?.name || '';
+      const normHome = normalizeTeam(homeName);
+      const normAway = normalizeTeam(awayName);
+
+      const matchedOddEv = oddsEvents.find((oe: any) => {
+        const oeHome = normalizeTeam(oe.home_team || '');
+        const oeAway = normalizeTeam(oe.away_team || '');
+        return (
+          (oeHome && normHome && (oeHome.includes(normHome) || normHome.includes(oeHome))) &&
+          (oeAway && normAway && (oeAway.includes(normAway) || normAway.includes(oeAway)))
+        );
+      });
+
+      if (!matchedOddEv || !Array.isArray(matchedOddEv.bookmakers)) continue;
+
+      const liveBooks: GameLiveBookmakers = {
+        provider: 'The Odds API (En Vivo)',
+        moneylineHome: {},
+        moneylineAway: {},
+        spreadHome: {},
+        spreadAway: {},
+        totalOver: {},
+        totalUnder: {}
+      };
+
+      for (const bm of matchedOddEv.bookmakers) {
+        const bKey = String(bm.key || bm.title || '');
+        for (const mkt of bm.markets || []) {
+          if (mkt.key === 'h2h' && Array.isArray(mkt.outcomes)) {
+            for (const out of mkt.outcomes) {
+              const outName = normalizeTeam(out.name || '');
+              if (outName && (outName.includes(normHome) || normHome.includes(outName))) {
+                assignBookOdd(liveBooks.moneylineHome!, bKey, Number(out.price));
+              } else if (outName && (outName.includes(normAway) || normAway.includes(outName))) {
+                assignBookOdd(liveBooks.moneylineAway!, bKey, Number(out.price));
+              }
+            }
+          } else if (mkt.key === 'spreads' && Array.isArray(mkt.outcomes)) {
+            for (const out of mkt.outcomes) {
+              const outName = normalizeTeam(out.name || '');
+              if (outName && (outName.includes(normHome) || normHome.includes(outName))) {
+                assignBookOdd(liveBooks.spreadHome!, bKey, Number(out.price), Number(out.point));
+              } else if (outName && (outName.includes(normAway) || normAway.includes(outName))) {
+                assignBookOdd(liveBooks.spreadAway!, bKey, Number(out.price), Number(out.point));
+              }
+            }
+          } else if (mkt.key === 'totals' && Array.isArray(mkt.outcomes)) {
+            for (const out of mkt.outcomes) {
+              const outName = String(out.name || '').toLowerCase();
+              if (outName.includes('over')) {
+                assignBookOdd(liveBooks.totalOver!, bKey, Number(out.price), Number(out.point));
+              } else if (outName.includes('under')) {
+                assignBookOdd(liveBooks.totalUnder!, bKey, Number(out.price), Number(out.point));
+              }
+            }
+          }
+        }
+      }
+
+      finalizeBestBook(liveBooks.moneylineHome!);
+      finalizeBestBook(liveBooks.moneylineAway!);
+      finalizeBestBook(liveBooks.spreadHome!);
+      finalizeBestBook(liveBooks.spreadAway!);
+      finalizeBestBook(liveBooks.totalOver!);
+      finalizeBestBook(liveBooks.totalUnder!);
+
+      ev.liveBookmakerOdds = liveBooks;
+
+      // Also update consensus odds in competition so cards display The Odds API provider & lines
+      const existingOdds = comp.odds?.[0] || {};
+      const spreadLine = liveBooks.spreadHome?.line ?? existingOdds.spread ?? -3.5;
+      const totalLine = liveBooks.totalOver?.line ?? existingOdds.overUnder ?? 226.5;
+      const homeAbbrev = homeComp?.team?.abbreviation || 'LOC';
+      comp.odds = [
+        {
+          ...existingOdds,
+          provider: { name: 'The Odds API (En Vivo)' },
+          details: `${homeAbbrev} ${spreadLine > 0 ? `+${spreadLine}` : spreadLine}`,
+          overUnder: totalLine,
+          spread: spreadLine,
+          homeTeamOdds: {
+            ...(existingOdds.homeTeamOdds || {}),
+            decimalOdds: liveBooks.moneylineHome?.bestOdds || existingOdds?.homeTeamOdds?.decimalOdds
+          },
+          awayTeamOdds: {
+            ...(existingOdds.awayTeamOdds || {}),
+            decimalOdds: liveBooks.moneylineAway?.bestOdds || existingOdds?.awayTeamOdds?.decimalOdds
+          }
+        }
+      ];
+    }
+  }
 
   private getUsEasternDateString(): string {
     try {
@@ -200,6 +494,12 @@ class EspnDataService {
 
       if (!events || events.length === 0) {
         const fallbackPayload = this.generateFallbackScoreboard();
+        if (this.oddsApiKey) {
+          const oddsRes = await this.testAndFetchOddsApi(undefined, false);
+          if (oddsRes.ok && oddsRes.events) {
+            this.enrichEventsWithTheOddsApi(fallbackPayload.events, oddsRes.events);
+          }
+        }
         this.scoreboardCache = { data: fallbackPayload, timestamp: now };
         this.activeSource = 'FALLBACK';
         this.lastSuccessfulFetch = new Date().toISOString();
@@ -208,6 +508,13 @@ class EspnDataService {
           source: 'FALLBACK',
           cached: false
         };
+      }
+
+      if (this.oddsApiKey) {
+        const oddsRes = await this.testAndFetchOddsApi(undefined, false);
+        if (oddsRes.ok && oddsRes.events) {
+          this.enrichEventsWithTheOddsApi(events, oddsRes.events);
+        }
       }
 
       this.scoreboardCache = { data: baseJson, timestamp: now };
