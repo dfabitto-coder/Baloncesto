@@ -271,7 +271,11 @@ app.post('/api/audit/reset', async (req, res) => {
   try {
     const { data: sb } = await espnClient.getScoreboard();
     for (const ev of sb?.events || []) {
-      if (ev?.id && !gameIds.includes(ev.id)) gameIds.push(ev.id);
+      const state = ev?.status?.type?.state;
+      const isFinal = state === 'post' || state === 'final' || Boolean(ev?.status?.type?.completed);
+      if (isFinal && ev?.id && !gameIds.includes(ev.id)) {
+        gameIds.push(ev.id);
+      }
     }
   } catch (e) {}
   autoLearningEngine.markAllCurrentGamesSettled(gameIds);

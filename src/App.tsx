@@ -168,7 +168,35 @@ export default function App() {
   const [auditLogs, setAuditLogs] = useState<BetAuditLog[]>(() => {
     try {
       const isCleared = localStorage.getItem('baloncesto_history_cleared') === 'true';
+      const cleaned260 = localStorage.getItem('baloncesto_cleanup_260_v1') === 'done';
       const saved = localStorage.getItem('baloncesto_audit_logs');
+
+      if (!cleaned260) {
+        localStorage.setItem('baloncesto_cleanup_260_v1', 'done');
+        auditManager.resetAuditHistory();
+        fetch('/api/audit/reset', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ gameIds: [] })
+        }).catch(() => {});
+
+        if (saved !== null) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) {
+            // Keep only manual bets placed by the user (strip phantom 'auto-' logs from yesterday's scoreboard)
+            const manualOnly = parsed.filter((l: BetAuditLog) => !String(l.id).startsWith('auto-'));
+            localStorage.setItem('baloncesto_audit_logs', JSON.stringify(manualOnly));
+            if (manualOnly.length === 0) {
+              localStorage.setItem('baloncesto_history_cleared', 'true');
+            }
+            return manualOnly;
+          }
+        }
+        localStorage.setItem('baloncesto_audit_logs', JSON.stringify([]));
+        localStorage.setItem('baloncesto_history_cleared', 'true');
+        return [];
+      }
+
       if (saved !== null) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
@@ -180,7 +208,7 @@ export default function App() {
         return [];
       }
     } catch (e) {}
-    return auditManager.getAuditLogs();
+    return [];
   });
 
   // Persist auditLogs to localStorage whenever they change
@@ -417,9 +445,8 @@ export default function App() {
         setLastUpdated(data.lastUpdated || new Date().toISOString());
         if (data.modelState) setBaseModelState(data.modelState);
 
-        // Merge any newly settled learning bets into auditLogs, respecting cleared history & ignored gameIds
+        // Merge any newly settled learning bets into auditLogs, respecting ignored gameIds from cleared history
         if (data.learningResult?.settledBets && data.learningResult.settledBets.length > 0) {
-          const isCleared = localStorage.getItem('baloncesto_history_cleared') === 'true';
           let ignoredIds: string[] = [];
           try {
             const rawIgnored = localStorage.getItem('baloncesto_ignored_game_ids');
@@ -427,12 +454,17 @@ export default function App() {
           } catch (e) {}
           const ignoredSet = new Set(ignoredIds);
 
-          if (!isCleared) {
+          const validNewBets = data.learningResult.settledBets.filter(
+            (b: BetAuditLog) => !ignoredSet.has(b.gameId)
+          );
+
+          if (validNewBets.length > 0) {
+            try {
+              localStorage.removeItem('baloncesto_history_cleared');
+            } catch (e) {}
             setAuditLogs((prev) => {
               const existingIds = new Set(prev.map((l) => l.id));
-              const newItems = data.learningResult.settledBets.filter(
-                (b: BetAuditLog) => !existingIds.has(b.id) && !ignoredSet.has(b.gameId)
-              );
+              const newItems = validNewBets.filter((b: BetAuditLog) => !existingIds.has(b.id));
               return newItems.length > 0 ? [...newItems, ...prev] : prev;
             });
           }
@@ -750,14 +782,16 @@ export default function App() {
     showToast(`Bankroll reiniciado a ${formatCurrency(targetResetUSD, currency)}.`);
   };
 
-  // Reset complete audit and historical bets handler (Persists permanently across reloads)
+  // Reset complete audit and historical bets handler (Persists permanently across reloads for already-finished games)
   const handleResetAuditHistory = async () => {
-    const currentGameIds = games.map((g) => g.id);
+    const finishedGameIds = games
+      .filter((g) => g.status === 'final' || (g.status as string) === 'post')
+      .map((g) => g.id);
     setAuditLogs([]);
     try {
       localStorage.setItem('baloncesto_audit_logs', JSON.stringify([]));
       localStorage.setItem('baloncesto_history_cleared', 'true');
-      localStorage.setItem('baloncesto_ignored_game_ids', JSON.stringify(currentGameIds));
+      localStorage.setItem('baloncesto_ignored_game_ids', JSON.stringify(finishedGameIds));
     } catch (e) {}
 
     try {
@@ -765,7 +799,7 @@ export default function App() {
       fetch('/api/audit/reset', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ gameIds: currentGameIds })
+        body: JSON.stringify({ gameIds: finishedGameIds })
       }).catch(() => {});
     } catch (e) {}
 

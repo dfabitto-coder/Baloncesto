@@ -321,12 +321,16 @@ export async function fetchOverviewHybrid(currentBankrollAmount: number = 1000, 
     return order(a.status) - order(b.status);
   });
 
-  // Respect cleared history on client-side execution so deleted logs don't reappear on reload
+  // Respect cleared history for previously finished games while allowing newly finished games to be evaluated
   try {
-    if (typeof window !== 'undefined' && localStorage.getItem('baloncesto_history_cleared') === 'true') {
+    if (typeof window !== 'undefined') {
       const ignoredRaw = localStorage.getItem('baloncesto_ignored_game_ids');
-      const ignoredIds = ignoredRaw ? JSON.parse(ignoredRaw) : gamesList.map((g) => g.id);
-      autoLearningEngine.markAllCurrentGamesSettled(Array.isArray(ignoredIds) ? ignoredIds : []);
+      if (ignoredRaw) {
+        const ignoredIds = JSON.parse(ignoredRaw);
+        if (Array.isArray(ignoredIds) && ignoredIds.length > 0) {
+          autoLearningEngine.markAllCurrentGamesSettled(ignoredIds);
+        }
+      }
     }
   } catch (e) {}
 

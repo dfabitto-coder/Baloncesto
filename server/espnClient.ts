@@ -63,22 +63,27 @@ class EspnDataService {
       const eventsMap = new Map<string, any>();
       let baseJson: any = { leagues: [], events: [] };
 
-      if (defaultRes.status === 'fulfilled' && defaultRes.value.ok) {
-        const defJson = await defaultRes.value.json();
-        baseJson = defJson;
-        for (const ev of (defJson.events || [])) {
-          if (ev?.id) eventsMap.set(ev.id, ev);
+      if (dateRes.status === 'fulfilled' && dateRes.value.ok) {
+        const dtJson = await dateRes.value.json();
+        baseJson = dtJson;
+        for (const ev of (dtJson.events || [])) {
+          if (ev?.id) {
+            eventsMap.set(ev.id, ev);
+          }
         }
       }
 
-      if (dateRes.status === 'fulfilled' && dateRes.value.ok) {
-        const dtJson = await dateRes.value.json();
-        if (!baseJson.leagues?.length && dtJson.leagues) baseJson.leagues = dtJson.leagues;
-        for (const ev of (dtJson.events || [])) {
-          if (ev?.id) {
+      if (defaultRes.status === 'fulfilled' && defaultRes.value.ok) {
+        const defJson = await defaultRes.value.json();
+        if (!baseJson.leagues?.length && defJson.leagues) baseJson.leagues = defJson.leagues;
+        const dateHadEvents = eventsMap.size > 0;
+        for (const ev of (defJson.events || [])) {
+          if (!ev?.id) continue;
+          const isLive = ev.status?.type?.state === 'in';
+          // Only include from defaultUrl if it's currently LIVE ('in'), already in today's slate, or today's slate was empty
+          if (isLive || eventsMap.has(ev.id) || !dateHadEvents) {
             const existing = eventsMap.get(ev.id);
-            // Prefer whichever entry has live ('in') state or higher score
-            if (!existing || ev.status?.type?.state === 'in') {
+            if (!existing || isLive) {
               eventsMap.set(ev.id, ev);
             }
           }

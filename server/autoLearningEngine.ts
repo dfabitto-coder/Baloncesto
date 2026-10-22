@@ -14,6 +14,7 @@ export interface AutoLearningResult {
 
 class AutoLearningEngine {
   private settledGameIds: Set<string> = new Set();
+  private trackedActiveGameIds: Set<string> = new Set();
   private historyClearedAt: number = 0;
   public autoLearningLogs: Array<{
     timestamp: string;
@@ -211,6 +212,14 @@ class AutoLearningEngine {
     const logSummary: string[] = [];
     const settledBets: BetAuditLog[] = [];
 
+    // Register any game currently scheduled ('pre') or live ('in') so we know when it transitions to 'final'
+    for (const g of games) {
+      const st = (g.status as string) || '';
+      if (st === 'pre' || st === 'in') {
+        this.trackedActiveGameIds.add(g.id);
+      }
+    }
+
     // Find all games that have completed
     const finalGames = games.filter(
       (g) =>
@@ -274,54 +283,56 @@ class AutoLearningEngine {
         }
       }
 
-      // 2. Evaluate ALL markets of this game (Moneyline, Spread, Total, Team Total, Halves/Quarters, Player Props, Team Props)
-      // We evaluate every prediction where the model favors that side (modelProb >= 50% or positive edge)
+      // 2. Evaluate ALL markets of this game ONLY if it transitioned from 'pre'/'in' to 'final' during this session
       if (!this.settledGameIds.has(game.id)) {
         this.settledGameIds.add(game.id);
 
-        const gameRecs = recommendations.filter((r) => r.gameId === game.id);
-        const allFavoredRecs = gameRecs.filter((r) => r.modelProb >= 50 || r.edge > 0);
+        // If the game was already finished before the session started (never seen as 'pre' or 'in'),
+        // do NOT dump 260 historical logs into the user's clean history on startup.
+        if (this.trackedActiveGameIds.has(game.id)) {
+          const gameRecs = recommendations.filter((r) => r.gameId === game.id);
 
-        for (const rec of allFavoredRecs) {
-          const exists = auditManager.getAuditLogs().some(
-            (l) => l.gameId === game.id && l.selection === rec.selection
-          );
-          if (!exists) {
-            const evalResult = this.evaluatePredictionOutcome(rec, homeScore, awayScore);
-            const stake = rec.suggestedStake > 0 ? rec.suggestedStake : 25;
-            const closingOdds = rec.bookOdds > 1.8 ? Number((rec.bookOdds - 0.06).toFixed(2)) : rec.bookOdds;
-            const clvPct = Number(((rec.bookOdds / closingOdds - 1) * 100).toFixed(2));
-            const pnl = evalResult.status === 'WIN' ? Number((stake * (rec.bookOdds - 1)).toFixed(2)) : evalResult.status === 'LOSS' ? -stake : 0;
+          for (const rec of gameRecs) {
+            const exists = auditManager.getAuditLogs().some(
+              (l) => l.gameId === game.id && l.selection === rec.selection
+            );
+            if (!exists) {
+              const evalResult = this.evaluatePredictionOutcome(rec, homeScore, awayScore);
+              const stake = rec.suggestedStake > 0 ? rec.suggestedStake : 25;
+              const closingOdds = rec.bookOdds > 1.8 ? Number((rec.bookOdds - 0.06).toFixed(2)) : rec.bookOdds;
+              const clvPct = Number(((rec.bookOdds / closingOdds - 1) * 100).toFixed(2));
+              const pnl = evalResult.status === 'WIN' ? Number((stake * (rec.bookOdds - 1)).toFixed(2)) : evalResult.status === 'LOSS' ? -stake : 0;
 
-            const newLog: BetAuditLog = {
-              id: `auto-${game.id}-${rec.marketType}-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-              gameId: game.id,
-              gameDate: game.date.split('T')[0],
-              match: `${game.awayTeam.displayName || game.awayTeam.abbrev} @ ${game.homeTeam.displayName || game.homeTeam.abbrev}`,
-              marketType: rec.marketType,
-              marketLabel: rec.marketLabel,
-              selection: rec.selection,
-              bookOdds: rec.bookOdds,
-              modelProb: rec.modelProb,
-              impliedProb: rec.bookImpliedProb,
-              edge: rec.edge,
-              suggestedStake: stake,
-              actualStake: stake,
-              resultStatus: evalResult.status,
-              actualScore: evalResult.scoreDetail,
-              closingOdds,
-              clvPct,
-              pnl,
-              simulated: true,
-              timestamp: new Date().toISOString()
-            };
+              const newLog: BetAuditLog = {
+                id: `auto-${game.id}-${rec.marketType}-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+                gameId: game.id,
+                gameDate: game.date.split('T')[0],
+                match: `${game.awayTeam.displayName || game.awayTeam.abbrev} @ ${game.homeTeam.displayName || game.homeTeam.abbrev}`,
+                marketType: rec.marketType,
+                marketLabel: rec.marketLabel,
+                selection: rec.selection,
+                bookOdds: rec.bookOdds,
+                modelProb: rec.modelProb,
+                impliedProb: rec.bookImpliedProb,
+                edge: rec.edge,
+                suggestedStake: stake,
+                actualStake: stake,
+                resultStatus: evalResult.status,
+                actualScore: evalResult.scoreDetail,
+                closingOdds,
+                clvPct,
+                pnl,
+                simulated: true,
+                timestamp: new Date().toISOString()
+              };
 
-            auditManager.addEvaluatedPrediction(newLog);
-            settledCount++;
-            if (evalResult.status === 'WIN') newWins++;
-            if (evalResult.status === 'LOSS') newLosses++;
-            settledBets.push(newLog);
-            logSummary.push(`[${rec.marketType}] "${rec.selection}" ➔ ${evalResult.status} (${evalResult.scoreDetail})`);
+              auditManager.addEvaluatedPrediction(newLog);
+              settledCount++;
+              if (evalResult.status === 'WIN') newWins++;
+              if (evalResult.status === 'LOSS') newLosses++;
+              settledBets.push(newLog);
+              logSummary.push(`[${rec.marketType}] "${rec.selection}" ➔ ${evalResult.status} (${evalResult.scoreDetail})`);
+            }
           }
         }
       }
