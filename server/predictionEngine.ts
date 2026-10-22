@@ -338,7 +338,9 @@ export function generateAllMarketRecommendations(
       isPositiveValue,
       kellyStakePct: kellyPct,
       kellyFraction: Number((kellyPct / 100).toFixed(4)),
-      suggestedStake: isPositiveValue ? Math.max(suggestedStake, 8) : 0,
+      suggestedStake: isPositiveValue
+        ? Number(Math.max(bankroll * 0.01, suggestedStake).toFixed(2))
+        : Number((bankroll * 0.01).toFixed(2)),
       confidenceScore: rawConfPct,
       factors: commonFactors,
       bookmakers: {
@@ -615,8 +617,10 @@ export function optimizeCorrelatedParlay(
   const p = correlatedTrueProb;
   const q = 1 - p;
   const rawKelly = b > 0 ? (b * p - q) / b : 0;
-  const parlayKellyPct = Math.max(0, Math.min(0.045, rawKelly * 0.15));
-  const suggestedStake = parlayEvPct > 0 ? Math.max(5, Number(((bankroll * parlayKellyPct)).toFixed(2))) : 0;
+  const parlayKellyPct = Math.max(0.01, Math.min(0.045, rawKelly * 0.15));
+  const suggestedStake = parlayEvPct > 0
+    ? Number(Math.max(bankroll * 0.01, bankroll * parlayKellyPct).toFixed(2))
+    : Number((bankroll * 0.01).toFixed(2));
 
   return {
     id: `parlay-${Date.now()}`,

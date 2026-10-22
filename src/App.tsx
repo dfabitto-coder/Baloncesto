@@ -48,7 +48,7 @@ import {
   GameSummary,
   ModelCalibrationState
 } from './types/index.ts';
-import { Currency } from './utils/currency.ts';
+import { Currency, formatCurrency, formatStake } from './utils/currency.ts';
 import { getColombiaGameTimeInfo } from './utils/colombiaTime.ts';
 import {
   auth,
@@ -65,6 +65,7 @@ import {
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   computeDynamicMetrics,
+  recalculateRecommendationsForBankroll,
   fetchOverviewHybrid,
   evaluateAllBoardHybrid,
   auditManager
@@ -207,6 +208,16 @@ export default function App() {
   const modelState = dynamicMetrics.modelState;
   const clvSummary = dynamicMetrics.clvSummary;
   const projectedRoi = dynamicMetrics.projectedRoi;
+
+  // Dynamically scale all suggested Kelly stakes whenever currentBankroll changes (supports from 50.000 COP / $12.50 USD up)
+  const scaledRecommendations = useMemo(
+    () =>
+      recalculateRecommendationsForBankroll(
+        recommendations,
+        bankroll?.currentBankroll || initialBankroll
+      ),
+    [recommendations, bankroll?.currentBankroll, initialBankroll]
+  );
 
   // Filter & Preset State (Persisted in localStorage)
   const [filters, setFilters] = useState<FilterSettings>(() => {
@@ -569,7 +580,7 @@ export default function App() {
         updatedAt: new Date().toISOString()
       });
     }
-    showToast(`Apuesta registrada: ${bet.selection} ($${stake})`);
+    showToast(`Apuesta registrada: ${bet.selection} (${formatStake(stake, currency)})`);
   };
 
   // IDEA 4: Parlay Slip Handlers
@@ -636,7 +647,7 @@ export default function App() {
     }
     setParlayBets([]);
     setIsParlayOpen(false);
-    showToast(`¡Combinada colocada! Cuota ${parlay.combinedBookOdds.toFixed(2)} ($${stake})`);
+    showToast(`¡Combinada colocada! Cuota ${parlay.combinedBookOdds.toFixed(2)} (${formatStake(stake, currency)})`);
   };
 
   // Settle Bet in Audit Handler (Immediately updates Bankroll, ROI, Accuracy, Top Markets & Firebase)
@@ -686,9 +697,9 @@ export default function App() {
     showToast(`Apuesta liquidada como ${status === 'WIN' ? 'ACIERTO' : 'FALLO'}. Métricas y Bankroll actualizados.`);
   };
 
-  // Bankroll update handler (Immediately updates state, localStorage, and Firebase)
+  // Bankroll update handler (Immediately updates state, localStorage, stakes, and Firebase; supports from 50.000 COP / $12.50 USD)
   const handleUpdateBankroll = async (initial: number, paperTrading: boolean) => {
-    const validInitial = Number(initial) > 0 ? Number(initial) : 1000;
+    const validInitial = Number(initial) >= 12.5 ? Number(initial) : 12.5;
     setInitialBankroll(validInitial);
     setIsPaperTrading(paperTrading);
     try {
@@ -713,13 +724,14 @@ export default function App() {
         updatedAt: new Date().toISOString()
       });
     }
-    showToast('Configuración de Bankroll actualizada.');
+    showToast(`Bankroll actualizado a ${formatCurrency(validInitial, currency)}. Todos los stakes fueron recalculados.`);
   };
 
   const handleResetBankroll = async () => {
-    setInitialBankroll(1000);
+    const targetResetUSD = currency === 'COP' ? 12.5 : 1000;
+    setInitialBankroll(targetResetUSD);
     try {
-      localStorage.setItem('baloncesto_initial_bankroll', '1000');
+      localStorage.setItem('baloncesto_initial_bankroll', String(targetResetUSD));
     } catch (e) {}
 
     try {
@@ -730,12 +742,12 @@ export default function App() {
       saveUserSettingsToCloud(firebaseUser.uid, {
         currency,
         theme,
-        initialBankroll: 1000,
+        initialBankroll: targetResetUSD,
         isPaperTrading: false,
         updatedAt: new Date().toISOString()
       });
     }
-    showToast('Bankroll base reiniciado a $1,000.');
+    showToast(`Bankroll reiniciado a ${formatCurrency(targetResetUSD, currency)}.`);
   };
 
   // Reset complete audit and historical bets handler (Persists permanently across reloads)
@@ -796,9 +808,9 @@ export default function App() {
     }
   };
 
-  // Filtering & Sorting Pipeline
+  // Filtering & Sorting Pipeline (uses scaledRecommendations so stakes always match currentBankroll)
   const filteredBets = useMemo(() => {
-    return recommendations.filter((bet) => {
+    return scaledRecommendations.filter((bet) => {
       // Game-specific filter if user selected a game in the carousel
       if (selectedGameId && bet.gameId !== selectedGameId) {
         return false;
@@ -884,7 +896,7 @@ export default function App() {
       if (a[field] > b[field]) return 1 * dir;
       return 0;
     });
-  }, [recommendations, filters, selectedGameId]);
+  }, [scaledRecommendations, filters, selectedGameId]);
 
   const availableTeams = useMemo(() => {
     const set = new Set<string>();
@@ -949,19 +961,9 @@ export default function App() {
           currency={currency}
         />
 
-        {/* TAB 1: PRINCIPAL (Shows Matches Carousel, Filter Panel, and Bets Table all together) */}
+        {/* TAB 1: PRINCIPAL (Filter Panel + Game Cards with Filtered Markets Inside + Comparative Table) */}
         {activeView === 'MAIN' && (
           <>
-            <GamesCarousel
-              games={games}
-              recommendations={recommendations}
-              selectedGameId={selectedGameId}
-              onSelectGame={setSelectedGameId}
-              onAnalyzeGame={(bet) => setAnalyzingBet(bet)}
-              onPlaceBet={handlePlaceBet}
-              theme={theme}
-            />
-
             <FilterPanel
               filters={filters}
               onChange={setFilters}
@@ -976,10 +978,26 @@ export default function App() {
               theme={theme}
             />
 
-            <div className="space-y-3">
+            <GamesCarousel
+              games={games}
+              recommendations={scaledRecommendations}
+              filteredBets={filteredBets}
+              filters={filters}
+              selectedGameId={selectedGameId}
+              onSelectGame={setSelectedGameId}
+              onAnalyzeGame={(bet) => setAnalyzingBet(bet)}
+              onPlaceBet={handlePlaceBet}
+              onToggleParlayLeg={handleToggleParlayLeg}
+              isBetInParlay={(id) => parlayBets.some((b) => b.id === id)}
+              onResetFilters={handleResetFilters}
+              currency={currency}
+              theme={theme}
+            />
+
+            <div className="space-y-3 pt-2">
               <div className="flex items-center justify-between text-xs text-zinc-400 px-1">
                 <span>
-                  Mostrando <strong className={theme === 'dark' ? 'text-white' : 'text-slate-900 font-bold font-mono'}>{filteredBets.length}</strong> predicciones
+                  Tabla Comparativa Global: <strong className={theme === 'dark' ? 'text-white' : 'text-slate-900 font-bold font-mono'}>{filteredBets.length}</strong> mercados filtrados
                   {selectedGameId ? ' para el partido seleccionado' : ` en ${games.length} partidos`}
                 </span>
                 {filteredBets.length === 0 && (
@@ -1012,7 +1030,7 @@ export default function App() {
         {/* TAB 2: TOP 5 SEMÁFORO (De Mejor #1 a Menor #5 en Semáforo Verde/Amarillo/Rojo) */}
         {activeView === 'TOP_5' && (
           <Top5SemaforoTab
-            recommendations={recommendations}
+            recommendations={scaledRecommendations}
             onAnalyzeBet={(bet) => setAnalyzingBet(bet)}
             onPlaceBet={handlePlaceBet}
             theme={theme}
@@ -1026,7 +1044,7 @@ export default function App() {
             logs={auditLogs}
             marketPerformance={marketPerformance}
             games={games}
-            recommendations={recommendations}
+            recommendations={scaledRecommendations}
             onEvaluateAllBoard={handleEvaluateAllBoard}
             isEvaluating={isEvaluatingBoard}
             onPlaceBet={handlePlaceBet}

@@ -124,7 +124,7 @@ export const Top5SemaforoTab: React.FC<Top5SemaforoTabProps> = ({
         level = 'GREEN';
         levelTitle = rank === 1 ? 'LUZ VERDE • #1 MEJOR PREDICCIÓN DEL DÍA' : 'LUZ VERDE • #2 ALTA CONFIANZA CUANTITATIVA';
         levelAction = 'Semáforo Verde: Máxima Ventaja';
-        rationale = `Máxima solidez estadística (${item.bet.modelProb.toFixed(1)}% Prob. IA y +${item.bet.edge.toFixed(1)}% Edge). ${
+        rationale = `Máxima solidez estadística (${item.bet.modelProb.toFixed(1)}% Prob. Modelo y +${item.bet.edge.toFixed(1)}% Edge). ${
           item.bet.sharpSignal?.isSharpAction ? 'Respaldada por flujo de dinero inteligente (Sharp).' : 'Fuerte eficiencia ofensiva proyectada.'
         }`;
       } else if (rank === 3 || rank === 4) {
@@ -181,7 +181,7 @@ export const Top5SemaforoTab: React.FC<Top5SemaforoTabProps> = ({
               Semáforo Top 5 de Predicciones NBA
             </h2>
             <p className={`text-xs ${isDark ? 'text-zinc-400' : 'text-slate-600'}`}>
-              Clasificación jerárquica de la #1 (Mejor) a la #5 según Probabilidad IA, Ventaja (+EV), Flujo Sharp y Hora Colombia.
+              Clasificación jerárquica de la #1 (Mejor) a la #5 según Probabilidad del Modelo, Ventaja (+EV), Flujo Sharp y Hora Colombia.
             </p>
           </div>
 
@@ -401,7 +401,7 @@ export const Top5SemaforoTab: React.FC<Top5SemaforoTabProps> = ({
                 <div className="flex flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end justify-between gap-3 shrink-0 border-t lg:border-t-0 pt-3 lg:pt-0 border-zinc-800/60">
                   <div className="grid grid-cols-4 gap-2 text-center font-mono">
                     <div className={`rounded-xl px-2.5 py-1.5 border ${isDark ? 'bg-zinc-950 border-zinc-800' : 'bg-slate-50 border-slate-200'}`}>
-                      <span className="text-[9px] uppercase text-zinc-500 block">Prob. IA</span>
+                      <span className="text-[9px] uppercase text-zinc-500 block">Prob. Real</span>
                       <span className="text-xs sm:text-sm font-black text-cyan-400">
                         {bet.modelProb.toFixed(1)}%
                       </span>

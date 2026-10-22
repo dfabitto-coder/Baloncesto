@@ -54,34 +54,10 @@ export const CorrelatedParlaySlip: React.FC<CorrelatedParlaySlipProps> = ({
       return;
     }
 
-    const fetchOptimization = async () => {
-      setLoading(true);
-      try {
-        const res = await fetch('/api/parlay/optimize', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ bets: selectedBets })
-        });
-        const contentType = res.headers.get('content-type') || '';
-        if (res.ok && contentType.includes('application/json')) {
-          const data = await res.json();
-          if (data.success && data.parlay) {
-            setParlayData(data.parlay);
-            setCustomStake(data.parlay.suggestedStake || 10);
-            setLoading(false);
-            return;
-          }
-        }
-      } catch (err) {
-        // Fallback to client-side parlay optimizer on Vercel
-      }
-      const localParlay = optimizeCorrelatedParlay(selectedBets, bankroll || 1000);
-      setParlayData(localParlay);
-      setCustomStake(localParlay.suggestedStake || 10);
-      setLoading(false);
-    };
-
-    fetchOptimization();
+    const localParlay = optimizeCorrelatedParlay(selectedBets, bankroll > 0 ? bankroll : 12.5);
+    setParlayData(localParlay);
+    setCustomStake(localParlay.suggestedStake || Number(((bankroll || 12.5) * 0.01).toFixed(2)));
+    setLoading(false);
   }, [selectedBets, bankroll]);
 
   if (selectedBets.length === 0) {

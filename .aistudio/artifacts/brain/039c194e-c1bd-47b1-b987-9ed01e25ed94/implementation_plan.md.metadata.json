@@ -1,0 +1,6 @@
+{
+  "summary":  "Plan de implementacion paso a paso para configurar el bankroll minimo desde 50.000 COP con propagacion global de stakes, garantizar cero referencias de IA, reiniciar las metricas historicas al 0% al borrar el historial, y mostrar tarjetas de partidos con mercados filtrados dinamicamente en la pestana Principal.",
+  "updatedAt":  "2026-10-22T00:03:56.247504494Z",
+  "requestFeedback":  true,
+  "userFacing":  true
+}

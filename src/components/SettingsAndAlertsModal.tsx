@@ -36,17 +36,27 @@ export const SettingsAndAlertsModal: React.FC<SettingsAndAlertsModalProps> = ({
 }) => {
   const isDark = theme === 'dark';
   const initialInUSD = bankroll?.initialBankroll || 1000;
+  const minAllowedInCurrentCurrency = currency === 'COP' ? 50000 : 12.5;
   
   // Show input according to current currency
   const [initialInput, setInitialInput] = useState<number>(() => {
     return convertAmount(initialInUSD, currency);
   });
+  const [bankrollError, setBankrollError] = useState<string | null>(null);
   const [showConfirmResetHistory, setShowConfirmResetHistory] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
+
+  // Sync input if bankroll prop updates externally
+  React.useEffect(() => {
+    if (bankroll?.initialBankroll) {
+      setInitialInput(convertAmount(bankroll.initialBankroll, currency));
+    }
+  }, [bankroll?.initialBankroll, currency]);
 
   // When currency changes, update the input display
   const handleCurrencySelect = (newCurrency: Currency) => {
     if (newCurrency === currency) return;
+    setBankrollError(null);
     onChangeCurrency(newCurrency);
     // Convert the current input
     const inUSD = convertBackToUSD(initialInput, currency);
@@ -55,7 +65,17 @@ export const SettingsAndAlertsModal: React.FC<SettingsAndAlertsModalProps> = ({
 
   const handleSaveBankroll = (e: React.FormEvent) => {
     e.preventDefault();
-    const usdAmount = convertBackToUSD(Number(initialInput) || (currency === 'COP' ? 4000000 : 1000), currency);
+    const numericVal = Number(initialInput);
+    if (isNaN(numericVal) || numericVal < minAllowedInCurrentCurrency) {
+      setBankrollError(
+        currency === 'COP'
+          ? 'El bankroll mínimo permitido es de $50.000 COP.'
+          : 'El bankroll mínimo permitido es de $12.50 USD ($50.000 COP).'
+      );
+      return;
+    }
+    setBankrollError(null);
+    const usdAmount = convertBackToUSD(numericVal, currency);
     onUpdateBankroll(usdAmount, false);
     setSavedSuccess(true);
     setTimeout(() => setSavedSuccess(false), 2500);
@@ -188,30 +208,95 @@ export const SettingsAndAlertsModal: React.FC<SettingsAndAlertsModalProps> = ({
               <span>Gestión de Bankroll ({currency})</span>
             </h3>
 
-            <div className="text-xs">
+            <div className="text-xs space-y-2.5">
               <div>
-                <label className={`block mb-1 font-semibold ${isDark ? 'text-zinc-300' : 'text-slate-700'}`}>
-                  Bankroll Inicial ({currency}):
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className={`font-semibold ${isDark ? 'text-zinc-300' : 'text-slate-700'}`}>
+                    Bankroll Inicial ({currency}):
+                  </label>
+                  <span className="text-[10px] font-mono text-emerald-400">
+                    Mínimo: {currency === 'COP' ? '$50.000 COP' : '$12.50 USD'}
+                  </span>
+                </div>
                 <input
                   type="number"
-                  step={currency === 'COP' ? '100000' : '50'}
-                  min={currency === 'COP' ? '400000' : '100'}
-                  max={currency === 'COP' ? '1000000000' : '1000000'}
-                  value={initialInput}
-                  onChange={(e) => setInitialInput(parseFloat(e.target.value) || 0)}
+                  step="any"
+                  min={currency === 'COP' ? 50000 : 12.5}
+                  max={currency === 'COP' ? 1000000000 : 1000000}
+                  value={initialInput || ''}
+                  onChange={(e) => {
+                    setBankrollError(null);
+                    setInitialInput(parseFloat(e.target.value) || 0);
+                  }}
                   className={`w-full rounded-lg border px-3 py-2 font-mono text-sm font-bold focus:outline-none focus:border-emerald-500 ${
                     isDark
                       ? 'border-zinc-700 bg-zinc-800 text-white'
                       : 'border-slate-300 bg-white text-slate-900'
                   }`}
                 />
-                <span className={`text-[10px] block mt-1 font-mono ${isDark ? 'text-zinc-400' : 'text-slate-500'}`}>
-                  {currency === 'COP'
-                    ? `Equivalente: $${(initialInput / COP_PER_USD).toFixed(0)} USD`
-                    : `Equivalente: $${(initialInput * COP_PER_USD).toLocaleString('es-CO')} COP`}
-                </span>
+                <div className="flex items-center justify-between mt-1">
+                  <span className={`text-[10px] font-mono ${isDark ? 'text-zinc-400' : 'text-slate-500'}`}>
+                    {currency === 'COP'
+                      ? `Equivalente: $${(initialInput / COP_PER_USD).toFixed(2)} USD`
+                      : `Equivalente: $${Math.round(initialInput * COP_PER_USD).toLocaleString('es-CO')} COP`}
+                  </span>
+                  <span className="text-[10px] font-mono text-cyan-400">
+                    Kelly 1%–5%: {currency === 'COP'
+                      ? `$${Math.round(initialInput * 0.01).toLocaleString('es-CO')} – $${Math.round(initialInput * 0.05).toLocaleString('es-CO')} COP`
+                      : `$${(initialInput * 0.01).toFixed(2)} – $${(initialInput * 0.05).toFixed(2)} USD`}
+                  </span>
+                </div>
               </div>
+
+              {/* Quick Bankroll Amounts Starting at 50.000 COP */}
+              <div className="pt-1">
+                <span className={`text-[10px] block mb-1.5 font-semibold ${isDark ? 'text-zinc-400' : 'text-slate-600'}`}>
+                  Selección rápida de capital:
+                </span>
+                <div className="flex flex-wrap gap-1.5 font-mono text-[11px]">
+                  {(currency === 'COP'
+                    ? [
+                        { label: '$50.000', val: 50000 },
+                        { label: '$100.000', val: 100000 },
+                        { label: '$200.000', val: 200000 },
+                        { label: '$500.000', val: 500000 },
+                        { label: '$1.000.000', val: 1000000 }
+                      ]
+                    : [
+                        { label: '$12.50 (50k COP)', val: 12.5 },
+                        { label: '$25', val: 25 },
+                        { label: '$50', val: 50 },
+                        { label: '$125', val: 125 },
+                        { label: '$250', val: 250 }
+                      ]
+                  ).map((item) => (
+                    <button
+                      key={item.val}
+                      type="button"
+                      onClick={() => {
+                        setBankrollError(null);
+                        setInitialInput(item.val);
+                      }}
+                      className={`rounded-lg border px-2.5 py-1 font-bold transition cursor-pointer ${
+                        initialInput === item.val
+                          ? 'border-emerald-500 bg-emerald-500/20 text-emerald-400'
+                          : isDark
+                          ? 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700'
+                          : 'border-slate-300 bg-white text-slate-700 hover:border-slate-400'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {bankrollError && (
+                <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-[11px] font-semibold text-rose-400 flex items-center space-x-1.5">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-500" />
+                  <span>{bankrollError}</span>
+                </div>
+              )}
             </div>
 
             <div className="flex items-center justify-between pt-2">

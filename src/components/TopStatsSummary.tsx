@@ -95,11 +95,11 @@ export const TopStatsSummary: React.FC<TopStatsSummaryProps> = ({
         </div>
         <div className="mt-1.5 sm:mt-2 flex items-baseline space-x-1">
           <span className="font-display text-2xl sm:text-3xl font-extrabold text-purple-500 dark:text-purple-400 font-mono">
-            {modelState ? `${modelState.overallAccuracyPct}%` : '67.8%'}
+            {modelState ? `${modelState.overallAccuracyPct.toFixed(1)}%` : '0.0%'}
           </span>
         </div>
         <div className={`mt-1 sm:mt-2 text-[11px] truncate ${isDark ? 'text-zinc-400' : 'text-slate-500'}`}>
-          Brier: {modelState?.brierScore || '0.184'} ({modelState?.version || 'v2.4'})
+          Brier: {(modelState?.brierScore ?? 0).toFixed(3)} ({modelState?.sampleSize ?? 0} eval.)
         </div>
       </div>
 
@@ -112,8 +112,11 @@ export const TopStatsSummary: React.FC<TopStatsSummaryProps> = ({
           <DollarSign className="h-3.5 w-3.5 text-emerald-500" />
         </div>
         <div className="mt-1.5 sm:mt-2 flex items-baseline space-x-1">
-          <span className="font-display text-xl sm:text-2xl font-extrabold font-mono tracking-tight">
-            {formatCurrency(currentBankroll, currency, { showCode: false, compact: currency === 'COP' })}
+          <span className="font-display text-lg sm:text-2xl font-extrabold font-mono tracking-tight">
+            {formatCurrency(currentBankroll, currency, {
+              showCode: false,
+              compact: currency === 'COP' && currentBankroll * 4000 >= 10_000_000
+            })}
           </span>
           <span className={`text-[10px] font-mono ${isDark ? 'text-zinc-400' : 'text-slate-500'}`}>
             {currency}
@@ -121,7 +124,7 @@ export const TopStatsSummary: React.FC<TopStatsSummaryProps> = ({
         </div>
         <div className="mt-1 sm:mt-2 flex items-center justify-between text-[11px]">
           <span className={`font-mono font-bold ${isProfit ? 'text-emerald-500' : 'text-rose-500'}`}>
-            {isProfit ? '+' : ''}{formatCurrency(netProfit, currency, { showCode: false, compact: true })} ({isProfit ? '+' : ''}{((netProfit / initialBankroll) * 100).toFixed(1)}%)
+            {isProfit ? '+' : ''}{formatCurrency(netProfit, currency, { showCode: false, compact: currency === 'COP' && Math.abs(netProfit) * 4000 >= 1_000_000 })} ({isProfit ? '+' : ''}{((netProfit / (initialBankroll || 1)) * 100).toFixed(1)}%)
           </span>
         </div>
       </div>
@@ -139,11 +142,11 @@ export const TopStatsSummary: React.FC<TopStatsSummaryProps> = ({
         </div>
         <div className="mt-1.5 sm:mt-2 flex items-baseline space-x-1">
           <span className="font-display text-2xl sm:text-3xl font-extrabold text-amber-500 font-mono">
-            +{clvSummary?.avgClvPct ? clvSummary.avgClvPct.toFixed(2) : '4.80'}%
+            +{(clvSummary?.avgClvPct ?? 0).toFixed(2)}%
           </span>
         </div>
         <div className="mt-1 sm:mt-2 text-[11px] text-amber-500 group-hover:underline truncate">
-          {clvSummary?.positiveClvCount || 5}/{clvSummary?.totalTracked || 6} baten cierre
+          {clvSummary?.positiveClvCount ?? 0}/{clvSummary?.totalTracked ?? 0} baten cierre
         </div>
       </div>
     </div>

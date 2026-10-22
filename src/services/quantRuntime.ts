@@ -26,6 +26,33 @@ const ALL_MARKET_TYPES: MarketType[] = [
 ];
 
 /**
+ * Recalculates suggested Kelly stakes for all recommendations whenever the active bankroll changes
+ * (e.g., when set to $50.000 COP / $12.50 USD), ensuring every view and modal displays coherent stakes.
+ */
+export function recalculateRecommendationsForBankroll(
+  recommendations: BetRecommendation[],
+  currentBankroll: number
+): BetRecommendation[] {
+  const safeBankroll = currentBankroll > 0 ? currentBankroll : 12.5;
+  return recommendations.map((r) => {
+    const b = r.bookOdds - 1;
+    const p = r.modelProb / 100;
+    const q = 1 - p;
+    const rawKelly = b > 0 ? Math.max(0, (b * p - q) / b) : 0;
+    const quarterKelly = Math.min(0.05, Number((rawKelly * 0.25).toFixed(4)));
+    // For positive Kelly picks, scale between 1% and 5% of current bankroll.
+    // For high-probability picks with 0 Kelly, assign a conservative 1% base stake so buttons always reflect current bankroll.
+    const effectiveFraction = quarterKelly > 0 ? Math.max(0.01, quarterKelly) : 0.01;
+    const suggestedStake = Number((safeBankroll * effectiveFraction).toFixed(2));
+    return {
+      ...r,
+      kellyFraction: quarterKelly,
+      suggestedStake
+    };
+  });
+}
+
+/**
  * Dynamically computes all dashboard metrics (Bankroll, ROI, Historical Accuracy,
  * Market Performance across all 7 markets, and CLV Summary) from the current
  * auditLogs and active recommendations so that every single action updates the UI immediately.
@@ -61,7 +88,7 @@ export function computeDynamicMetrics(
   const realizedRoiPct =
     totalWagered > 0
       ? Number(((settledPnL / totalWagered) * 100).toFixed(2))
-      : Number(((settledPnL / safeInitial) * 100).toFixed(2));
+      : 0;
 
   const dynamicBankroll: BankrollState = {
     initialBankroll: safeInitial,
@@ -74,7 +101,10 @@ export function computeDynamicMetrics(
     totalWagered: Number(totalWagered.toFixed(2)),
     netProfit: Number(settledPnL.toFixed(2)),
     roiPct: realizedRoiPct,
-    maxDrawdownPct: currentBankroll < safeInitial ? Number((((safeInitial - currentBankroll) / safeInitial) * 100).toFixed(2)) : 3.2,
+    maxDrawdownPct:
+      currentBankroll < safeInitial
+        ? Number((((safeInitial - currentBankroll) / safeInitial) * 100).toFixed(2))
+        : 0,
     isPaperTrading,
     paperDurationDays: 14
   };
@@ -92,7 +122,7 @@ export function computeDynamicMetrics(
     const bets = mLogs.length;
     const wins = mLogs.filter((l) => l.resultStatus === 'WIN').length;
     const profit = Number(mLogs.reduce((acc, l) => acc + (l.pnl || 0), 0).toFixed(2));
-    const staked = mLogs.reduce((acc, l) => acc + (l.actualStake || 25), 0);
+    const staked = mLogs.reduce((acc, l) => acc + (l.actualStake || 0), 0);
 
     marketPerformance[m] = {
       bets,
@@ -103,13 +133,13 @@ export function computeDynamicMetrics(
     };
   }
 
-  // 3. Historical Accuracy & Brier Score
+  // 3. Historical Accuracy & Brier Score (0% when history is empty/cleared)
   const settledLogs = logs.filter((l) => l.resultStatus === 'WIN' || l.resultStatus === 'LOSS');
   const totalWins = settledLogs.filter((l) => l.resultStatus === 'WIN').length;
   const overallAccuracyPct =
     settledLogs.length > 0
       ? Number(((totalWins / settledLogs.length) * 100).toFixed(1))
-      : baseModelState?.overallAccuracyPct || 68.4;
+      : 0;
 
   let brierSum = 0;
   for (const l of settledLogs) {
@@ -120,33 +150,33 @@ export function computeDynamicMetrics(
   const brierScore =
     settledLogs.length > 0
       ? Number((brierSum / settledLogs.length).toFixed(4))
-      : baseModelState?.brierScore || 0.1812;
+      : 0;
 
   const dynamicModelState: ModelCalibrationState = {
     version: baseModelState?.version || 'v2.5-Quant',
     lastCalibratedAt: baseModelState?.lastCalibratedAt || new Date().toISOString(),
-    sampleSize: settledLogs.length || baseModelState?.sampleSize || 12,
+    sampleSize: settledLogs.length,
     brierScore,
-    calibrationErrorPct: baseModelState?.calibrationErrorPct || 1.9,
+    calibrationErrorPct: settledLogs.length > 0 ? (baseModelState?.calibrationErrorPct ?? 1.9) : 0,
     plattIntercept: baseModelState?.plattIntercept || -0.02,
     plattSlope: baseModelState?.plattSlope || 1.04,
     overallAccuracyPct,
     roiSimulatedPct: realizedRoiPct,
-    historyPoints: baseModelState?.historyPoints || []
+    historyPoints: settledLogs.length > 0 ? (baseModelState?.historyPoints || []) : []
   };
 
-  // 4. CLV Summary
+  // 4. CLV Summary (0% and 0/0 when history is empty/cleared)
   const clvLogs = logs.filter((l) => l.clvPct !== undefined && l.closingOdds !== undefined);
   const avgClvPct =
     clvLogs.length > 0
       ? Number((clvLogs.reduce((acc, l) => acc + (l.clvPct || 0), 0) / clvLogs.length).toFixed(2))
-      : 4.8;
+      : 0;
   const positiveClvCount = clvLogs.filter((l) => (l.clvPct || 0) > 0).length;
 
   const clvSummary = {
     avgClvPct,
-    positiveClvCount: clvLogs.length > 0 ? positiveClvCount : 5,
-    totalTracked: clvLogs.length > 0 ? clvLogs.length : 6
+    positiveClvCount: clvLogs.length > 0 ? positiveClvCount : 0,
+    totalTracked: clvLogs.length > 0 ? clvLogs.length : 0
   };
 
   // 5. Value Bets & Projected ROI
@@ -159,7 +189,7 @@ export function computeDynamicMetrics(
             0.85
           ).toFixed(1)
         )
-      : 10.4;
+      : 0;
 
   return {
     bankroll: dynamicBankroll,
