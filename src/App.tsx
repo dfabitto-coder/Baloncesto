@@ -334,14 +334,30 @@ export default function App() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ filters })
     }).catch(() => {});
-  }, [filters]);
+
+    // 👇 NUEVO: Guardar filtros en Upstash si hay usuario activo
+    if (activeUser) {
+      saveUserSettingsToCloud(activeUser.email, {
+        filters: filters,
+        updatedAt: new Date().toISOString()
+      });
+    }
+  }, [filters, activeUser]);
 
   // Save presets to localStorage
   useEffect(() => {
     try {
       localStorage.setItem('baloncesto_presets', JSON.stringify(presets));
     } catch (e) {}
-  }, [presets]);
+
+    // 👇 NUEVO: Guardar presets en Upstash si hay usuario activo
+    if (activeUser) {
+      saveUserSettingsToCloud(activeUser.email, {
+        presets: presets,
+        updatedAt: new Date().toISOString()
+      });
+    }
+  }, [presets, activeUser]);
 
   // Selected Game Filter (when user clicks a match card in the carousel)
   const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
@@ -466,7 +482,8 @@ export default function App() {
             setOddsApiKey(cloudSettings.oddsApiKey);
             try { localStorage.setItem('baloncesto_odds_api_key', cloudSettings.oddsApiKey); } catch (e) {}
           }
-        }
+
+          // 👇 NUEVO: Restaurar presets y filtros desde Upstash
           if (cloudSettings.presets && Array.isArray(cloudSettings.presets)) {
             setPresets(cloudSettings.presets);
             try { localStorage.setItem('baloncesto_presets', JSON.stringify(cloudSettings.presets)); } catch (e) {}
@@ -474,6 +491,8 @@ export default function App() {
           if (cloudSettings.filters) {
             setFilters((prev) => ({ ...prev, ...cloudSettings.filters }));
           }
+        }
+
         // Restore user calibration
         const cloudCalibration = await getUserCalibrationFromCloud(email);
         if (cloudCalibration) {
