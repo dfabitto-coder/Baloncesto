@@ -153,9 +153,14 @@ export async function sendTelegramMessage(
 }
 
 /**
- * Formats a 🟢 APOSTAR recommendation into a rich Telegram HTML card with all details
+ * Formats a Top 5 recommendation into a rich Telegram HTML card with the exact game time shown in the app
  */
-export function formatPickForTelegram(bet: BetRecommendation, timezone = 'America/Bogota'): string {
+export function formatPickForTelegram(
+  bet: BetRecommendation,
+  timezone = 'America/Bogota',
+  rank?: number,
+  quantScore?: number
+): string {
   const timeInfo = getColombiaGameTimeInfo(
     bet.gameDate,
     bet.status,
@@ -179,11 +184,13 @@ export function formatPickForTelegram(bet: BetRecommendation, timezone = 'Americ
   const paceProjected = bet.factors?.paceProjected || 99;
   const restAdv = bet.factors?.fatigueAdvantagePts || 0;
   const restNote = restAdv !== 0 ? `• Ventaja descanso/fatiga: ${restAdv > 0 ? `+${restAdv}` : restAdv} pts\n` : '';
+  const rankTitle = rank ? `🟢 <b>TOP #${rank} DEL DÍA — APUESTA RECOMENDADA NBA (+EV)</b>` : `🟢 <b>APUESTA RECOMENDADA NBA (+EV)</b>`;
+  const scoreLine = quantScore !== undefined ? `• Score Cuantitativo Top 5: <b>${quantScore}</b>\n` : '';
 
-  return `🟢 <b>APUESTA RECOMENDADA NBA (+EV)</b>
+  return `${rankTitle}
 
 🏀 <b>Partido:</b> ${awayName} @ ${homeName}
-⏰ <b>Horario local:</b> ${timeInfo.dateLabelCol}, ${timeInfo.startTimeCol} (🇨🇴 En ${timeInfo.countdownText})
+⏰ <b>🇨🇴 Hora Colombia:</b> ${timeInfo.dateLabelCol}, ${timeInfo.startTimeCol} (⏳ ${timeInfo.countdownText})
 🎯 <b>Mercado:</b> ${bet.marketLabel}
 📌 <b>Selección:</b> <code>${bet.selection}</code>
 
@@ -195,9 +202,68 @@ export function formatPickForTelegram(bet: BetRecommendation, timezone = 'Americ
 • Stake sugerido: <b>${stakeCOP}</b> / <b>${stakeUSD}</b> (${kellyPct}% del Bankroll)
 
 🔍 <b>Factores Cuantitativos Clave:</b>
-• Ritmo proyectado: ${paceProjected} posesiones/48m
+${scoreLine}• Ritmo proyectado: ${paceProjected} posesiones/48m
 ${restNote}• Confianza matemática: ${bet.confidenceScore || 75}/100
 ${sharpNote}`;
+}
+
+/**
+ * Selects the Top 5 ranked picks using the exact same formula and diversification as Top5SemaforoTab.tsx
+ * and returns the top `limit` (default 2: Top #1 and Top #2).
+ */
+export function selectTopPicksFromPool(
+  recommendations: BetRecommendation[],
+  limit = 2
+): Array<{ rank: number; bet: BetRecommendation; quantScore: number }> {
+  if (!recommendations || recommendations.length === 0) return [];
+
+  const scored = recommendations.map((bet) => {
+    const sharpBonus = bet.sharpSignal?.isSharpAction ? 4.0 : bet.sharpSignal?.isTrapLine ? -6.0 : 0;
+    const confNorm = (bet.confidenceScore || 75) * 0.25;
+    const quantScore = Number(
+      Math.min(
+        99.5,
+        Math.max(
+          25.0,
+          bet.modelProb * 0.55 +
+            bet.edge * 2.2 +
+            bet.evPct * 0.4 +
+            confNorm +
+            sharpBonus
+        )
+      ).toFixed(1)
+    );
+    return { bet, quantScore };
+  });
+
+  scored.sort((a, b) => b.quantScore - a.quantScore);
+
+  const selectedFive: Array<{ bet: BetRecommendation; quantScore: number }> = [];
+  const usedKeys = new Set<string>();
+
+  for (const item of scored) {
+    const key = `${item.bet.gameId}-${item.bet.marketType}`;
+    if (!usedKeys.has(key)) {
+      usedKeys.add(key);
+      selectedFive.push(item);
+    }
+    if (selectedFive.length === 5) break;
+  }
+
+  if (selectedFive.length < 5) {
+    for (const item of scored) {
+      if (!selectedFive.some((s) => s.bet.id === item.bet.id)) {
+        selectedFive.push(item);
+      }
+      if (selectedFive.length === 5) break;
+    }
+  }
+
+  return selectedFive.slice(0, limit).map((item, idx) => ({
+    rank: idx + 1,
+    bet: item.bet,
+    quantScore: item.quantScore
+  }));
 }
 
 /**
@@ -281,9 +347,9 @@ export function isCurrentHourScheduled(
  * Core Automated Notification Pipeline:
  * 1. Syncs latest schedule from Firebase Firestore if needed
  * 2. Checks smart quota filter
- * 3. Fetches scoreboard and upcoming pre-match games
- * 4. Identifies picks in 🟢 APOSTAR (+EV >= 1.5%)
- * 5. Sends each pick individually to Telegram
+ * 3. Fetches scoreboard and upcoming games
+ * 4. Filters according to global app filters and selects the first 2 picks from Top 5 (Top #1 and Top #2)
+ * 5. Sends each pick individually to Telegram with the exact game time shown in the app
  */
 export async function runAutomatedTelegramCheck(options?: {
   force?: boolean;
@@ -357,7 +423,7 @@ export async function runAutomatedTelegramCheck(options?: {
     dispatchedSlots.add(slotKey);
   }
 
-  // 4. ANÁLISIS DE PARTIDOS QUE AÚN NO HAN COMENZADO (status === 'pre')
+  // 4. ANÁLISIS DE PARTIDOS
   const { data: scoreboard } = await espnClient.getScoreboard(undefined, false);
   const injuriesMap = await espnClient.getInjuries();
 
@@ -400,25 +466,25 @@ export async function runAutomatedTelegramCheck(options?: {
     }
   }
 
-  // Si todos los partidos de hoy ya comenzaron, evaluar los partidos activos/próximos del tablero
-  const candidatePool = allPreRecs.length > 0 ? allPreRecs : allActiveRecs;
+  const candidatePool = allActiveRecs.length > 0 ? allActiveRecs : allPreRecs;
   if (evaluatedGamesCount === 0 && events.length > 0) {
     evaluatedGamesCount = events.filter((e: any) => e.status?.type?.state !== 'post' && e.status?.type?.state !== 'final').length;
   }
 
-  // Filtrar exclusivamente picks en 🟢 APOSTAR (+EV con Edge >= minEdge) respetando los ajustes globales de la app
+  // Filtrar respetando los ajustes globales de la app (igual que filteredBets en App.tsx)
   const activeFilters = cfg.filters;
   const effectiveMinEdge = typeof activeFilters?.minEdge === 'number'
     ? activeFilters.minEdge
     : (cfg.minEdge || 1.5);
 
   const filterFn = (b: BetRecommendation) => {
-    if (!b.isPositiveValue || b.evPct <= 0) return false;
-    if (b.edge < effectiveMinEdge) return false;
-
-    if (typeof activeFilters?.minProb === 'number' && b.modelProb < activeFilters.minProb) {
-      return false;
+    if (activeFilters?.mode === 'HIGH_PROB') {
+      if (typeof activeFilters?.minProb === 'number' && b.modelProb < activeFilters.minProb) return false;
+    } else {
+      if (b.edge < effectiveMinEdge) return false;
+      if (b.evPct <= 0) return false;
     }
+
     if (typeof activeFilters?.minOdds === 'number' && b.bookOdds < activeFilters.minOdds) {
       return false;
     }
@@ -430,57 +496,49 @@ export async function runAutomatedTelegramCheck(options?: {
         return false;
       }
     }
-    if (Array.isArray(activeFilters?.includedTeams) && activeFilters.includedTeams.length > 0) {
-      const home = b.homeTeam?.abbrev;
-      const away = b.awayTeam?.abbrev;
-      if (!activeFilters.includedTeams.includes(home) && !activeFilters.includedTeams.includes(away)) {
-        return false;
-      }
+    if (typeof activeFilters?.minConfidence === 'number') {
+      const normalizedConf = b.confidenceScore <= 10 ? b.confidenceScore * 10 : b.confidenceScore;
+      const targetMinConf = activeFilters.minConfidence <= 10 ? activeFilters.minConfidence * 10 : activeFilters.minConfidence;
+      if (normalizedConf < targetMinConf) return false;
     }
-    if (Array.isArray(activeFilters?.excludedTeams) && activeFilters.excludedTeams.length > 0) {
-      const home = b.homeTeam?.abbrev;
-      const away = b.awayTeam?.abbrev;
-      if (activeFilters.excludedTeams.includes(home) || activeFilters.excludedTeams.includes(away)) {
-        return false;
-      }
-    }
-    if (typeof activeFilters?.minConfidence === 'number' && (b.confidenceScore || 0) < activeFilters.minConfidence) {
-      return false;
-    }
-    if (activeFilters?.onlyInjuryGames && (!b.injuries || b.injuries.length === 0)) {
-      return false;
+    if (activeFilters?.onlyInjuryGames) {
+      const injs = b.injuries && b.injuries.length > 0 ? b.injuries : b.factors?.keyInjuries || [];
+      const hasOutOrGtd = injs.some(
+        (i) => i.status === 'Out' || i.status === 'GTD' || i.status === 'Day-To-Day'
+      );
+      if (!hasOutOrGtd) return false;
     }
     if (activeFilters?.onlySharpMoney && !b.sharpSignal?.isSharpAction) {
       return false;
     }
     if (activeFilters?.preferredBookmaker && activeFilters.preferredBookmaker !== 'ALL') {
-      if (b.bookmakers?.bestBook !== activeFilters.preferredBookmaker) {
-        return false;
-      }
+      const prefKey = activeFilters.preferredBookmaker.toLowerCase() as keyof NonNullable<BetRecommendation['bookmakers']>;
+      const prefOdds = b.bookmakers ? (b.bookmakers[prefKey] as number | undefined) : undefined;
+      const isBestOrCompetitive =
+        b.bookmakers?.bestBook === activeFilters.preferredBookmaker ||
+        (typeof prefOdds === 'number' && prefOdds >= b.bookOdds);
+      if (!isBestOrCompetitive) return false;
     }
     return true;
   };
 
-  let apostarPicks = candidatePool.filter(filterFn);
-
-  // Fallback si los filtros personalizados son demasiado restrictivos pero hay picks en 🟢 APOSTAR (+EV >= 1.5%)
-  if (apostarPicks.length === 0 && candidatePool.length > 0) {
-    apostarPicks = candidatePool.filter((b) => b.isPositiveValue && b.edge >= 1.5);
+  let filteredPool = candidatePool.filter(filterFn);
+  if (filteredPool.length === 0 && candidatePool.length > 0) {
+    filteredPool = candidatePool.filter((b) => b.isPositiveValue && b.edge >= 1.5);
   }
 
-  // Ordenar por mayor Edge (+EV)
-  apostarPicks.sort((a, b) => b.edge - a.edge);
+  // Seleccionar exactamente los 2 primeros que salen en el Top 5 (Top #1 y Top #2)
+  const top2FromTop5 = selectTopPicksFromPool(filteredPool, 2);
 
-  // Si no hay ningún pick en 🟢 APOSTAR
-  if (apostarPicks.length === 0) {
+  if (top2FromTop5.length === 0) {
     await sendTelegramMessage(
       cfg.telegramBotToken,
       cfg.telegramChatId,
-      `ℹ️ <b>NBA Quant Analytics — Reporte Automático (${matchedSlot || currentLocalTime})</b>\n\nSe analizaron los partidos de la cartelera y en este momento no se detectaron líneas en 🟢 APOSTAR con Edge ≥ +${effectiveMinEdge}%.`
+      `ℹ️ <b>NBA Quant Analytics — Reporte Automático (${matchedSlot || currentLocalTime})</b>\n\nSe analizaron los partidos de la cartelera y en este momento no se detectaron propuestas activas en el Top 5.`
     );
     return {
       executed: true,
-      reason: 'No hay partidos con señal 🟢 APOSTAR en este momento. Se envió notificación de estado a Telegram.',
+      reason: 'No hay propuestas activas en el Top 5 en este momento.',
       scheduledHours: timesList,
       currentLocalTime,
       gamesEvaluated: evaluatedGamesCount,
@@ -490,26 +548,25 @@ export async function runAutomatedTelegramCheck(options?: {
     };
   }
 
-  // 5. ENVÍO DIRECTO A TELEGRAM: Enviar todos los picks individualmente con todos los detalles
+  // 5. ENVÍO DIRECTO A TELEGRAM: Enviar los 2 primeros del Top 5 con la hora del partido según sale en la app
   const picksSent: string[] = [];
   let sentCount = 0;
 
-  if (apostarPicks.length > 1) {
+  if (top2FromTop5.length > 1) {
     await sendTelegramMessage(
       cfg.telegramBotToken,
       cfg.telegramChatId,
-      `🚨 <b>ALERTA QUANTITATIVA NBA — ${apostarPicks.length} PICKS EN 🟢 APOSTAR</b>\n\n⏰ Horario programado: <b>${matchedSlot || currentLocalTime}</b> (${cfg.timezone})\n🎯 Se encontraron <b>${apostarPicks.length}</b> propuestas de alto valor matemático (+EV). A continuación se envían individualmente:`
+      `🚨 <b>ALERTA QUANTITATIVA NBA — TOP #1 Y TOP #2 DEL TOP 5</b>\n\n⏰ Horario programado: <b>${matchedSlot || currentLocalTime}</b> (${cfg.timezone})\n🔥 A continuación se envían las <b>2 mejores propuestas del Top 5</b>:`
     );
   }
 
-  for (const pick of apostarPicks) {
-    const text = formatPickForTelegram(pick, cfg.timezone);
+  for (const item of top2FromTop5) {
+    const text = formatPickForTelegram(item.bet, cfg.timezone, item.rank, item.quantScore);
     const result = await sendTelegramMessage(cfg.telegramBotToken, cfg.telegramChatId, text);
     if (result.ok) {
       sentCount++;
-      picksSent.push(`${pick.marketLabel}: ${pick.selection} (+${pick.edge}% Edge)`);
+      picksSent.push(`Top #${item.rank} (${item.bet.marketLabel}): ${item.bet.selection} (+${item.bet.edge}% Edge)`);
     }
-    // Breve pausa entre mensajes para respetar los límites de Telegram API (30 msg/sec)
     await new Promise((res) => setTimeout(res, 350));
   }
 
@@ -518,9 +575,10 @@ export async function runAutomatedTelegramCheck(options?: {
     scheduledHours: timesList,
     currentLocalTime,
     gamesEvaluated: evaluatedGamesCount,
-    picksCount: apostarPicks.length,
+    picksCount: top2FromTop5.length,
     sentCount,
     picksSent
   };
 }
+
 

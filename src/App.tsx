@@ -744,41 +744,95 @@ export default function App() {
 
         // 2. Direct client-side fallback via official Telegram API (for static/Vercel hosting)
         if (!sentViaBackend) {
-          const preRecs = scaledRecommendations.filter((r) => r.status === 'pre');
-          const candidatePool = preRecs.length > 0 ? preRecs : scaledRecommendations.filter((r) => r.status !== 'final');
+          const activeRecs = scaledRecommendations.filter((r) => r.status !== 'final');
           const minEdge = typeof filters.minEdge === 'number' ? filters.minEdge : 1.5;
-          let picks = candidatePool.filter((b) => b.isPositiveValue && b.edge >= minEdge);
-          if (picks.length === 0) {
-            picks = candidatePool.filter((b) => b.isPositiveValue && b.edge >= 1.5);
+          let candidatePool = activeRecs.filter((b) => {
+            if (filters.mode === 'HIGH_PROB') {
+              return b.modelProb >= filters.minProb;
+            }
+            return b.edge >= minEdge && b.evPct > 0;
+          });
+          if (candidatePool.length === 0) {
+            candidatePool = activeRecs.filter((b) => b.isPositiveValue && b.edge >= 1.5);
           }
-          picks.sort((a, b) => b.edge - a.edge);
+
+          // Calcular el Top 5 exactamente igual que en Top5SemaforoTab y tomar los 2 primeros (Top #1 y Top #2)
+          const scored = candidatePool.map((bet) => {
+            const sharpBonus = bet.sharpSignal?.isSharpAction ? 4.0 : bet.sharpSignal?.isTrapLine ? -6.0 : 0;
+            const confNorm = (bet.confidenceScore || 75) * 0.25;
+            const quantScore = Number(
+              Math.min(
+                99.5,
+                Math.max(
+                  25.0,
+                  bet.modelProb * 0.55 +
+                    bet.edge * 2.2 +
+                    bet.evPct * 0.4 +
+                    confNorm +
+                    sharpBonus
+                )
+              ).toFixed(1)
+            );
+            return { bet, quantScore };
+          });
+          scored.sort((a, b) => b.quantScore - a.quantScore);
+
+          const selectedFive: Array<{ bet: BetRecommendation; quantScore: number }> = [];
+          const usedKeys = new Set<string>();
+          for (const item of scored) {
+            const key = `${item.bet.gameId}-${item.bet.marketType}`;
+            if (!usedKeys.has(key)) {
+              usedKeys.add(key);
+              selectedFive.push(item);
+            }
+            if (selectedFive.length === 5) break;
+          }
+          if (selectedFive.length < 5) {
+            for (const item of scored) {
+              if (!selectedFive.some((s) => s.bet.id === item.bet.id)) {
+                selectedFive.push(item);
+              }
+              if (selectedFive.length === 5) break;
+            }
+          }
+
+          const top2FromTop5 = selectedFive.slice(0, 2);
 
           const telegramUrl = `https://api.telegram.org/bot${botToken}/sendMessage`;
-          if (picks.length === 0) {
+          if (top2FromTop5.length === 0) {
             await fetch(telegramUrl, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 chat_id: chatId,
-                text: `ℹ️ <b>NBA Quant Analytics — Reporte Automático (${matchedSlot})</b>\n\nSe analizaron los partidos de la cartelera y en este momento no se detectaron líneas en 🟢 APOSTAR con Edge ≥ +${minEdge}%.`,
+                text: `ℹ️ <b>NBA Quant Analytics — Reporte Automático (${matchedSlot})</b>\n\nSe analizaron los partidos de la cartelera y en este momento no se detectaron propuestas activas en el Top 5.`,
                 parse_mode: 'HTML',
                 disable_web_page_preview: true
               })
             });
           } else {
-            if (picks.length > 1) {
+            if (top2FromTop5.length > 1) {
               await fetch(telegramUrl, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                   chat_id: chatId,
-                  text: `🚨 <b>ALERTA QUANTITATIVA NBA — ${picks.length} PICKS EN 🟢 APOSTAR</b>\n\n⏰ Horario programado: <b>${matchedSlot}</b> (${timezone})\n🎯 Se encontraron <b>${picks.length}</b> propuestas de alto valor matemático (+EV):`,
+                  text: `🚨 <b>ALERTA QUANTITATIVA NBA — TOP #1 Y TOP #2 DEL TOP 5</b>\n\n⏰ Horario programado: <b>${matchedSlot}</b> (${timezone})\n🔥 A continuación se envían las <b>2 mejores propuestas del Top 5</b>:`,
                   parse_mode: 'HTML',
                   disable_web_page_preview: true
                 })
               });
             }
-            for (const pick of picks) {
+            for (let idx = 0; idx < top2FromTop5.length; idx++) {
+              const { bet: pick, quantScore } = top2FromTop5[idx];
+              const rank = idx + 1;
+              const timeInfo = getColombiaGameTimeInfo(
+                pick.gameDate,
+                pick.status,
+                pick.gameId,
+                pick.period,
+                pick.clock
+              );
               const homeName = pick.homeTeam?.name || 'Local';
               const awayName = pick.awayTeam?.name || 'Visitante';
               const bestBook = pick.bookmakers?.bestBook || 'Consenso';
@@ -787,14 +841,16 @@ export default function App() {
               const stakeCOP = formatStake(pick.suggestedStake, 'COP');
               const kellyPct = (pick.kellyFraction * 100).toFixed(2);
               const msg =
-                `🟢 <b>APUESTA RECOMENDADA NBA (+EV)</b>\n\n` +
+                `🟢 <b>TOP #${rank} DEL DÍA — APUESTA RECOMENDADA NBA (+EV)</b>\n\n` +
                 `🏀 <b>Partido:</b> ${awayName} @ ${homeName}\n` +
+                `⏰ <b>🇨🇴 Hora Colombia:</b> ${timeInfo.dateLabelCol}, ${timeInfo.startTimeCol} (⏳ ${timeInfo.countdownText})\n` +
                 `🎯 <b>Mercado:</b> ${pick.marketLabel}\n` +
                 `📌 <b>Selección:</b> <code>${pick.selection}</code>\n\n` +
                 `📊 <b>Cuota de Valor:</b> ${bestOdds.toFixed(2)} (${bestBook})\n` +
-                `📈 <b>Probabilidad Real Modelo:</b> ${pick.modelProb.toFixed(1)}%\n` +
+                `📈 <b>Probabilidad Real Modelo:</b> ${pick.modelProb.toFixed(1)}% (Implícita Casa: ${pick.bookImpliedProb.toFixed(1)}%)\n` +
                 `💎 <b>Edge (+EV):</b> +${pick.edge.toFixed(2)}%\n\n` +
-                `💰 <b>Stake Kelly (25% Fraccional, tope 3%):</b> <b>${stakeCOP}</b> / <b>${stakeUSD}</b> (${kellyPct}%)`;
+                `💰 <b>Stake Kelly (25% Fraccional, tope 3%):</b> <b>${stakeCOP}</b> / <b>${stakeUSD}</b> (${kellyPct}%)\n` +
+                `🔍 <b>Score Cuantitativo Top 5:</b> ${quantScore}`;
               await fetch(telegramUrl, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
