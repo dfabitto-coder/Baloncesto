@@ -1,5 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Database, X, LogOut, Mail, User, CheckCircle2 } from 'lucide-react';
+import type { AppUser } from '../lib/uptash.ts';
+import type { Currency } from '../utils/currency.ts';
+import type { BankrollState, BetAuditLog, ModelCalibrationState } from '../types/index.ts';
 
 // 👇 CORRECCIÓN CRÍTICA: Usar import type para evitar dependencias circulares (pantalla negra)
 import type { AppUser } from '../lib/uptash.ts';
