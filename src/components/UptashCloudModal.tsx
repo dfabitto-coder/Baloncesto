@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { Database, X, LogOut, Mail, User, CheckCircle2 } from 'lucide-react';
-import { AppUser } from '../lib/uptash.ts';
-import { Currency, formatCurrency } from '../utils/currency.ts';
-import { BankrollState, BetAuditLog, ModelCalibrationState } from '../types/index.ts';
 
-// 👇 DEFINIMOS LAS FUNCIONES AQUÍ PARA EVITAR EL ERROR DE VERCEL Y LA PANTALLA NEGRA
+// 👇 CORRECCIÓN CRÍTICA: Usar import type para evitar dependencias circulares (pantalla negra)
+import type { AppUser } from '../lib/uptash.ts';
+import type { Currency } from '../utils/currency.ts';
+import type { BankrollState, BetAuditLog, ModelCalibrationState } from '../types/index.ts';
+
+// 👇 FUNCIONES LOCALES
 const getStoredSavedEmails = (): string[] => {
   try {
     if (typeof window === 'undefined') return [];
@@ -32,7 +34,6 @@ const saveEmailToList = (email: string) => {
     }
   } catch (e) {}
 };
-// 👆 FIN DE LAS FUNCIONES LOCALES
 
 interface UptashCloudModalProps {
   currentUser: AppUser | null;
@@ -80,7 +81,6 @@ export const UptashCloudModal: React.FC<UptashCloudModalProps> = ({
       return;
     }
     
-    // 👇 CORREGIDO: Agregamos uid y displayName para que React no se rompa
     const cleanEmail = emailInput.trim().toLowerCase();
     const newUser: AppUser = { 
       uid: cleanEmail,
@@ -131,7 +131,6 @@ export const UptashCloudModal: React.FC<UptashCloudModalProps> = ({
             </div>
           </div>
           <div className="flex items-center space-x-2">
-            {/* Badge de Conexión */}
             <span className={`flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold tracking-wide uppercase ${
               currentUser 
                 ? (isDark ? 'bg-emerald-500/20 text-emerald-400' : 'bg-emerald-100 text-emerald-700')
@@ -152,7 +151,6 @@ export const UptashCloudModal: React.FC<UptashCloudModalProps> = ({
         <div className="p-5 space-y-5">
           
           {currentUser ? (
-            /* Vista Logueado */
             <div className="space-y-5">
               <div className={`flex items-center justify-between p-3 rounded-xl border ${
                 isDark ? 'border-zinc-800 bg-zinc-900/50' : 'border-slate-200 bg-slate-50'
@@ -183,7 +181,6 @@ export const UptashCloudModal: React.FC<UptashCloudModalProps> = ({
               </div>
             </div>
           ) : (
-            /* Vista Deslogueado */
             <div className="space-y-4 py-4 text-center">
               <User className="h-12 w-12 mx-auto text-zinc-400 mb-2" />
               <p className={`text-sm ${isDark ? 'text-zinc-400' : 'text-slate-600'}`}>
@@ -238,7 +235,6 @@ export const UptashCloudModal: React.FC<UptashCloudModalProps> = ({
                       ) : (
                         <button 
                           onClick={() => {
-                            // 👇 CORREGIDO: Agregamos uid y displayName aquí también
                             const user: AppUser = { 
                               uid: email,
                               email: email, 
