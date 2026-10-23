@@ -467,7 +467,13 @@ export default function App() {
             try { localStorage.setItem('baloncesto_odds_api_key', cloudSettings.oddsApiKey); } catch (e) {}
           }
         }
-
+          if (cloudSettings.presets && Array.isArray(cloudSettings.presets)) {
+            setPresets(cloudSettings.presets);
+            try { localStorage.setItem('baloncesto_presets', JSON.stringify(cloudSettings.presets)); } catch (e) {}
+          }
+          if (cloudSettings.filters) {
+            setFilters((prev) => ({ ...prev, ...cloudSettings.filters }));
+          }
         // Restore user calibration
         const cloudCalibration = await getUserCalibrationFromCloud(email);
         if (cloudCalibration) {
