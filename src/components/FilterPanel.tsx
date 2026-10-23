@@ -55,7 +55,18 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
   theme = 'dark'
 }) => {
   const isDark = theme === 'dark';
-  const [isExpanded, setIsExpanded] = useState(true);
+  const [isExpanded, setIsExpanded] = useState<boolean>(() => {
+  try {
+    const saved = localStorage.getItem('baloncesto_filters_expanded');
+    if (saved !== null) return saved === 'true';
+  } catch (e) {}
+  return true; // Si es la primera vez que entras, se abre por defecto
+});
+  useEffect(() => {
+  try {
+    localStorage.setItem('baloncesto_filters_expanded', String(isExpanded));
+  } catch (e) {}
+}, [isExpanded]); 
   const [showPresetModal, setShowPresetModal] = useState(false);
   const [newPresetName, setNewPresetName] = useState('');
   
