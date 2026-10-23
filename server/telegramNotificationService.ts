@@ -199,8 +199,8 @@ export function selectTopPicksFromPool(
     return { bet, quantScore };
   });
 
-  scored.sort((a, b) => b.quantScore - a.quantScore);
-
+  scored.sort((a, b) => b.quantScore - a.quantScore); // <--- Esta es la correcta para el Top 5
+  
   const selectedFive: Array<{ bet: BetRecommendation; quantScore: number }> = [];
   const usedKeys = new Set<string>();
 
