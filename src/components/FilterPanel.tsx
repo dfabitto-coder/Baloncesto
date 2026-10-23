@@ -12,7 +12,8 @@ import {
   AlertCircle,
   Plus,
   Minus,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Trash2 // 👈 NUEVO ICONO IMPORTADO
 } from 'lucide-react';
 import { FilterPreset, FilterSettings, MarketType } from '../types/index.ts';
 
@@ -57,6 +58,9 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
   const [isExpanded, setIsExpanded] = useState(true);
   const [showPresetModal, setShowPresetModal] = useState(false);
   const [newPresetName, setNewPresetName] = useState('');
+  
+  // 👇 NUEVO ESTADO PARA SABER QUÉ PRESET ESTÁ SELECCIONADO
+  const [selectedPresetId, setSelectedPresetId] = useState<string>('');
 
   // Track local string inputs and focus state to never block fluid decimal typing
   const [minOddsText, setMinOddsText] = useState<string>(filters.minOdds.toFixed(2));
@@ -236,28 +240,52 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
             </span>
           </div>
 
-          {/* Preset Selector */}
+          {/* Preset Selector & Delete Button */}
           {presets.length > 0 && (
-            <select
-              aria-label="Cargar configuración de filtro predefinida"
-              onChange={(e) => {
-                const found = presets.find((p) => p.id === e.target.value);
-                if (found) onLoadPreset(found);
-              }}
-              className={`rounded-lg border px-2 py-1 text-xs focus:outline-none focus:border-emerald-500 ${
-                isDark
-                  ? 'border-zinc-700 bg-zinc-800 text-zinc-300'
-                  : 'border-slate-300 bg-slate-50 text-slate-800'
-              }`}
-              defaultValue=""
-            >
-              <option value="" disabled>Presets...</option>
-              {presets.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+            <div className="flex items-center space-x-1">
+              <select
+                aria-label="Cargar configuración de filtro predefinida"
+                value={selectedPresetId}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSelectedPresetId(val);
+                  if (val) {
+                    const found = presets.find((p) => p.id === val);
+                    if (found) onLoadPreset(found);
+                  }
+                }}
+                className={`rounded-lg border px-2 py-1 text-xs focus:outline-none focus:border-emerald-500 ${
+                  isDark
+                    ? 'border-zinc-700 bg-zinc-800 text-zinc-300'
+                    : 'border-slate-300 bg-slate-50 text-slate-800'
+                }`}
+              >
+                <option value="" disabled>Presets...</option>
+                {presets.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+
+              {/* Botón de Eliminar (Solo aparece si hay un preset seleccionado) */}
+              {selectedPresetId && (
+                <button
+                  onClick={() => {
+                    onDeletePreset(selectedPresetId);
+                    setSelectedPresetId('');
+                  }}
+                  className={`p-1 rounded-lg border transition ${
+                    isDark
+                      ? 'border-red-900/50 bg-red-950/30 text-red-400 hover:bg-red-900/50'
+                      : 'border-red-200 bg-red-50 text-red-600 hover:bg-red-100'
+                  }`}
+                  title="Eliminar preset seleccionado"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
           )}
 
           {/* Save Preset Button */}
