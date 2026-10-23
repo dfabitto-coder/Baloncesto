@@ -213,7 +213,13 @@ export function generateAllMarketRecommendations(
   const homeLogo = homeComp?.team?.logo || `https://a.espncdn.com/i/teamlogos/nba/500/${homeAbbrev.toLowerCase()}.png`;
   const awayLogo = awayComp?.team?.logo || `https://a.espncdn.com/i/teamlogos/nba/500/${awayAbbrev.toLowerCase()}.png`;
 
-  const status = game.status?.type?.state || 'pre';
+  const rawState = game.status?.type?.state || 'pre';
+  const status: 'pre' | 'in' | 'final' =
+    rawState === 'in'
+      ? 'in'
+      : rawState === 'post' || rawState === 'final' || Boolean(game.status?.type?.completed)
+      ? 'final'
+      : 'pre';
   const clock = game.status?.displayClock;
   const period = game.status?.period;
   const currentHomeScore = homeComp?.score ? Number(homeComp.score) : 0;

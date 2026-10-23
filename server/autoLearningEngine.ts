@@ -204,7 +204,8 @@ class AutoLearningEngine {
    */
   public processFinishedGames(
     games: GameSummary[],
-    recommendations: BetRecommendation[]
+    recommendations: BetRecommendation[],
+    extraFinishedForPendingBetsOnly: GameSummary[] = []
   ): AutoLearningResult {
     let settledCount = 0;
     let newWins = 0;
@@ -212,18 +213,43 @@ class AutoLearningEngine {
     const logSummary: string[] = [];
     const settledBets: BetAuditLog[] = [];
 
-    // Find all games that have completed
-    const finalGames = games.filter(
-      (g) =>
-        (g.status as string) === 'final' ||
-        (g.status as string) === 'post' ||
-        (g.homeTeam.score > 0 &&
-          g.awayTeam.score > 0 &&
-          (g.statusDetail.toLowerCase().includes('final') ||
-            g.statusDetail.toLowerCase().includes('terminado')))
-    );
+    // Purge any settled logs that correspond to games currently pending ('pre') or in progress ('in') on the main board
+    const pendingGameIds = new Set<string>();
+    const pendingMatches = new Set<string>();
+    for (const g of games) {
+      const st = String(g?.status || 'pre');
+      if (st !== 'final' && st !== 'post') {
+        if (g.id) pendingGameIds.add(g.id);
+        const awayDisp = (g.awayTeam?.displayName || g.awayTeam?.name || g.awayTeam?.abbrev || '').toLowerCase().trim();
+        const homeDisp = (g.homeTeam?.displayName || g.homeTeam?.name || g.homeTeam?.abbrev || '').toLowerCase().trim();
+        if (awayDisp && homeDisp) {
+          pendingMatches.add(`${awayDisp} @ ${homeDisp}`);
+          pendingMatches.add(`${homeDisp} vs ${awayDisp}`);
+          pendingMatches.add(`${awayDisp} vs ${homeDisp}`);
+        }
+      }
+    }
+    if (pendingGameIds.size > 0 || pendingMatches.size > 0) {
+      auditManager.removeSettledLogsForPendingGames(pendingGameIds, pendingMatches);
+    }
 
-    if (finalGames.length === 0) {
+    const isGenuinelyFinal = (g: GameSummary) =>
+      Boolean(
+        g &&
+          g.id &&
+          !pendingGameIds.has(g.id) &&
+          ((g.status as string) === 'final' || (g.status as string) === 'post') &&
+          g.homeTeam?.score > 0 &&
+          g.awayTeam?.score > 0 &&
+          !String(g.statusDetail || '').toLowerCase().includes('simulado')
+      );
+
+    // Find all games on the active board that have genuinely completed
+    const finalBoardGames = games.filter(isGenuinelyFinal);
+    const extraFinalGames = extraFinishedForPendingBetsOnly.filter(isGenuinelyFinal);
+    const allFinalForPendingBets = [...finalBoardGames, ...extraFinalGames];
+
+    if (allFinalForPendingBets.length === 0) {
       return {
         settledCount: 0,
         newWins: 0,
@@ -237,11 +263,11 @@ class AutoLearningEngine {
 
     const currentAuditLogs = auditManager.getAuditLogs();
 
-    for (const game of finalGames) {
+    // 1. Settle any PENDING user bets for games that have genuinely finished
+    for (const game of allFinalForPendingBets) {
       const homeScore = game.homeTeam.score;
       const awayScore = game.awayTeam.score;
 
-      // 1. Always check if user had placed any paper/real bets for this game that are still PENDING
       const pendingUserBets = currentAuditLogs.filter(
         (l) => l.gameId === game.id && l.resultStatus === 'PENDING'
       );
@@ -274,8 +300,13 @@ class AutoLearningEngine {
           logSummary.push(`Apuesta verificada: "${pendingBet.selection}" en ${game.awayTeam.abbrev} @ ${game.homeTeam.abbrev} ➔ ${evalResult.status} (${evalResult.scoreDetail})`);
         }
       }
+    }
 
-      // 2. Automatically evaluate all 7 markets of every finished game (unless user explicitly cleared/ignored this finished game)
+    // 2. Automatically evaluate all 7 markets ONLY for finished games on the active board
+    for (const game of finalBoardGames) {
+      const homeScore = game.homeTeam.score;
+      const awayScore = game.awayTeam.score;
+
       if (!this.ignoredGameIds.has(game.id)) {
         this.settledGameIds.add(game.id);
         const gameRecs = recommendations.filter((r) => r.gameId === game.id);
@@ -338,14 +369,14 @@ class AutoLearningEngine {
 
     // 3. Automatically Trigger Model Recalibration with the updated outcomes
     let newModelState = calibrationEngine.getState();
-    if (settledCount > 0) {
+    if (settledCount > 0 && finalBoardGames.length > 0) {
       newModelState = calibrationEngine.recalibrate(auditManager.getAuditLogs());
 
       this.autoLearningLogs.unshift({
         timestamp: new Date().toISOString(),
-        gameId: finalGames[0].id,
-        match: `${finalGames[0].awayTeam.abbrev} @ ${finalGames[0].homeTeam.abbrev}`,
-        score: `${finalGames[0].awayTeam.score} - ${finalGames[0].homeTeam.score}`,
+        gameId: finalBoardGames[0].id,
+        match: `${finalBoardGames[0].awayTeam.abbrev} @ ${finalBoardGames[0].homeTeam.abbrev}`,
+        score: `${finalBoardGames[0].awayTeam.score} - ${finalBoardGames[0].homeTeam.score}`,
         result: `${newWins}W - ${newLosses}L`,
         brierScore: newModelState.brierScore,
         accuracy: newModelState.overallAccuracyPct
@@ -368,32 +399,13 @@ class AutoLearningEngine {
   }
 
   /**
-   * Test/Demo helper: Simulates completion of selected games with realistic scores
-   * so the user can immediately experience the automatic learning and calibration feedback loop!
+   * Evaluates only genuinely finished games (never simulates scores for pending or live games).
    */
   public simulateMatchCompletions(
     games: GameSummary[],
     recommendations: BetRecommendation[]
   ): AutoLearningResult {
-    for (const g of games) {
-      if (g?.id) {
-        this.settledGameIds.delete(g.id);
-        this.ignoredGameIds.delete(g.id);
-      }
-    }
-    const simulatedGames: GameSummary[] = games.map((g, idx) => {
-      const homeBase = g.homeTeam.score > 50 ? g.homeTeam.score : 105 + Math.floor(Math.random() * 22);
-      const awayBase = g.awayTeam.score > 50 ? g.awayTeam.score : 100 + Math.floor(Math.random() * 22);
-      return {
-        ...g,
-        status: 'final',
-        statusDetail: 'Final (Simulado)',
-        homeTeam: { ...g.homeTeam, score: homeBase },
-        awayTeam: { ...g.awayTeam, score: awayBase }
-      };
-    });
-
-    return this.processFinishedGames(simulatedGames, recommendations);
+    return this.processFinishedGames(games, recommendations);
   }
 }
 

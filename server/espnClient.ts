@@ -534,11 +534,13 @@ class EspnDataService {
           const rawState = ev.status?.type?.state || 'pre';
           const isLive = rawState === 'in';
           const isFinished = rawState === 'post' || rawState === 'final' || Boolean(ev.status?.type?.completed);
-          if (isLive || isFinished || eventsMap.has(ev.id) || !dateHadEvents) {
+          if (eventsMap.has(ev.id)) {
             const existing = eventsMap.get(ev.id);
             if (!existing || isLive || isFinished) {
               eventsMap.set(ev.id, ev);
             }
+          } else if (isLive || !dateHadEvents) {
+            eventsMap.set(ev.id, ev);
           }
         }
       }

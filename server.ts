@@ -175,8 +175,8 @@ app.get('/api/nba/overview', async (req, res) => {
       return order(a.status) - order(b.status);
     });
 
-    // Include any recently finished games (e.g. from last night / after midnight ET rollover) for automatic settlement
-    const settlementGames = [...gamesList];
+    // Include any recently finished games (e.g. from last night / after midnight ET rollover) ONLY for settling existing PENDING user bets
+    const extraFinishedGames: any[] = [];
     const settlementRecs = [...allRecommendations];
     for (const finEv of recentFinishedEvents || []) {
       if (!finEv?.id || seenEventIds.has(finEv.id)) continue;
@@ -191,12 +191,12 @@ app.get('/api/nba/overview', async (req, res) => {
       );
       const recs = generateAllMarketRecommendations(finEv, matchInjuries, activeBankroll);
       settlementRecs.push(...recs);
-      settlementGames.push(mapEventToGameSummary(finEv, matchInjuries));
+      extraFinishedGames.push(mapEventToGameSummary(finEv, matchInjuries));
     }
 
-    // 1. Automatic Learning & Settlement: Check if any matches have completed
+    // 1. Automatic Learning & Settlement: Check if any matches on the active board have completed
     // Evaluates outcomes (WIN / LOSS), settles bets, and recalibrates Platt scaling weights
-    const learningResult = autoLearningEngine.processFinishedGames(settlementGames, settlementRecs);
+    const learningResult = autoLearningEngine.processFinishedGames(gamesList, settlementRecs, extraFinishedGames);
 
     const modelState = calibrationEngine.getState();
     const marketPerformance = auditManager.getMarketPerformance();
@@ -239,15 +239,16 @@ async function runBackgroundVerificationWorker() {
       }
     }
 
-    const events = [...(scoreboard.events || []), ...(recentFinishedEvents || [])];
-    if (events.length === 0) return;
+    const boardEvents = scoreboard.events || [];
+    if (boardEvents.length === 0 && (!recentFinishedEvents || recentFinishedEvents.length === 0)) return;
 
     const bankroll = auditManager.getBankroll();
     const allRecommendations: any[] = [];
     const gamesList: any[] = [];
+    const extraFinishedGames: any[] = [];
     const seenIds = new Set<string>();
 
-    for (const event of events) {
+    for (const event of boardEvents) {
       if (!event?.id || seenIds.has(event.id)) continue;
       seenIds.add(event.id);
       const comp = event.competitions?.[0];
@@ -265,7 +266,23 @@ async function runBackgroundVerificationWorker() {
       gamesList.push(mapEventToGameSummary(event, matchInjuries));
     }
 
-    autoLearningEngine.processFinishedGames(gamesList, allRecommendations);
+    for (const finEv of recentFinishedEvents || []) {
+      if (!finEv?.id || seenIds.has(finEv.id)) continue;
+      seenIds.add(finEv.id);
+      const comp = finEv.competitions?.[0];
+      const homeComp = comp?.competitors?.find((c: any) => c.homeAway === 'home');
+      const awayComp = comp?.competitors?.find((c: any) => c.homeAway === 'away');
+      const homeAbbrev = homeComp?.team?.abbreviation || 'NBA';
+      const awayAbbrev = awayComp?.team?.abbreviation || 'NBA';
+      const matchInjuries = allInjuries.filter(
+        (i) => i.team === homeAbbrev || i.team === awayAbbrev
+      );
+      const recs = generateAllMarketRecommendations(finEv, matchInjuries, bankroll.currentBankroll);
+      allRecommendations.push(...recs);
+      extraFinishedGames.push(mapEventToGameSummary(finEv, matchInjuries));
+    }
+
+    autoLearningEngine.processFinishedGames(gamesList, allRecommendations, extraFinishedGames);
   } catch (err) {
     console.warn('[Background Worker] Error checking finished games:', err);
   }
@@ -273,19 +290,6 @@ async function runBackgroundVerificationWorker() {
 
 const TWO_MINUTES_MS = 2 * 60 * 1000;
 setInterval(runBackgroundVerificationWorker, TWO_MINUTES_MS);
-
-// Background Scheduler (Every 30 Seconds): Checks if current time in user's timezone matches any scheduled notification hour and dispatches 🟢 APOSTAR picks to Telegram automatically
-let telegramTickCount = 0;
-setInterval(async () => {
-  try {
-    telegramTickCount++;
-    // Sync from Firestore every 4 ticks (2 minutes) in case config was updated externally
-    const shouldSyncCloud = telegramTickCount % 4 === 0;
-    await runAutomatedTelegramCheck({ force: false, syncFromFirestore: shouldSyncCloud });
-  } catch (err) {
-    // silent
-  }
-}, 30 * 1000);
 
 // API Route: Pure Quantitative Factor Breakdown (Enhanced with Idea 1, 2, 3)
 app.post('/api/model/factors', (req, res) => {
@@ -430,46 +434,12 @@ app.post('/api/learning/simulate', async (req, res) => {
     const gamesList: any[] = [];
 
     for (const event of events) {
-      const comp = event.competitions?.[0];
-      const homeComp = comp?.competitors?.find((c: any) => c.homeAway === 'home');
-      const awayComp = comp?.competitors?.find((c: any) => c.homeAway === 'away');
-      const homeAbbrev = homeComp?.team?.abbreviation || 'NBA';
-      const awayAbbrev = awayComp?.team?.abbreviation || 'NBA';
-
       const recs = generateAllMarketRecommendations(event, [], bankroll.currentBankroll);
       allRecs.push(...recs);
-
-      gamesList.push({
-        id: event.id,
-        date: event.date,
-        time: 'Final',
-        venue: comp?.venue?.fullName || 'NBA Arena',
-        status: 'final',
-        statusDetail: 'Final (Simulado)',
-        homeTeam: {
-          id: homeComp?.team?.id || '1',
-          name: homeComp?.team?.name || homeAbbrev,
-          displayName: homeComp?.team?.displayName || homeAbbrev,
-          abbrev: homeAbbrev,
-          score: 104 + Math.floor(Math.random() * 20),
-          record: '30-20',
-          logo: homeComp?.team?.logo || `https://a.espncdn.com/i/teamlogos/nba/500/${homeAbbrev.toLowerCase()}.png`
-        },
-        awayTeam: {
-          id: awayComp?.team?.id || '2',
-          name: awayComp?.team?.name || awayAbbrev,
-          displayName: awayComp?.team?.displayName || awayAbbrev,
-          abbrev: awayAbbrev,
-          score: 102 + Math.floor(Math.random() * 20),
-          record: '28-22',
-          logo: awayComp?.team?.logo || `https://a.espncdn.com/i/teamlogos/nba/500/${awayAbbrev.toLowerCase()}.png`
-        },
-        oddsConsensus: { details: `${homeAbbrev} -3.5`, overUnder: 224.5, spread: -3.5, provider: 'Consenso' },
-        injuries: []
-      });
+      gamesList.push(mapEventToGameSummary(event, []));
     }
 
-    const learningResult = autoLearningEngine.simulateMatchCompletions(gamesList, allRecs);
+    const learningResult = autoLearningEngine.processFinishedGames(gamesList, allRecs);
     res.json({
       success: true,
       learningResult,
@@ -564,7 +534,8 @@ app.post('/api/notifications/test-telegram', async (req, res) => {
 app.post('/api/notifications/run-check', async (req, res) => {
   try {
     const force = req.query.force === 'true' || req.body?.force === true;
-    const result = await runAutomatedTelegramCheck({ force, config: req.body?.config });
+    const slotKey = typeof req.body?.slotKey === 'string' ? req.body.slotKey : undefined;
+    const result = await runAutomatedTelegramCheck({ force, slotKey, config: req.body?.config });
     res.json({ success: true, result });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });

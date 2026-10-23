@@ -343,20 +343,24 @@ export function isCurrentHourScheduled(
   }
 }
 
+let isRunningTelegramCheck = false;
+
 /**
  * Core Automated Notification Pipeline:
  * 1. Syncs latest schedule from Firebase Firestore if needed
- * 2. Checks smart quota filter
+ * 2. Checks smart quota filter & deduplication lock
  * 3. Fetches scoreboard and upcoming games
  * 4. Filters according to global app filters and selects the first 2 picks from Top 5 (Top #1 and Top #2)
  * 5. Sends each pick individually to Telegram with the exact game time shown in the app
  */
 export async function runAutomatedTelegramCheck(options?: {
   force?: boolean;
+  slotKey?: string;
   config?: Partial<TelegramAlertConfig>;
   syncFromFirestore?: boolean;
 }): Promise<{
   executed: boolean;
+  alreadyDispatched?: boolean;
   reason?: string;
   scheduledHours: string[];
   currentLocalTime: string;
@@ -365,26 +369,11 @@ export async function runAutomatedTelegramCheck(options?: {
   sentCount: number;
   picksSent: string[];
 }> {
-  if (options?.syncFromFirestore) {
-    const cloudCfg = await fetchCloudNotificationConfigFromFirestore();
-    if (cloudCfg) {
-      const localUpdated = activeTelegramConfig.updatedAt ? new Date(activeTelegramConfig.updatedAt).getTime() : 0;
-      const cloudUpdated = cloudCfg.updatedAt ? new Date(cloudCfg.updatedAt).getTime() : Date.now();
-      if (cloudUpdated >= localUpdated || !options?.config) {
-        setActiveTelegramConfig(cloudCfg);
-      }
-    }
-  }
-
-  const cfg = {
-    ...activeTelegramConfig,
-    ...(options?.config || {})
-  };
-
-  if (!options?.force && cfg.enabled === false) {
+  if (isRunningTelegramCheck) {
     return {
       executed: false,
-      reason: 'Las notificaciones automáticas están desactivadas.',
+      alreadyDispatched: true,
+      reason: 'Verificación de Telegram ya en curso.',
       scheduledHours: [],
       currentLocalTime: '',
       gamesEvaluated: 0,
@@ -394,34 +383,82 @@ export async function runAutomatedTelegramCheck(options?: {
     };
   }
 
-  const timesList = (Array.isArray(cfg.times) ? cfg.times : String(cfg.times).split(','))
-    .map((t) => t.trim())
-    .filter(Boolean);
+  isRunningTelegramCheck = true;
+  try {
+    if (options?.syncFromFirestore) {
+      const cloudCfg = await fetchCloudNotificationConfigFromFirestore();
+      if (cloudCfg) {
+        const localUpdated = activeTelegramConfig.updatedAt ? new Date(activeTelegramConfig.updatedAt).getTime() : 0;
+        const cloudUpdated = cloudCfg.updatedAt ? new Date(cloudCfg.updatedAt).getTime() : Date.now();
+        if (cloudUpdated >= localUpdated || !options?.config) {
+          setActiveTelegramConfig(cloudCfg);
+        }
+      }
+    }
 
-  const { isMatch, matchedSlot, slotKey, currentLocalTime } = isCurrentHourScheduled(
-    timesList,
-    cfg.timezone || 'America/Bogota'
-  );
-
-  // 3. FILTRO INTELIGENTE DE CUOTA:
-  // Si no es la hora programada y no se forzó manualmente, se apaga en < 1 segundo sin gastar peticiones a la API
-  if (!options?.force && !isMatch) {
-    return {
-      executed: false,
-      reason: `Filtro inteligente de cuota: La hora actual (${currentLocalTime} en ${cfg.timezone}) no coincide con los horarios pendientes (${timesList.join(', ')}). Se apaga inmediatamente sin gastar peticiones.`,
-      scheduledHours: timesList,
-      currentLocalTime,
-      gamesEvaluated: 0,
-      picksCount: 0,
-      sentCount: 0,
-      picksSent: []
+    const cfg = {
+      ...activeTelegramConfig,
+      ...(options?.config || {})
     };
-  }
 
-  // Mark slot as dispatched immediately so concurrent checks never send duplicates
-  if (slotKey && !options?.force) {
-    dispatchedSlots.add(slotKey);
-  }
+    if (!options?.force && cfg.enabled === false) {
+      return {
+        executed: false,
+        reason: 'Las notificaciones automáticas están desactivadas.',
+        scheduledHours: [],
+        currentLocalTime: '',
+        gamesEvaluated: 0,
+        picksCount: 0,
+        sentCount: 0,
+        picksSent: []
+      };
+    }
+
+    const timesList = (Array.isArray(cfg.times) ? cfg.times : String(cfg.times).split(','))
+      .map((t) => t.trim())
+      .filter(Boolean);
+
+    const { isMatch, matchedSlot, slotKey, currentLocalTime } = isCurrentHourScheduled(
+      timesList,
+      cfg.timezone || 'America/Bogota'
+    );
+
+    const effectiveSlotKey = options?.slotKey || slotKey;
+
+    // Prevent duplicate dispatch for the same scheduled slot
+    if (effectiveSlotKey && dispatchedSlots.has(effectiveSlotKey)) {
+      return {
+        executed: false,
+        alreadyDispatched: true,
+        reason: `El horario ${effectiveSlotKey} ya fue enviado anteriormente.`,
+        scheduledHours: timesList,
+        currentLocalTime,
+        gamesEvaluated: 0,
+        picksCount: 0,
+        sentCount: 0,
+        picksSent: []
+      };
+    }
+
+    // 3. FILTRO INTELIGENTE DE CUOTA:
+    // Si no es la hora programada y no se forzó manualmente, se apaga en < 1 segundo sin gastar peticiones a la API
+    if (!options?.force && !isMatch) {
+      return {
+        executed: false,
+        reason: `Filtro inteligente de cuota: La hora actual (${currentLocalTime} en ${cfg.timezone}) no coincide con los horarios pendientes (${timesList.join(', ')}). Se apaga inmediatamente sin gastar peticiones.`,
+        scheduledHours: timesList,
+        currentLocalTime,
+        gamesEvaluated: 0,
+        picksCount: 0,
+        sentCount: 0,
+        picksSent: []
+      };
+    }
+
+    // Mark slot as dispatched immediately so concurrent checks never send duplicates
+    if (effectiveSlotKey) {
+      dispatchedSlots.add(effectiveSlotKey);
+    }
 
   // 4. ANÁLISIS DE PARTIDOS
   const { data: scoreboard } = await espnClient.getScoreboard(undefined, false);
@@ -552,14 +589,6 @@ export async function runAutomatedTelegramCheck(options?: {
   const picksSent: string[] = [];
   let sentCount = 0;
 
-  if (top2FromTop5.length > 1) {
-    await sendTelegramMessage(
-      cfg.telegramBotToken,
-      cfg.telegramChatId,
-      `🚨 <b>ALERTA QUANTITATIVA NBA — TOP #1 Y TOP #2 DEL TOP 5</b>\n\n⏰ Horario programado: <b>${matchedSlot || currentLocalTime}</b> (${cfg.timezone})\n🔥 A continuación se envían las <b>2 mejores propuestas del Top 5</b>:`
-    );
-  }
-
   for (const item of top2FromTop5) {
     const text = formatPickForTelegram(item.bet, cfg.timezone, item.rank, item.quantScore);
     const result = await sendTelegramMessage(cfg.telegramBotToken, cfg.telegramChatId, text);
@@ -570,15 +599,19 @@ export async function runAutomatedTelegramCheck(options?: {
     await new Promise((res) => setTimeout(res, 350));
   }
 
-  return {
-    executed: true,
-    scheduledHours: timesList,
-    currentLocalTime,
-    gamesEvaluated: evaluatedGamesCount,
-    picksCount: top2FromTop5.length,
-    sentCount,
-    picksSent
-  };
+    return {
+      executed: true,
+      scheduledHours: timesList,
+      currentLocalTime,
+      gamesEvaluated: evaluatedGamesCount,
+      picksCount: top2FromTop5.length,
+      sentCount,
+      picksSent
+    };
+  } finally {
+    isRunningTelegramCheck = false;
+  }
 }
+
 
 

@@ -414,7 +414,7 @@ export async function fetchOverviewHybrid(
     return order(a.status) - order(b.status);
   });
 
-  const settlementGames = [...gamesList];
+  const extraFinishedGames: any[] = [];
   const settlementRecs = [...allRecommendations];
   for (const finEv of recentFinishedEvents || []) {
     if (!finEv?.id || seenEventIds.has(finEv.id)) continue;
@@ -429,7 +429,7 @@ export async function fetchOverviewHybrid(
     );
     const recs = generateAllMarketRecommendations(finEv, matchInjuries, currentBankrollAmount);
     settlementRecs.push(...recs);
-    settlementGames.push(buildGameSummary(finEv, matchInjuries));
+    extraFinishedGames.push(buildGameSummary(finEv, matchInjuries));
   }
 
   // Respect cleared history for previously finished games while allowing newly finished games to be evaluated
@@ -445,7 +445,7 @@ export async function fetchOverviewHybrid(
     }
   } catch (e) {}
 
-  const learningResult = autoLearningEngine.processFinishedGames(settlementGames, settlementRecs);
+  const learningResult = autoLearningEngine.processFinishedGames(gamesList, settlementRecs, extraFinishedGames);
   const currentLogs = auditManager.getAuditLogs();
 
   return {
@@ -466,7 +466,7 @@ export async function fetchOverviewHybrid(
 }
 
 /**
- * Evaluates all predictions across all 7 markets of every game on the current board.
+ * Evaluates all predictions across all 7 markets ONLY for games on the current board that have genuinely finished.
  * Works both via `/api/learning/simulate` and directly in the browser on Vercel.
  */
 export async function evaluateAllBoardHybrid(
@@ -482,7 +482,7 @@ export async function evaluateAllBoardHybrid(
       if (data && data.success && Array.isArray(data.auditLogs)) {
         return {
           newLogs: data.auditLogs,
-          settledCount: data.learningResult?.settledCount || 14,
+          settledCount: data.learningResult?.settledCount || 0,
           modelState: data.modelState
         };
       }
@@ -491,21 +491,7 @@ export async function evaluateAllBoardHybrid(
     // Fallback to client-side evaluation on Vercel
   }
 
-  // Client-side multi-market evaluation across all games
-  const simulatedGames = games.map((g) => ({
-    ...g,
-    status: 'final',
-    homeTeam: {
-      ...g.homeTeam,
-      score: g.homeTeam.score > 50 ? g.homeTeam.score : 106 + Math.floor(Math.random() * 18)
-    },
-    awayTeam: {
-      ...g.awayTeam,
-      score: g.awayTeam.score > 50 ? g.awayTeam.score : 103 + Math.floor(Math.random() * 18)
-    }
-  }));
-
-  const learningResult = autoLearningEngine.simulateMatchCompletions(simulatedGames, recommendations);
+  const learningResult = autoLearningEngine.processFinishedGames(games, recommendations);
   const updatedLogs = auditManager.getAuditLogs();
   const existingIds = new Set(existingLogs.map((l) => l.id));
   const mergedLogs = [
@@ -515,7 +501,7 @@ export async function evaluateAllBoardHybrid(
 
   return {
     newLogs: mergedLogs,
-    settledCount: learningResult.settledCount || updatedLogs.length,
+    settledCount: learningResult.settledCount || 0,
     modelState: calibrationEngine.getState()
   };
 }

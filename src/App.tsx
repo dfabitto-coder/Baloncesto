@@ -174,13 +174,16 @@ export default function App() {
     }
   });
 
+  const isLegacyDemoLog = (id: string) => /^audit-0(0[1-9]|1[0-2])$/.test(String(id || ''));
+
   const [auditLogs, setAuditLogs] = useState<BetAuditLog[]>(() => {
     try {
       const isCleared = localStorage.getItem('baloncesto_history_cleared') === 'true';
-      const cleaned260 = localStorage.getItem('baloncesto_cleanup_260_v1') === 'done';
+      const cleanedPendingV3 = localStorage.getItem('baloncesto_cleanup_pending_v3') === 'done';
       const saved = localStorage.getItem('baloncesto_audit_logs');
 
-      if (!cleaned260) {
+      if (!cleanedPendingV3) {
+        localStorage.setItem('baloncesto_cleanup_pending_v3', 'done');
         localStorage.setItem('baloncesto_cleanup_260_v1', 'done');
         auditManager.resetAuditHistory();
         fetch('/api/audit/reset', {
@@ -192,8 +195,14 @@ export default function App() {
         if (saved !== null) {
           const parsed = JSON.parse(saved);
           if (Array.isArray(parsed)) {
-            // Keep only manual bets placed by the user (strip phantom 'auto-' logs from yesterday's scoreboard)
-            const manualOnly = parsed.filter((l: BetAuditLog) => !String(l.id).startsWith('auto-'));
+            // Keep only genuine manual bets placed by the user (strip simulated 'auto-' logs and legacy demo 'audit-001..012' logs)
+            const manualOnly = parsed.filter(
+              (l: BetAuditLog) =>
+                l &&
+                !String(l.id).startsWith('auto-') &&
+                !isLegacyDemoLog(l.id) &&
+                !String(l.actualScore || '').toLowerCase().includes('simulado')
+            );
             localStorage.setItem('baloncesto_audit_logs', JSON.stringify(manualOnly));
             if (manualOnly.length === 0) {
               localStorage.setItem('baloncesto_history_cleared', 'true');
@@ -209,7 +218,7 @@ export default function App() {
       if (saved !== null) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
-          return parsed;
+          return parsed.filter((l: BetAuditLog) => l && !isLegacyDemoLog(l.id));
         }
       }
       if (isCleared) {
@@ -227,17 +236,47 @@ export default function App() {
     } catch (e) {}
   }, [auditLogs]);
 
+  // Strictly exclude any settled ('WIN'/'LOSS'/'PUSH') log that belongs to a game currently PENDING ('pre') or LIVE ('in') on the main tab
+  const verifiedAuditLogs = useMemo(() => {
+    const pendingGameIds = new Set<string>();
+    const pendingMatches = new Set<string>();
+    for (const g of games) {
+      const st = String(g?.status || 'pre');
+      if (st !== 'final' && st !== 'post') {
+        if (g.id) pendingGameIds.add(g.id);
+        const awayDisp = (g.awayTeam?.displayName || g.awayTeam?.name || g.awayTeam?.abbrev || '').toLowerCase().trim();
+        const homeDisp = (g.homeTeam?.displayName || g.homeTeam?.name || g.homeTeam?.abbrev || '').toLowerCase().trim();
+        if (awayDisp && homeDisp) {
+          pendingMatches.add(`${awayDisp} @ ${homeDisp}`);
+          pendingMatches.add(`${homeDisp} vs ${awayDisp}`);
+          pendingMatches.add(`${awayDisp} vs ${homeDisp}`);
+        }
+      }
+    }
+
+    return auditLogs.filter((log) => {
+      if (!log || isLegacyDemoLog(log.id)) return false;
+      if (String(log.actualScore || '').toLowerCase().includes('simulado')) return false;
+      if (log.resultStatus !== 'PENDING') {
+        if (pendingGameIds.has(log.gameId)) return false;
+        const normMatch = (log.match || '').toLowerCase().trim();
+        if (normMatch && pendingMatches.has(normMatch)) return false;
+      }
+      return true;
+    });
+  }, [auditLogs, games]);
+
   // Dynamically compute Bankroll, ROI, Historical Accuracy, Market Performance, and CLV in real time
   const dynamicMetrics = useMemo(
     () =>
       computeDynamicMetrics(
-        auditLogs,
+        verifiedAuditLogs,
         recommendations,
         initialBankroll,
         isPaperTrading,
         baseModelState
       ),
-    [auditLogs, recommendations, initialBankroll, isPaperTrading, baseModelState]
+    [verifiedAuditLogs, recommendations, initialBankroll, isPaperTrading, baseModelState]
   );
 
   const bankroll = dynamicMetrics.bankroll;
@@ -431,11 +470,20 @@ export default function App() {
         if (!isHistoryCleared) {
           const cloudBets = await getUserBetsFromCloud(uid);
           if (cloudBets && cloudBets.length > 0) {
-            setAuditLogs((prev) => {
-              const cloudIds = new Set(cloudBets.map((b) => b.id));
-              const merged = [...cloudBets, ...prev.filter((p) => !cloudIds.has(p.id))];
-              return merged;
-            });
+            const cleanCloudBets = cloudBets.filter(
+              (b) =>
+                b &&
+                !isLegacyDemoLog(b.id) &&
+                !String(b.id).startsWith('auto-') &&
+                !String(b.actualScore || '').toLowerCase().includes('simulado')
+            );
+            if (cleanCloudBets.length > 0) {
+              setAuditLogs((prev) => {
+                const cloudIds = new Set(cleanCloudBets.map((b) => b.id));
+                const merged = [...cleanCloudBets, ...prev.filter((p) => !cloudIds.has(p.id))];
+                return merged;
+              });
+            }
           }
         }
       } catch (err) {
@@ -474,6 +522,35 @@ export default function App() {
         setLastUpdated(data.lastUpdated || new Date().toISOString());
         if (data.modelState) setBaseModelState(data.modelState);
 
+        // Identify all games currently PENDING ('pre') or LIVE ('in') on the main board
+        const pendingGameIds = new Set<string>();
+        const pendingMatches = new Set<string>();
+        const finalGamesById = new Map<string, GameSummary>();
+
+        for (const g of fetchedGames) {
+          if (!g || !g.id) continue;
+          const isGameFinal =
+            g.status === 'final' ||
+            (g.status as string) === 'post' ||
+            (g.homeTeam?.score > 0 &&
+              g.awayTeam?.score > 0 &&
+              g.statusDetail?.toLowerCase().includes('final') &&
+              !g.statusDetail?.toLowerCase().includes('simulado'));
+
+          if (isGameFinal) {
+            finalGamesById.set(g.id, g);
+          } else {
+            pendingGameIds.add(g.id);
+            const awayDisp = (g.awayTeam?.displayName || g.awayTeam?.name || g.awayTeam?.abbrev || '').toLowerCase().trim();
+            const homeDisp = (g.homeTeam?.displayName || g.homeTeam?.name || g.homeTeam?.abbrev || '').toLowerCase().trim();
+            if (awayDisp && homeDisp) {
+              pendingMatches.add(`${awayDisp} @ ${homeDisp}`);
+              pendingMatches.add(`${homeDisp} vs ${awayDisp}`);
+              pendingMatches.add(`${awayDisp} vs ${homeDisp}`);
+            }
+          }
+        }
+
         // Merge any newly settled learning bets (from background worker or live check) into auditLogs
         const rawIncoming: BetAuditLog[] = [
           ...(data.learningResult?.settledBets || []),
@@ -497,116 +574,131 @@ export default function App() {
         } catch (e) {}
         const ignoredSet = new Set(ignoredIds);
 
-        const validNewBets = incomingSettled.filter(
-          (b: BetAuditLog) => b && b.id && !ignoredSet.has(b.gameId)
-        );
+        const validNewBets = incomingSettled.filter((b: BetAuditLog) => {
+          if (!b || !b.id || isLegacyDemoLog(b.id) || ignoredSet.has(b.gameId)) return false;
+          if (String(b.actualScore || '').toLowerCase().includes('simulado')) return false;
+          if (b.resultStatus !== 'PENDING') {
+            if (pendingGameIds.has(b.gameId)) return false;
+            const normMatch = (b.match || '').toLowerCase().trim();
+            if (normMatch && pendingMatches.has(normMatch)) return false;
+          }
+          return true;
+        });
 
-        // Map of finished games currently on the board so any PENDING user bet is also settled immediately
-        const finalGamesById = new Map<string, GameSummary>();
-        for (const g of fetchedGames) {
-          if (
-            g &&
-            g.id &&
-            (g.status === 'final' ||
-              (g.status as string) === 'post' ||
-              (g.homeTeam?.score > 0 && g.awayTeam?.score > 0 && g.statusDetail?.toLowerCase().includes('final')))
-          ) {
-            finalGamesById.set(g.id, g);
+        const settledByKey = new Map<string, BetAuditLog>();
+        for (const b of validNewBets) {
+          if (b.resultStatus !== 'PENDING') {
+            settledByKey.set(b.id, b);
+            settledByKey.set(`${b.gameId}__${b.marketType}__${b.selection}`, b);
           }
         }
 
-        if (validNewBets.length > 0 || finalGamesById.size > 0) {
-          const settledByKey = new Map<string, BetAuditLog>();
-          for (const b of validNewBets) {
-            if (b.resultStatus !== 'PENDING') {
-              settledByKey.set(b.id, b);
-              settledByKey.set(`${b.gameId}__${b.marketType}__${b.selection}`, b);
-            }
-          }
+        setAuditLogs((prev) => {
+          let changed = false;
 
-          setAuditLogs((prev) => {
-            let changed = false;
-
-            // 1. Update any existing PENDING bets in prev that have now finished
-            const updatedPrev = prev.map((existingLog) => {
-              if (existingLog.resultStatus !== 'PENDING') return existingLog;
-
-              const matchSettled =
-                settledByKey.get(existingLog.id) ||
-                settledByKey.get(`${existingLog.gameId}__${existingLog.marketType}__${existingLog.selection}`);
-              if (matchSettled && matchSettled.resultStatus !== 'PENDING') {
-                changed = true;
-                return {
-                  ...existingLog,
-                  resultStatus: matchSettled.resultStatus,
-                  actualScore: matchSettled.actualScore,
-                  closingOdds: matchSettled.closingOdds,
-                  clvPct: matchSettled.clvPct,
-                  pnl: matchSettled.pnl
-                };
-              }
-
-              const finGame = finalGamesById.get(existingLog.gameId);
-              if (finGame) {
-                const evalRes = autoLearningEngine.evaluatePredictionOutcome(
-                  {
-                    gameId: finGame.id,
-                    marketType: existingLog.marketType,
-                    marketLabel: existingLog.marketLabel,
-                    selection: existingLog.selection,
-                    homeTeam: finGame.homeTeam,
-                    awayTeam: finGame.awayTeam,
-                    bookOdds: existingLog.bookOdds,
-                    modelProb: existingLog.modelProb
-                  } as unknown as BetRecommendation,
-                  finGame.homeTeam.score,
-                  finGame.awayTeam.score
-                );
-                const stake = existingLog.actualStake || existingLog.suggestedStake || 25;
-                const closingOdds = existingLog.bookOdds > 1.8 ? Number((existingLog.bookOdds - 0.06).toFixed(2)) : existingLog.bookOdds;
-                const clvPct = Number(((existingLog.bookOdds / closingOdds - 1) * 100).toFixed(2));
-                const pnl =
-                  evalRes.status === 'WIN'
-                    ? Number((stake * (existingLog.bookOdds - 1)).toFixed(2))
-                    : evalRes.status === 'LOSS'
-                    ? -stake
-                    : 0;
-                changed = true;
-                return {
-                  ...existingLog,
-                  resultStatus: evalRes.status,
-                  actualScore: evalRes.scoreDetail,
-                  closingOdds,
-                  clvPct,
-                  pnl
-                };
-              }
-
-              return existingLog;
-            });
-
-            // 2. Append any newly evaluated finished-game bets not yet in updatedPrev
-            const existingIds = new Set(updatedPrev.map((l) => l.id));
-            const existingCompKeys = new Set(
-              updatedPrev.map((l) => `${l.gameId}__${l.marketType}__${l.selection}`)
-            );
-
-            const newItems = validNewBets.filter(
-              (b: BetAuditLog) =>
-                !existingIds.has(b.id) &&
-                !existingCompKeys.has(`${b.gameId}__${b.marketType}__${b.selection}`)
-            );
-
-            if (newItems.length > 0) {
+          // 0. Strip any settled log that belongs to a game currently pending or live on the main board
+          const cleanedPrev = prev.filter((l) => {
+            if (!l || isLegacyDemoLog(l.id)) {
               changed = true;
-              try {
-                localStorage.removeItem('baloncesto_history_cleared');
-              } catch (e) {}
+              return false;
+            }
+            if (String(l.actualScore || '').toLowerCase().includes('simulado')) {
+              changed = true;
+              return false;
+            }
+            if (l.resultStatus !== 'PENDING') {
+              if (pendingGameIds.has(l.gameId)) {
+                changed = true;
+                return false;
+              }
+              const normMatch = (l.match || '').toLowerCase().trim();
+              if (normMatch && pendingMatches.has(normMatch)) {
+                changed = true;
+                return false;
+              }
+            }
+            return true;
+          });
+
+          // 1. Update any existing PENDING bets in cleanedPrev that have now finished
+          const updatedPrev = cleanedPrev.map((existingLog) => {
+            if (existingLog.resultStatus !== 'PENDING') return existingLog;
+
+            const matchSettled =
+              settledByKey.get(existingLog.id) ||
+              settledByKey.get(`${existingLog.gameId}__${existingLog.marketType}__${existingLog.selection}`);
+            if (matchSettled && matchSettled.resultStatus !== 'PENDING') {
+              changed = true;
+              return {
+                ...existingLog,
+                resultStatus: matchSettled.resultStatus,
+                actualScore: matchSettled.actualScore,
+                closingOdds: matchSettled.closingOdds,
+                clvPct: matchSettled.clvPct,
+                pnl: matchSettled.pnl
+              };
             }
 
-            return changed ? [...newItems, ...updatedPrev] : prev;
+            const finGame = finalGamesById.get(existingLog.gameId);
+            if (finGame) {
+              const evalRes = autoLearningEngine.evaluatePredictionOutcome(
+                {
+                  gameId: finGame.id,
+                  marketType: existingLog.marketType,
+                  marketLabel: existingLog.marketLabel,
+                  selection: existingLog.selection,
+                  homeTeam: finGame.homeTeam,
+                  awayTeam: finGame.awayTeam,
+                  bookOdds: existingLog.bookOdds,
+                  modelProb: existingLog.modelProb
+                } as unknown as BetRecommendation,
+                finGame.homeTeam.score,
+                finGame.awayTeam.score
+              );
+              const stake = existingLog.actualStake || existingLog.suggestedStake || 25;
+              const closingOdds = existingLog.bookOdds > 1.8 ? Number((existingLog.bookOdds - 0.06).toFixed(2)) : existingLog.bookOdds;
+              const clvPct = Number(((existingLog.bookOdds / closingOdds - 1) * 100).toFixed(2));
+              const pnl =
+                evalRes.status === 'WIN'
+                  ? Number((stake * (existingLog.bookOdds - 1)).toFixed(2))
+                  : evalRes.status === 'LOSS'
+                  ? -stake
+                  : 0;
+              changed = true;
+              return {
+                ...existingLog,
+                resultStatus: evalRes.status,
+                actualScore: evalRes.scoreDetail,
+                closingOdds,
+                clvPct,
+                pnl
+              };
+            }
+
+            return existingLog;
           });
-        }
+
+          // 2. Append any newly evaluated finished-game bets not yet in updatedPrev
+          const existingIds = new Set(updatedPrev.map((l) => l.id));
+          const existingCompKeys = new Set(
+            updatedPrev.map((l) => `${l.gameId}__${l.marketType}__${l.selection}`)
+          );
+
+          const newItems = validNewBets.filter(
+            (b: BetAuditLog) =>
+              !existingIds.has(b.id) &&
+              !existingCompKeys.has(`${b.gameId}__${b.marketType}__${b.selection}`)
+          );
+
+          if (newItems.length > 0) {
+            changed = true;
+            try {
+              localStorage.removeItem('baloncesto_history_cleared');
+            } catch (e) {}
+          }
+
+          return changed ? [...newItems, ...updatedPrev] : prev;
+        });
 
         if (data.learningResult?.recalibrated && firebaseUser && data.modelState) {
           saveUserCalibrationToCloud(firebaseUser.uid, data.modelState);
@@ -645,10 +737,24 @@ export default function App() {
     };
   }, []);
 
+  const isDispatchingTelegramRef = React.useRef(false);
+  const latestRecsRef = React.useRef(scaledRecommendations);
+  const latestFiltersRef = React.useRef(filters);
+
+  useEffect(() => {
+    latestRecsRef.current = scaledRecommendations;
+  }, [scaledRecommendations]);
+
+  useEffect(() => {
+    latestFiltersRef.current = filters;
+  }, [filters]);
+
   // Automatic Scheduled Telegram Dispatcher:
   // Checks every 15 seconds (and immediately when user updates notification hours) if the current time in the user's timezone matches any scheduled hour
   useEffect(() => {
     const checkAndDispatchScheduledTelegram = async () => {
+      if (isDispatchingTelegramRef.current) return;
+      isDispatchingTelegramRef.current = true;
       try {
         const enabled = localStorage.getItem('nba_notif_enabled') !== 'false';
         if (!enabled) return;
@@ -714,41 +820,47 @@ export default function App() {
         dispatchedMap[matchedKey] = true;
         localStorage.setItem('nba_dispatched_slots', JSON.stringify(dispatchedMap));
 
-        // 1. Try triggering via backend endpoint first
-        let sentViaBackend = false;
+        const currentFilters = latestFiltersRef.current;
+        const currentRecs = latestRecsRef.current;
+
+        // 1. Try triggering via backend endpoint first (passing slotKey so backend deduplicates across tabs/processes)
+        let handledByBackend = false;
         try {
           const res = await fetch('/api/notifications/run-check', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               force: true,
+              slotKey: matchedKey,
               config: {
                 enabled: true,
                 times: timesList,
                 timezone,
                 telegramChatId: chatId,
                 telegramBotToken: botToken,
-                filters
+                filters: currentFilters
               }
             })
           });
           const contentType = res.headers.get('content-type') || '';
           if (res.ok && contentType.includes('application/json')) {
             const json = await res.json();
-            if (json && json.success && json.result?.executed) {
-              sentViaBackend = true;
-              showToast(`📨 Alerta automática enviada a Telegram (${matchedSlot})`);
+            if (json && json.success && (json.result?.executed || json.result?.alreadyDispatched)) {
+              handledByBackend = true;
+              if (json.result?.executed) {
+                showToast(`📨 Alerta automática enviada a Telegram (${matchedSlot})`);
+              }
             }
           }
         } catch (e) {}
 
-        // 2. Direct client-side fallback via official Telegram API (for static/Vercel hosting)
-        if (!sentViaBackend) {
-          const activeRecs = scaledRecommendations.filter((r) => r.status !== 'final');
-          const minEdge = typeof filters.minEdge === 'number' ? filters.minEdge : 1.5;
+        // 2. Direct client-side fallback via official Telegram API (ONLY if backend endpoint is unreachable/static hosting)
+        if (!handledByBackend) {
+          const activeRecs = currentRecs.filter((r) => r.status !== 'final');
+          const minEdge = typeof currentFilters.minEdge === 'number' ? currentFilters.minEdge : 1.5;
           let candidatePool = activeRecs.filter((b) => {
-            if (filters.mode === 'HIGH_PROB') {
-              return b.modelProb >= filters.minProb;
+            if (currentFilters.mode === 'HIGH_PROB') {
+              return b.modelProb >= currentFilters.minProb;
             }
             return b.edge >= minEdge && b.evPct > 0;
           });
@@ -811,18 +923,6 @@ export default function App() {
               })
             });
           } else {
-            if (top2FromTop5.length > 1) {
-              await fetch(telegramUrl, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  chat_id: chatId,
-                  text: `🚨 <b>ALERTA QUANTITATIVA NBA — TOP #1 Y TOP #2 DEL TOP 5</b>\n\n⏰ Horario programado: <b>${matchedSlot}</b> (${timezone})\n🔥 A continuación se envían las <b>2 mejores propuestas del Top 5</b>:`,
-                  parse_mode: 'HTML',
-                  disable_web_page_preview: true
-                })
-              });
-            }
             for (let idx = 0; idx < top2FromTop5.length; idx++) {
               const { bet: pick, quantScore } = top2FromTop5[idx];
               const rank = idx + 1;
@@ -868,6 +968,8 @@ export default function App() {
         }
       } catch (e) {
         // silent
+      } finally {
+        isDispatchingTelegramRef.current = false;
       }
     };
 
@@ -884,7 +986,7 @@ export default function App() {
       clearInterval(schedInterval);
       window.removeEventListener('nba-notif-config-updated', handleConfigUpdated);
     };
-  }, [scaledRecommendations, filters]);
+  }, []);
 
   // Save filters to localStorage whenever modified
   useEffect(() => {
@@ -1265,6 +1367,11 @@ export default function App() {
   // Filtering & Sorting Pipeline (uses scaledRecommendations so stakes always match currentBankroll)
   const filteredBets = useMemo(() => {
     return scaledRecommendations.filter((bet) => {
+      // Never show already-finished games as active/pending picks in Principal or Top 5
+      if (bet.status === 'final' || (bet.status as string) === 'post') {
+        return false;
+      }
+
       // Game-specific filter if user selected a game in the carousel
       if (selectedGameId && bet.gameId !== selectedGameId) {
         return false;
@@ -1354,7 +1461,7 @@ export default function App() {
 
   // Global filtering applied to Historical Audit Logs (for Top Mercados & Historial tabs)
   const filteredAuditLogs = useMemo(() => {
-    return auditLogs.filter((log) => {
+    return verifiedAuditLogs.filter((log) => {
       if (selectedGameId && log.gameId !== selectedGameId) return false;
 
       if (filters.mode === 'VALUE') {
@@ -1383,7 +1490,7 @@ export default function App() {
 
       return true;
     });
-  }, [auditLogs, filters, selectedGameId]);
+  }, [verifiedAuditLogs, filters, selectedGameId]);
 
   const [showLiveOnly, setShowLiveOnly] = useState(false);
 
