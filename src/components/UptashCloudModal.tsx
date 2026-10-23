@@ -1,8 +1,38 @@
 import React, { useState, useEffect } from 'react';
 import { Database, X, LogOut, Mail, User, CheckCircle2 } from 'lucide-react';
-import { AppUser, getStoredSavedEmails, saveEmailToList } from '../lib/uptash.ts';
+import { AppUser } from '../lib/uptash.ts';
 import { Currency, formatCurrency } from '../utils/currency.ts';
 import { BankrollState, BetAuditLog, ModelCalibrationState } from '../types/index.ts';
+
+// 👇 DEFINIMOS LAS FUNCIONES AQUÍ PARA EVITAR EL ERROR DE VERCEL Y LA PANTALLA NEGRA
+const getStoredSavedEmails = (): string[] => {
+  try {
+    if (typeof window === 'undefined') return [];
+    const saved = localStorage.getItem('uptash_saved_emails');
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) return parsed;
+    }
+    const sessionRaw = localStorage.getItem('nba_user_session');
+    if (sessionRaw) {
+      const session = JSON.parse(sessionRaw);
+      if (session && session.email) return [session.email];
+    }
+  } catch (e) {}
+  return [];
+};
+
+const saveEmailToList = (email: string) => {
+  try {
+    if (typeof window === 'undefined' || !email) return;
+    const current = getStoredSavedEmails();
+    if (!current.includes(email)) {
+      const updated = [...current, email];
+      localStorage.setItem('uptash_saved_emails', JSON.stringify(updated));
+    }
+  } catch (e) {}
+};
+// 👆 FIN DE LAS FUNCIONES LOCALES
 
 interface UptashCloudModalProps {
   currentUser: AppUser | null;
@@ -49,13 +79,22 @@ export const UptashCloudModal: React.FC<UptashCloudModalProps> = ({
       onShowToast('Por favor ingresa un correo válido.');
       return;
     }
-    const newUser: AppUser = { email: emailInput.trim().toLowerCase(), name: emailInput.split('@')[0] };
+    
+    // 👇 CORREGIDO: Agregamos uid y displayName para que React no se rompa
+    const cleanEmail = emailInput.trim().toLowerCase();
+    const newUser: AppUser = { 
+      uid: cleanEmail,
+      email: cleanEmail, 
+      displayName: cleanEmail.split('@')[0],
+      photoURL: null,
+      isCustomEmail: true
+    };
+    
     onUserChanged(newUser);
     saveEmailToList(newUser.email);
     setSavedEmails(getStoredSavedEmails());
     setEmailInput('');
     
-    // Actualizamos la hora de sincronización al entrar
     const now = new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' });
     setLastSyncTime(now);
     localStorage.setItem('baloncesto_last_sync', now);
@@ -199,10 +238,16 @@ export const UptashCloudModal: React.FC<UptashCloudModalProps> = ({
                       ) : (
                         <button 
                           onClick={() => {
-                            const user = { email, name: email.split('@')[0] };
+                            // 👇 CORREGIDO: Agregamos uid y displayName aquí también
+                            const user: AppUser = { 
+                              uid: email,
+                              email: email, 
+                              displayName: email.split('@')[0],
+                              photoURL: null,
+                              isCustomEmail: true
+                            };
                             onUserChanged(user);
                             
-                            // Actualizamos hora de sincronización al cambiar
                             const now = new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' });
                             setLastSyncTime(now);
                             localStorage.setItem('baloncesto_last_sync', now);
