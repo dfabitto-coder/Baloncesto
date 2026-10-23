@@ -35,7 +35,7 @@ import {
 import {
   Top5SemaforoTab
 } from './components/Top5SemaforoTab.tsx';
-import {
+import type {
   BankrollState,
   BetAuditLog,
   BetRecommendation,
@@ -45,7 +45,8 @@ import {
   GameSummary,
   ModelCalibrationState
 } from './types/index.ts';
-import { Currency, formatCurrency, formatStake } from './utils/currency.ts';
+import { formatCurrency, formatStake } from './utils/currency.ts';
+import type { Currency } from './utils/currency.ts';
 import { getColombiaGameTimeInfo } from './utils/colombiaTime.ts';
 import {
   getUserSettingsFromCloud,
@@ -55,9 +56,9 @@ import {
   saveUserBetToCloud,
   saveUserCalibrationToCloud,
   clearUserBetsInCloud,
-  getStoredUserSession,
-  AppUser
+  getStoredUserSession
 } from './lib/uptash.ts';
+import type { AppUser } from './lib/uptash.ts';
 import { UptashCloudModal } from './components/UptashCloudModal.tsx';
 import {
   computeDynamicMetrics,
