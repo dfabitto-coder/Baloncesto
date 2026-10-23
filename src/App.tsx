@@ -715,8 +715,8 @@ export default function App() {
   useEffect(() => {
     loadData(false, false);
     const liveInterval = setInterval(() => {
-      loadData(true, true);
-    }, 20000);
+    loadData(true, false);
+    }, 60000);
 
     // 5-Minute Background Worker: Queries API, evaluates finished games, and updates Historial, Bankroll & Top Mercados without reload
     const fiveMinWorkerInterval = setInterval(() => {
