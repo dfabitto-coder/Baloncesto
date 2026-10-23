@@ -161,10 +161,10 @@ export const AutoLearningModal: React.FC<AutoLearningModalProps> = ({
                 </div>
                 <div>
                   <strong className={isDark ? 'text-zinc-200' : 'text-slate-900'}>
-                    Sincronización en la nube con Firebase:
+                    Sincronización en la nube con Uptash Redis:
                   </strong>
                   <p className={isDark ? 'text-zinc-400' : 'text-slate-600'}>
-                    Al ingresar tu correo electrónico, tu modelo calibrado, historial y configuraciones quedan respaldados en Firestore para tu usuario.
+                    Al ingresar tu correo electrónico, tu modelo calibrado, historial y configuraciones quedan respaldados en Uptash Redis para tu usuario.
                   </p>
                 </div>
               </div>

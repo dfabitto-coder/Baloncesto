@@ -8,7 +8,7 @@ import {
   DEFAULT_TELEGRAM_CONFIG,
   TelegramAlertConfig,
   setActiveTelegramConfig,
-  fetchCloudNotificationConfigFromFirestore
+  fetchNotificationConfigFromUptash
 } from '../server/telegramNotificationService.ts';
 import { espnClient } from '../server/espnClient.ts';
 
@@ -37,12 +37,12 @@ async function main() {
     // ignore
   }
 
-  // 2. Load latest user-saved schedule directly from Firebase Firestore
+  // 2. Load latest user-saved schedule directly from Uptash Redis
   let cloudConfig: Partial<TelegramAlertConfig> | null = null;
   try {
-    cloudConfig = await fetchCloudNotificationConfigFromFirestore();
+    cloudConfig = await fetchNotificationConfigFromUptash();
     if (cloudConfig && cloudConfig.times) {
-      console.log(`☁️ Horarios sincronizados desde Firebase Firestore: ${cloudConfig.times.join(', ')} (${cloudConfig.timezone || 'America/Bogota'})`);
+      console.log(`☁️ Horarios sincronizados desde Uptash Redis: ${cloudConfig.times.join(', ')} (${cloudConfig.timezone || 'America/Bogota'})`);
     }
   } catch (e) {
     // fallback to fileConfig / env

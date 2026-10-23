@@ -27,9 +27,6 @@ import {
   SettingsAndAlertsModal
 } from './components/SettingsAndAlertsModal.tsx';
 import {
-  FirebaseAuthModal
-} from './components/FirebaseAuthModal.tsx';
-import {
   CorrelatedParlaySlip
 } from './components/CorrelatedParlaySlip.tsx';
 import {
@@ -51,7 +48,6 @@ import {
 import { Currency, formatCurrency, formatStake } from './utils/currency.ts';
 import { getColombiaGameTimeInfo } from './utils/colombiaTime.ts';
 import {
-  auth,
   getUserSettingsFromCloud,
   getUserBetsFromCloud,
   getUserCalibrationFromCloud,
@@ -61,8 +57,8 @@ import {
   clearUserBetsInCloud,
   getStoredUserSession,
   AppUser
-} from './lib/firebase.ts';
-import { onAuthStateChanged, User } from 'firebase/auth';
+} from './lib/uptash.ts';
+import { UptashCloudModal } from './components/UptashCloudModal.tsx';
 import {
   computeDynamicMetrics,
   recalculateRecommendationsForBankroll,
@@ -371,8 +367,8 @@ export default function App() {
       try {
         localStorage.setItem('baloncesto_theme', next);
       } catch (e) {}
-      if (firebaseUser) {
-        saveUserSettingsToCloud(firebaseUser.uid, {
+      if (activeUser) {
+        saveUserSettingsToCloud(activeUser.email, {
           currency,
           theme: next,
           initialBankroll: bankroll?.currentBankroll || 1000,
@@ -398,8 +394,8 @@ export default function App() {
     try {
       localStorage.setItem('baloncesto_currency', newCurrency);
     } catch (e) {}
-    if (firebaseUser) {
-      saveUserSettingsToCloud(firebaseUser.uid, {
+    if (activeUser) {
+      saveUserSettingsToCloud(activeUser.email, {
         currency: newCurrency,
         theme,
         initialBankroll: bankroll?.currentBankroll || 1000,
@@ -414,9 +410,9 @@ export default function App() {
     handleChangeCurrency(currency === 'USD' ? 'COP' : 'USD');
   };
 
-  // Firebase User & Cloud State (Supports Google and Any Email Provider)
-  const [firebaseUser, setFirebaseUser] = useState<User | AppUser | null>(() => getStoredUserSession());
-  const [showFirebaseModal, setShowFirebaseModal] = useState(false);
+  // Uptash Multi-Email Cloud User State
+  const [activeUser, setActiveUser] = useState<AppUser | null>(() => getStoredUserSession());
+  const [showCloudModal, setShowCloudModal] = useState(false);
 
   // Modal Dialogs State
   const [analyzingBet, setAnalyzingBet] = useState<BetRecommendation | null>(null);
@@ -434,12 +430,12 @@ export default function App() {
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  // Firebase Auth & Cloud Sync Observer: Auto-loads user cloud settings and bets upon sign-in
+  // Uptash Cloud Sync Observer: Auto-loads user cloud settings, bets, and calibration upon sign-in
   useEffect(() => {
-    const syncUserData = async (uid: string) => {
+    const syncUserData = async (email: string) => {
       try {
         // Restore user settings
-        const cloudSettings = await getUserSettingsFromCloud(uid);
+        const cloudSettings = await getUserSettingsFromCloud(email);
         if (cloudSettings) {
           if (cloudSettings.currency) {
             setCurrency(cloudSettings.currency);
@@ -460,7 +456,7 @@ export default function App() {
         }
 
         // Restore user calibration
-        const cloudCalibration = await getUserCalibrationFromCloud(uid);
+        const cloudCalibration = await getUserCalibrationFromCloud(email);
         if (cloudCalibration) {
           setBaseModelState(cloudCalibration);
         }
@@ -468,7 +464,7 @@ export default function App() {
         // Restore user bets only if user has not explicitly cleared history
         const isHistoryCleared = localStorage.getItem('baloncesto_history_cleared') === 'true';
         if (!isHistoryCleared) {
-          const cloudBets = await getUserBetsFromCloud(uid);
+          const cloudBets = await getUserBetsFromCloud(email);
           if (cloudBets && cloudBets.length > 0) {
             const cleanCloudBets = cloudBets.filter(
               (b) =>
@@ -486,26 +482,17 @@ export default function App() {
             }
           }
         }
-      } catch (err) {
-        console.error('Error auto-syncing from Firebase:', err);
+      } catch (err: any) {
+        console.warn('Uptash auto-sync note:', err);
       }
     };
 
     // If an email session is already stored, restore cloud data on launch
     const storedUser = getStoredUserSession();
     if (storedUser) {
-      setFirebaseUser(storedUser);
-      syncUserData(storedUser.uid);
+      setActiveUser(storedUser);
+      syncUserData(storedUser.email);
     }
-
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      if (user) {
-        setFirebaseUser(user);
-        showToast(`Sesión conectada en Firebase: ${user.email || 'Usuario'}`);
-        syncUserData(user.uid);
-      }
-    });
-    return () => unsubscribe();
   }, []);
 
   // Fetch live data in real time (Hybrid Express / Direct ESPN + Quant Engine for Vercel)
@@ -700,8 +687,8 @@ export default function App() {
           return changed ? [...newItems, ...updatedPrev] : prev;
         });
 
-        if (data.learningResult?.recalibrated && firebaseUser && data.modelState) {
-          saveUserCalibrationToCloud(firebaseUser.uid, data.modelState);
+        if (data.learningResult?.recalibrated && activeUser && data.modelState) {
+          saveUserCalibrationToCloud(activeUser.email, data.modelState);
         }
       }
     } catch (err) {
@@ -1089,9 +1076,9 @@ export default function App() {
 
     setAuditLogs((prev) => [newEntry, ...prev]);
 
-    if (firebaseUser) {
-      saveUserBetToCloud(firebaseUser.uid, newEntry);
-      saveUserSettingsToCloud(firebaseUser.uid, {
+    if (activeUser) {
+      saveUserBetToCloud(activeUser.email, newEntry);
+      saveUserSettingsToCloud(activeUser.email, {
         currency,
         theme,
         initialBankroll,
@@ -1154,9 +1141,9 @@ export default function App() {
 
     setAuditLogs((prev) => [newEntry, ...prev]);
 
-    if (firebaseUser) {
-      saveUserBetToCloud(firebaseUser.uid, newEntry);
-      saveUserSettingsToCloud(firebaseUser.uid, {
+    if (activeUser) {
+      saveUserBetToCloud(activeUser.email, newEntry);
+      saveUserSettingsToCloud(activeUser.email, {
         currency,
         theme,
         initialBankroll,
@@ -1210,8 +1197,8 @@ export default function App() {
       }).catch(() => {});
     } catch (e) {}
 
-    if (firebaseUser && settledItem) {
-      saveUserBetToCloud(firebaseUser.uid, settledItem);
+    if (activeUser && settledItem) {
+      saveUserBetToCloud(activeUser.email, settledItem);
     }
     showToast(`Apuesta liquidada como ${status === 'WIN' ? 'ACIERTO' : 'FALLO'}. Métricas y Bankroll actualizados.`);
   };
@@ -1234,8 +1221,8 @@ export default function App() {
       }).catch(() => {});
     } catch (e) {}
 
-    if (firebaseUser) {
-      saveUserSettingsToCloud(firebaseUser.uid, {
+    if (activeUser) {
+      saveUserSettingsToCloud(activeUser.email, {
         currency,
         theme,
         initialBankroll: validInitial,
@@ -1257,8 +1244,8 @@ export default function App() {
       fetch('/api/bankroll/reset', { method: 'POST' }).catch(() => {});
     } catch (e) {}
 
-    if (firebaseUser) {
-      saveUserSettingsToCloud(firebaseUser.uid, {
+    if (activeUser) {
+      saveUserSettingsToCloud(activeUser.email, {
         currency,
         theme,
         initialBankroll: targetResetUSD,
@@ -1285,8 +1272,8 @@ export default function App() {
       });
     } catch (e) {}
 
-    if (firebaseUser) {
-      saveUserSettingsToCloud(firebaseUser.uid, {
+    if (activeUser) {
+      saveUserSettingsToCloud(activeUser.email, {
         currency,
         theme,
         initialBankroll,
@@ -1325,9 +1312,9 @@ export default function App() {
       }).catch(() => {});
     } catch (e) {}
 
-    if (firebaseUser) {
-      clearUserBetsInCloud(firebaseUser.uid);
-      saveUserSettingsToCloud(firebaseUser.uid, {
+    if (activeUser) {
+      clearUserBetsInCloud(activeUser.email);
+      saveUserSettingsToCloud(activeUser.email, {
         currency,
         theme,
         initialBankroll,
@@ -1349,8 +1336,8 @@ export default function App() {
       }
       if (result.modelState) {
         setBaseModelState(result.modelState);
-        if (firebaseUser) {
-          saveUserCalibrationToCloud(firebaseUser.uid, result.modelState);
+        if (activeUser) {
+          saveUserCalibrationToCloud(activeUser.email, result.modelState);
         }
       }
       showToast(
@@ -1542,8 +1529,8 @@ export default function App() {
           setSettingsTab('notifications');
           setShowSettingsModal(true);
         }}
-        onOpenFirebase={() => setShowFirebaseModal(true)}
-        firebaseUser={firebaseUser}
+        onOpenCloud={() => setShowCloudModal(true)}
+        cloudUser={activeUser}
         theme={theme}
         onToggleTheme={toggleTheme}
         currency={currency}
@@ -1721,18 +1708,18 @@ export default function App() {
           theme={theme}
           currency={currency}
           onChangeCurrency={handleChangeCurrency}
-          userId={firebaseUser?.uid}
+          userId={activeUser?.email}
           defaultTab={settingsTab}
           onShowToast={showToast}
         />
       )}
 
-      {/* Firebase Cloud Sync & User Profile Modal */}
-      {showFirebaseModal && (
-        <FirebaseAuthModal
-          currentUser={firebaseUser}
-          onUserChanged={setFirebaseUser}
-          onClose={() => setShowFirebaseModal(false)}
+      {/* Uptash Serverless Cloud Sync & Multi-Email Account Modal */}
+      {showCloudModal && (
+        <UptashCloudModal
+          currentUser={activeUser}
+          onUserChanged={setActiveUser}
+          onClose={() => setShowCloudModal(false)}
           theme={theme}
           currency={currency}
           onChangeCurrency={handleChangeCurrency}

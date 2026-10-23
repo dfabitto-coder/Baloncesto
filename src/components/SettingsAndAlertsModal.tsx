@@ -29,7 +29,7 @@ import {
   getUserNotificationConfigFromCloud,
   NotificationScheduleConfig,
   DEFAULT_NOTIFICATION_CONFIG
-} from '../lib/firebase.ts';
+} from '../lib/uptash.ts';
 
 interface SettingsAndAlertsModalProps {
   bankroll: BankrollState | null;
@@ -330,7 +330,7 @@ export const SettingsAndAlertsModal: React.FC<SettingsAndAlertsModalProps> = ({
   };
 
   // -------------------------------------------------------------
-  // 1. Guardado en la nube (Firebase Firestore) + Guardar y Cerrar
+  // 1. Guardado en la nube (Uptash Redis) + Guardar y Cerrar
   // -------------------------------------------------------------
   const handleSaveAndCloseNotifications = async () => {
     setIsSavingNotification(true);
@@ -362,9 +362,9 @@ export const SettingsAndAlertsModal: React.FC<SettingsAndAlertsModalProps> = ({
       window.dispatchEvent(new CustomEvent('nba-notif-config-updated', { detail: configPayload }));
     } catch (e) {}
 
-    // 2. Guardar en Base de Datos de Firebase Firestore (con timeout interno de 2.5s)
+    // 2. Guardar en Base de Datos de Uptash Redis (con timeout interno de 2.5s)
     const targetUid = userId || 'usr_default';
-    const firestorePromise = saveUserNotificationConfigToCloud(targetUid, configPayload);
+    const uptashPromise = saveUserNotificationConfigToCloud(targetUid, configPayload);
 
     // 3. Sincronizar en segundo plano con el backend Express
     const backendPromise = fetch('/api/notifications/config', {
@@ -376,12 +376,12 @@ export const SettingsAndAlertsModal: React.FC<SettingsAndAlertsModalProps> = ({
     // Notificar al usuario con toast
     setNotifSavedSuccess(true);
     if (onShowToast) {
-      onShowToast(`Horarios registrados en Firebase (${notifTimes.join(', ')}). Despertador automático activo.`);
+      onShowToast(`Horarios registrados en Uptash (${notifTimes.join(', ')}). Despertador automático activo.`);
     }
 
     // Esperar un máximo de 600ms y cerrar el modal inmediatamente sin congelar jamás la interfaz
     await Promise.race([
-      Promise.allSettled([firestorePromise, backendPromise]),
+      Promise.allSettled([uptashPromise, backendPromise]),
       new Promise((res) => setTimeout(res, 600))
     ]);
 
@@ -766,7 +766,7 @@ export const SettingsAndAlertsModal: React.FC<SettingsAndAlertsModalProps> = ({
                   <ShieldCheck className="h-4 w-4 shrink-0 text-cyan-400 mt-0.5" />
                   <div>
                     <strong className="block mb-0.5">3. Filtro inteligente de cuota:</strong>
-                    Compara la hora actual de tu país con las horas que guardaste en Firebase. Si no es tu hora, se apaga en 1 segundo sin gastar peticiones de la API (protegiendo tus 500 solicitudes mensuales).
+                    Compara la hora actual de tu país con las horas que guardaste en Uptash. Si no es tu hora, se apaga en 1 segundo sin gastar peticiones de la API (protegiendo tus 500 solicitudes mensuales).
                   </div>
                 </div>
               </div>
@@ -890,7 +890,7 @@ export const SettingsAndAlertsModal: React.FC<SettingsAndAlertsModalProps> = ({
                   className="w-full sm:w-auto rounded-xl bg-emerald-500 px-6 py-2.5 text-sm font-bold text-zinc-950 hover:bg-emerald-400 shadow-lg transition flex items-center justify-center space-x-2 cursor-pointer"
                 >
                   <Check className="h-4 w-4" />
-                  <span>{isSavingNotification ? 'Registrando en Firebase...' : 'Guardar y Cerrar'}</span>
+                  <span>{isSavingNotification ? 'Registrando en Uptash...' : 'Guardar y Cerrar'}</span>
                 </button>
               </div>
             </div>

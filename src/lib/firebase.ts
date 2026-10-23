@@ -35,11 +35,51 @@ export const db = firebaseConfig.firestoreDatabaseId
   : getFirestore(app);
 export const auth = getAuth(app);
 
+// Dedicated upgrade link mandated by Firebase Integration Skill when quota limit is exceeded
+export const FIRESTORE_UPGRADE_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId || '(default)'}/data?openUpgradeDialog=true`;
+
+export function isQuotaError(error: unknown): boolean {
+  if (!error) return false;
+  const msg = error instanceof Error ? error.message : typeof error === 'object' ? JSON.stringify(error) : String(error);
+  return (
+    msg.includes('Quota limit exceeded') ||
+    msg.includes('Quota exceeded') ||
+    msg.includes('Free daily read units') ||
+    msg.includes('quota metric') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('resource-exhausted')
+  );
+}
+
+export function isFirestoreQuotaExceeded(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return sessionStorage.getItem('nba_firestore_quota_exceeded') === 'true';
+  } catch (e) {
+    return false;
+  }
+}
+
+export function markQuotaExceeded() {
+  if (typeof window !== 'undefined') {
+    try {
+      sessionStorage.setItem('nba_firestore_quota_exceeded', 'true');
+      window.dispatchEvent(new CustomEvent('firestore-quota-exceeded'));
+    } catch (e) {}
+  }
+}
+
 // Test Firestore connection on boot per Firebase skill guidelines
 async function testConnection() {
+  if (isFirestoreQuotaExceeded()) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
+    if (isQuotaError(error)) {
+      markQuotaExceeded();
+      console.warn('Firestore connection: Límite de cuota diaria alcanzado. Operando con caché local.');
+      return;
+    }
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.error('Please check your Firebase configuration.');
     }
@@ -71,6 +111,10 @@ export interface FirestoreErrorInfo {
 }
 
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
+  if (isQuotaError(error)) {
+    markQuotaExceeded();
+  }
+
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
@@ -210,6 +254,7 @@ export async function logoutFirebase(): Promise<void> {
 }
 
 async function syncUserProfile(user: AppUser, customEmail?: string) {
+  if (isFirestoreQuotaExceeded()) return;
   const path = `users/${user.uid}`;
   try {
     await setDoc(doc(db, 'users', user.uid), {
@@ -219,6 +264,10 @@ async function syncUserProfile(user: AppUser, customEmail?: string) {
       updatedAt: new Date().toISOString()
     }, { merge: true });
   } catch (error) {
+    if (isQuotaError(error)) {
+      markQuotaExceeded();
+      return;
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
@@ -237,6 +286,7 @@ export interface CloudUserSettings {
 }
 
 export async function saveUserSettingsToCloud(userId: string, settings: CloudUserSettings) {
+  if (isFirestoreQuotaExceeded()) return;
   const path = `users/${userId}/settings/current`;
   try {
     await setDoc(doc(db, 'users', userId, 'settings', 'current'), {
@@ -244,11 +294,16 @@ export async function saveUserSettingsToCloud(userId: string, settings: CloudUse
       updatedAt: new Date().toISOString()
     }, { merge: true });
   } catch (error) {
+    if (isQuotaError(error)) {
+      markQuotaExceeded();
+      return;
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
 export async function getUserSettingsFromCloud(userId: string): Promise<CloudUserSettings | null> {
+  if (isFirestoreQuotaExceeded()) return null;
   const path = `users/${userId}/settings/current`;
   try {
     const snap = await getDoc(doc(db, 'users', userId, 'settings', 'current'));
@@ -257,12 +312,18 @@ export async function getUserSettingsFromCloud(userId: string): Promise<CloudUse
     }
     return null;
   } catch (error) {
+    if (isQuotaError(error)) {
+      markQuotaExceeded();
+      console.warn('Firestore daily quota reached. Falling back to local settings.');
+      return null;
+    }
     handleFirestoreError(error, OperationType.GET, path);
     return null;
   }
 }
 
 export async function saveUserBetToCloud(userId: string, bet: BetAuditLog) {
+  if (isFirestoreQuotaExceeded()) return;
   const path = `users/${userId}/bets/${bet.id}`;
   try {
     await setDoc(doc(db, 'users', userId, 'bets', bet.id), {
@@ -271,11 +332,16 @@ export async function saveUserBetToCloud(userId: string, bet: BetAuditLog) {
       timestamp: bet.timestamp || new Date().toISOString()
     });
   } catch (error) {
+    if (isQuotaError(error)) {
+      markQuotaExceeded();
+      return;
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
 export async function getUserBetsFromCloud(userId: string): Promise<BetAuditLog[]> {
+  if (isFirestoreQuotaExceeded()) return [];
   const path = `users/${userId}/bets`;
   try {
     const snap = await getDocs(collection(db, 'users', userId, 'bets'));
@@ -285,12 +351,17 @@ export async function getUserBetsFromCloud(userId: string): Promise<BetAuditLog[
     });
     return list.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
   } catch (error) {
+    if (isQuotaError(error)) {
+      markQuotaExceeded();
+      return [];
+    }
     handleFirestoreError(error, OperationType.LIST, path);
     return [];
   }
 }
 
 export async function clearUserBetsInCloud(userId: string): Promise<void> {
+  if (isFirestoreQuotaExceeded()) return;
   const path = `users/${userId}/bets`;
   try {
     const snap = await getDocs(collection(db, 'users', userId, 'bets'));
@@ -300,11 +371,16 @@ export async function clearUserBetsInCloud(userId: string): Promise<void> {
     });
     await batch.commit();
   } catch (error) {
+    if (isQuotaError(error)) {
+      markQuotaExceeded();
+      return;
+    }
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
 export async function saveUserCalibrationToCloud(userId: string, calibration: ModelCalibrationState) {
+  if (isFirestoreQuotaExceeded()) return;
   const path = `users/${userId}/calibration/state`;
   try {
     await setDoc(doc(db, 'users', userId, 'calibration', 'state'), {
@@ -312,11 +388,16 @@ export async function saveUserCalibrationToCloud(userId: string, calibration: Mo
       lastCalibratedAt: new Date().toISOString()
     });
   } catch (error) {
+    if (isQuotaError(error)) {
+      markQuotaExceeded();
+      return;
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
 export async function getUserCalibrationFromCloud(userId: string): Promise<ModelCalibrationState | null> {
+  if (isFirestoreQuotaExceeded()) return null;
   const path = `users/${userId}/calibration/state`;
   try {
     const snap = await getDoc(doc(db, 'users', userId, 'calibration', 'state'));
@@ -325,6 +406,10 @@ export async function getUserCalibrationFromCloud(userId: string): Promise<Model
     }
     return null;
   } catch (error) {
+    if (isQuotaError(error)) {
+      markQuotaExceeded();
+      return null;
+    }
     handleFirestoreError(error, OperationType.GET, path);
     return null;
   }
@@ -357,6 +442,7 @@ export const DEFAULT_NOTIFICATION_CONFIG: NotificationScheduleConfig = {
 };
 
 export async function saveUserNotificationConfigToCloud(userId: string, config: NotificationScheduleConfig) {
+  if (isFirestoreQuotaExceeded()) return;
   const effectiveUid = auth.currentUser?.uid || userId || getStoredUserSession()?.uid || 'usr_default';
   try {
     const payload = {
@@ -380,11 +466,16 @@ export async function saveUserNotificationConfigToCloud(userId: string, config: 
       new Promise((_, reject) => setTimeout(() => reject(new Error('Cloud timeout')), 2500))
     ]);
   } catch (error) {
+    if (isQuotaError(error)) {
+      markQuotaExceeded();
+      return;
+    }
     console.warn('Firebase notification save note:', error);
   }
 }
 
 export async function getUserNotificationConfigFromCloud(userId: string): Promise<NotificationScheduleConfig | null> {
+  if (isFirestoreQuotaExceeded()) return null;
   const effectiveUid = auth.currentUser?.uid || userId || getStoredUserSession()?.uid || 'usr_default';
   try {
     const snap = await Promise.race([

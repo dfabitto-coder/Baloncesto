@@ -14,8 +14,7 @@ import {
   Flame,
   Bell
 } from 'lucide-react';
-import { User } from 'firebase/auth';
-import { AppUser } from '../lib/firebase.ts';
+import { AppUser } from '../lib/uptash.ts';
 import { BankrollState } from '../types/index.ts';
 import { Currency } from '../utils/currency.ts';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
@@ -35,8 +34,8 @@ interface HeaderProps {
   onOpenBacktest: () => void;
   onOpenSettings: () => void;
   onOpenNotifications?: () => void;
-  onOpenFirebase: () => void;
-  firebaseUser: User | AppUser | null;
+  onOpenCloud: () => void;
+  cloudUser: AppUser | null;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
   currency: Currency;
@@ -59,8 +58,8 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenBacktest,
   onOpenSettings,
   onOpenNotifications,
-  onOpenFirebase,
-  firebaseUser,
+  onOpenCloud,
+  cloudUser,
   theme,
   onToggleTheme,
   currency,
@@ -331,9 +330,9 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
 
             <button
-              onClick={onOpenFirebase}
+              onClick={onOpenCloud}
               className={`flex items-center justify-center space-x-1 rounded-lg border px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold transition shrink-0 cursor-pointer ${
-                firebaseUser
+                cloudUser
                   ? isDark
                     ? 'border-emerald-500/50 bg-emerald-950/40 text-emerald-400'
                     : 'border-emerald-500/60 bg-emerald-50 text-emerald-800'
@@ -341,13 +340,13 @@ export const Header: React.FC<HeaderProps> = ({
                   ? 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
                   : 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
               }`}
-              title={firebaseUser ? `Conectado en Firebase: ${firebaseUser.email}` : 'Sincronizar cuenta en Firebase'}
+              title={cloudUser ? `Conectado en Uptash: ${cloudUser.email}` : 'Sincronizar cuenta en Uptash Redis'}
             >
-              <Cloud className={`h-3.5 w-3.5 shrink-0 ${firebaseUser ? 'text-emerald-500' : 'text-cyan-400'}`} />
-              <span className="max-w-[75px] truncate">
-                {firebaseUser ? firebaseUser.email?.split('@')[0] : 'Nube'}
+              <Cloud className={`h-3.5 w-3.5 shrink-0 ${cloudUser ? 'text-emerald-500' : 'text-cyan-400'}`} />
+              <span className="max-w-[85px] truncate">
+                {cloudUser ? cloudUser.email?.split('@')[0] : 'Uptash'}
               </span>
-              {firebaseUser && <CheckCircle2 className="h-3 w-3 text-emerald-500 shrink-0" />}
+              {cloudUser && <CheckCircle2 className="h-3 w-3 text-emerald-500 shrink-0" />}
             </button>
           </div>
         </div>

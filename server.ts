@@ -13,9 +13,19 @@ import {
   setActiveTelegramConfig,
   sendTelegramMessage,
   runAutomatedTelegramCheck,
-  fetchCloudNotificationConfigFromFirestore,
+  fetchNotificationConfigFromUptash,
   TelegramAlertConfig
 } from './server/telegramNotificationService.ts';
+import {
+  getActiveUptashConfig,
+  saveUptashConfig,
+  pingUptash,
+  getUserDataFromUptash,
+  saveUserDataToUptash,
+  getAllUsersFromUptash,
+  saveNotificationConfigToUptash,
+  migrateAccountsToUptash
+} from './server/uptashService.ts';
 import fs from 'fs';
 
 dotenv.config();
@@ -33,8 +43,8 @@ try {
   }
 } catch (e) {}
 
-// Also sync from Firebase Firestore on boot
-fetchCloudNotificationConfigFromFirestore()
+// Also sync from Uptash Redis on boot
+fetchNotificationConfigFromUptash()
   .then((cloudCfg) => {
     if (cloudCfg && cloudCfg.times) {
       setActiveTelegramConfig(cloudCfg);
@@ -494,16 +504,117 @@ app.get('/api/notifications/config', (req, res) => {
   res.json({ success: true, config: getActiveTelegramConfig() });
 });
 
-app.post('/api/notifications/config', (req, res) => {
+app.post('/api/notifications/config', async (req, res) => {
   try {
     const updated = setActiveTelegramConfig(req.body || {});
-    // Persist to notifications-config.json for runner script access
+    // 1. Persist to notifications-config.json for runner script access
     try {
       const configPath = path.resolve(__dirname, 'notifications-config.json');
       fs.writeFileSync(configPath, JSON.stringify(updated, null, 2), 'utf-8');
     } catch (e) {}
 
+    // 2. Also save to Uptash Redis in background
+    try {
+      await saveNotificationConfigToUptash(updated);
+    } catch (e) {}
+
     res.json({ success: true, config: updated });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// -------------------------------------------------------------
+// API Routes: Uptash Serverless Redis Integration & Migration
+// -------------------------------------------------------------
+app.get('/api/uptash/status', async (req, res) => {
+  try {
+    const config = getActiveUptashConfig();
+    const hasConfig = Boolean(config.url && config.token);
+    if (!hasConfig) {
+      return res.json({
+        configured: false,
+        connected: false,
+        usersCount: 0,
+        message: 'Uptash Redis no está configurado aún.'
+      });
+    }
+
+    const ping = await pingUptash();
+    const users = await getAllUsersFromUptash();
+
+    res.json({
+      configured: true,
+      connected: ping.ok,
+      latencyMs: ping.latencyMs,
+      url: config.url.replace(/^https?:\/\//, '').split('.')[0] + '...',
+      usersCount: users.length,
+      users,
+      error: ping.error
+    });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/uptash/config', async (req, res) => {
+  try {
+    const { url, token } = req.body || {};
+    if (!url || !token) {
+      return res.status(400).json({ ok: false, error: 'Se requiere UPSTASH_REDIS_REST_URL y UPSTASH_REDIS_REST_TOKEN' });
+    }
+
+    saveUptashConfig(url, token);
+    const ping = await pingUptash();
+
+    if (!ping.ok) {
+      return res.status(400).json({ ok: false, error: `Conexión fallida: ${ping.error}` });
+    }
+
+    res.json({
+      ok: true,
+      latencyMs: ping.latencyMs,
+      message: '¡Conexión exitosa con Uptash Redis!'
+    });
+  } catch (err: any) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get('/api/uptash/users', async (req, res) => {
+  try {
+    const users = await getAllUsersFromUptash();
+    res.json({ success: true, users });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.get('/api/uptash/user/:email', async (req, res) => {
+  try {
+    const email = req.params.email;
+    const data = await getUserDataFromUptash(email);
+    res.json({ success: true, data });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/uptash/user/:email', async (req, res) => {
+  try {
+    const email = req.params.email;
+    const ok = await saveUserDataToUptash(email, req.body || {});
+    res.json({ success: ok });
+  } catch (err: any) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.post('/api/uptash/migrate', async (req, res) => {
+  try {
+    const accounts = Array.isArray(req.body?.accounts) ? req.body.accounts : [];
+    const result = await migrateAccountsToUptash(accounts);
+    res.json(result);
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });
   }

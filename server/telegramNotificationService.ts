@@ -58,57 +58,34 @@ export function setActiveTelegramConfig(config: Partial<TelegramAlertConfig>): T
 }
 
 /**
- * Fetches the latest notification schedule saved by the user in Firebase Firestore
- * via the Firestore REST API so both the backend server and GitHub Actions runner
- * always use the exact hours configured in the web app.
+ * Fetches the latest notification schedule saved by the user in Uptash Redis
+ * so both the backend server and runner always use the exact hours configured in the web app.
  */
-export async function fetchCloudNotificationConfigFromFirestore(): Promise<Partial<TelegramAlertConfig> | null> {
-  const projectId = 'gen-lang-client-0963482252';
-  const databaseId = 'ai-studio-remixbaloncesto-039c194e-c1bd-47b1-b987-9ed01e25ed94';
-  const docPaths = [
-    `users/global/notifications/config`,
-    `users/usr_default/notifications/config`
-  ];
-
-  for (const docPath of docPaths) {
-    try {
-      const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${databaseId}/documents/${docPath}`;
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 3500);
-      const res = await fetch(url, { signal: controller.signal });
-      clearTimeout(timeout);
-
-      if (!res.ok) continue;
-      const json: any = await res.json();
-      const fields = json?.fields;
-      if (!fields) continue;
-
-      const rawTimesStr = fields.times?.stringValue || '';
-      const parsedTimes = rawTimesStr
-        ? rawTimesStr.split(',').map((t: string) => t.trim()).filter(Boolean)
+export async function fetchNotificationConfigFromUptash(): Promise<Partial<TelegramAlertConfig> | null> {
+  try {
+    const { getNotificationConfigFromUptash } = await import('./uptashService.ts');
+    const cloudConfig = await getNotificationConfigFromUptash();
+    if (cloudConfig) {
+      const rawTimes = cloudConfig.times;
+      const parsedTimes = Array.isArray(rawTimes)
+        ? rawTimes
+        : typeof rawTimes === 'string'
+        ? rawTimes.split(',').map((t: string) => t.trim()).filter(Boolean)
         : undefined;
 
-      const cloudConfig: Partial<TelegramAlertConfig> = {
-        enabled: fields.enabled?.booleanValue ?? true,
-        frequency: fields.frequency?.integerValue ? Number(fields.frequency.integerValue) : (parsedTimes?.length || 3),
-        times: parsedTimes && parsedTimes.length > 0 ? parsedTimes : undefined,
-        timezone: fields.timezone?.stringValue || 'America/Bogota',
-        telegramChatId: fields.telegramChatId?.stringValue || DEFAULT_TELEGRAM_CONFIG.telegramChatId,
-        telegramBotToken: fields.telegramBotToken?.stringValue || DEFAULT_TELEGRAM_CONFIG.telegramBotToken,
-        minEdge: fields.minEdge?.doubleValue
-          ? Number(fields.minEdge.doubleValue)
-          : fields.minEdge?.integerValue
-          ? Number(fields.minEdge.integerValue)
-          : 1.5,
-        updatedAt: fields.updatedAt?.stringValue
+      return {
+        enabled: cloudConfig.enabled ?? true,
+        frequency: Number(cloudConfig.frequency) || parsedTimes?.length || 3,
+        times: parsedTimes,
+        timezone: cloudConfig.timezone || 'America/Bogota',
+        telegramChatId: cloudConfig.telegramChatId || DEFAULT_TELEGRAM_CONFIG.telegramChatId,
+        telegramBotToken: cloudConfig.telegramBotToken || DEFAULT_TELEGRAM_CONFIG.telegramBotToken,
+        minEdge: Number(cloudConfig.minEdge) || 1.5,
+        updatedAt: cloudConfig.updatedAt
       };
-
-      if (cloudConfig.times && cloudConfig.times.length > 0) {
-        return cloudConfig;
-      }
-    } catch (e) {
-      // Ignore network/timeout errors and try next path
     }
+  } catch (e) {
+    // Ignore and fallback
   }
   return null;
 }
@@ -385,8 +362,8 @@ export async function runAutomatedTelegramCheck(options?: {
 
   isRunningTelegramCheck = true;
   try {
-    if (options?.syncFromFirestore) {
-      const cloudCfg = await fetchCloudNotificationConfigFromFirestore();
+    if (options?.syncFromFirestore || (options as any)?.syncFromCloud) {
+      const cloudCfg = await fetchNotificationConfigFromUptash();
       if (cloudCfg) {
         const localUpdated = activeTelegramConfig.updatedAt ? new Date(activeTelegramConfig.updatedAt).getTime() : 0;
         const cloudUpdated = cloudCfg.updatedAt ? new Date(cloudCfg.updatedAt).getTime() : Date.now();

@@ -1,0 +1,536 @@
+import { Redis } from '@upstash/redis';
+import { BankrollState, BetAuditLog, ModelCalibrationState } from '../types/index.ts';
+import { Currency } from '../utils/currency.ts';
+
+export interface AppUser {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL?: string | null;
+  isCustomEmail?: boolean;
+}
+
+export interface CloudUserSettings {
+  currency: Currency;
+  theme: 'dark' | 'light';
+  initialBankroll: number;
+  isPaperTrading: boolean;
+  oddsApiKey?: string;
+  updatedAt: string;
+}
+
+export interface NotificationScheduleConfig {
+  enabled: boolean;
+  frequency: number; // 1 to 5
+  times: string[]; // ["10:00", "16:00", "22:00"]
+  timezone: string; // "America/Bogota"
+  telegramChatId: string;
+  telegramBotToken: string;
+  minEdge: number;
+  updatedAt?: string;
+}
+
+export const DEFAULT_NOTIFICATION_CONFIG: NotificationScheduleConfig = {
+  enabled: true,
+  frequency: 3,
+  times: ['10:00', '16:00', '22:00'],
+  timezone: 'America/Bogota',
+  telegramChatId: '5768108940',
+  telegramBotToken: '8736180052:AAGqIjWCs2stWwZK3BO__Xv3wrOUZwLsbgI',
+  minEdge: 1.5,
+  updatedAt: new Date().toISOString()
+};
+
+// Default connected Uptash database for this application
+export const DEFAULT_UPSTASH_URL = 'https://modern-doberman-236675.upstash.io';
+export const DEFAULT_UPSTASH_TOKEN = 'gQAAAAAAA5yDAAIgcDEzMTdjMDM1MjIzMTI0ZjM5OGViYzRmNjg0N2RjOWNlYw';
+
+let clientRedisInstance: Redis | null = null;
+let lastUsedUrl = '';
+let lastUsedToken = '';
+
+export function getClientRedis(): Redis {
+  let url = DEFAULT_UPSTASH_URL;
+  let token = DEFAULT_UPSTASH_TOKEN;
+
+  try {
+    const savedUrl = localStorage.getItem('nba_uptash_url');
+    const savedToken = localStorage.getItem('nba_uptash_token');
+    if (savedUrl && savedToken) {
+      url = savedUrl;
+      token = savedToken;
+    }
+  } catch (e) {}
+
+  if (clientRedisInstance && lastUsedUrl === url && lastUsedToken === token) {
+    return clientRedisInstance;
+  }
+
+  clientRedisInstance = new Redis({ url, token });
+  lastUsedUrl = url;
+  lastUsedToken = token;
+  return clientRedisInstance;
+}
+
+export function getEmailUserId(email: string): string {
+  const clean = email.trim().toLowerCase();
+  const slug = clean.replace(/[^a-zA-Z0-9]/g, '_').substring(0, 70);
+  let hash = 0;
+  for (let i = 0; i < clean.length; i++) {
+    hash = (hash << 5) - hash + clean.charCodeAt(i);
+    hash |= 0;
+  }
+  const hashHex = Math.abs(hash).toString(16);
+  return `usr_${slug}_${hashHex}`.substring(0, 100);
+}
+
+// -------------------------------------------------------------
+// Session Management (Universal Multi-Email)
+// -------------------------------------------------------------
+
+export function getStoredUserSession(): AppUser | null {
+  try {
+    const raw = localStorage.getItem('nba_user_session') || localStorage.getItem('nba_firebase_user_session');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed?.email) {
+        return {
+          uid: parsed.uid || getEmailUserId(parsed.email),
+          email: parsed.email,
+          displayName: parsed.displayName || parsed.email.split('@')[0],
+          photoURL: parsed.photoURL || null,
+          isCustomEmail: true
+        };
+      }
+    }
+  } catch (e) {
+    // ignore
+  }
+  // Default user session if none saved yet
+  return {
+    uid: getEmailUserId('d.fabitto@gmail.com'),
+    email: 'd.fabitto@gmail.com',
+    displayName: 'd.fabitto',
+    photoURL: null,
+    isCustomEmail: true
+  };
+}
+
+export function saveUserSession(user: AppUser): void {
+  try {
+    localStorage.setItem('nba_user_session', JSON.stringify(user));
+    // Also save in known accounts list
+    addKnownEmail(user.email);
+  } catch (e) {}
+}
+
+export function clearUserSession(): void {
+  try {
+    localStorage.removeItem('nba_user_session');
+    localStorage.removeItem('nba_firebase_user_session');
+  } catch (e) {}
+}
+
+export function getKnownEmails(): string[] {
+  try {
+    const raw = localStorage.getItem('nba_known_emails');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch (e) {}
+  return ['d.fabitto@gmail.com', 'jifb@live.com'];
+}
+
+export function addKnownEmail(email: string): void {
+  if (!email || !email.includes('@')) return;
+  const clean = email.trim().toLowerCase();
+  const current = getKnownEmails();
+  if (!current.includes(clean)) {
+    current.push(clean);
+    try {
+      localStorage.setItem('nba_known_emails', JSON.stringify(current));
+    } catch (e) {}
+  }
+}
+
+export async function loginWithEmail(email: string): Promise<AppUser> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    throw new Error('Por favor ingresa un correo electrónico válido');
+  }
+
+  const user: AppUser = {
+    uid: getEmailUserId(cleanEmail),
+    email: cleanEmail,
+    displayName: cleanEmail.split('@')[0],
+    photoURL: null,
+    isCustomEmail: true
+  };
+
+  saveUserSession(user);
+
+  // Sync to Uptash Redis directly (works on Vercel and Express)
+  try {
+    const redis = getClientRedis();
+    const key = `nba:user:${cleanEmail.replace(/[^a-zA-Z0-9]/g, '_')}`;
+    const existing = (await redis.get<any>(key)) || {};
+    await redis.set(key, { ...existing, email: cleanEmail, displayName: user.displayName, updatedAt: new Date().toISOString() });
+    await redis.sadd('nba:users:list', cleanEmail);
+  } catch (e) {
+    // fallback to backend route if available
+    try {
+      await fetch(`/api/uptash/user/${encodeURIComponent(cleanEmail)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanEmail, displayName: user.displayName })
+      });
+    } catch (e2) {}
+  }
+
+  return user;
+}
+
+// -------------------------------------------------------------
+// Uptash Serverless Integration Methods
+// -------------------------------------------------------------
+
+export async function getUptashStatus(): Promise<{
+  configured: boolean;
+  connected: boolean;
+  latencyMs?: number;
+  url?: string;
+  usersCount?: number;
+  users?: string[];
+  error?: string;
+}> {
+  // 1. First try direct Redis call (always works on Vercel without server!)
+  try {
+    const redis = getClientRedis();
+    const start = Date.now();
+    const pong = await redis.ping();
+    const latencyMs = Date.now() - start;
+
+    let users: string[] = [];
+    try {
+      const members = await redis.smembers('nba:users:list');
+      users = Array.isArray(members) ? members : [];
+    } catch (e) {}
+
+    return {
+      configured: true,
+      connected: pong === 'PONG' || Boolean(pong),
+      latencyMs,
+      url: 'modern-doberman-236675...',
+      usersCount: users.length,
+      users
+    };
+  } catch (directErr: any) {
+    // 2. Fallback to server route
+    try {
+      const res = await fetch('/api/uptash/status');
+      if (res.ok) {
+        const json = await res.json();
+        if (json.configured) return json;
+      }
+    } catch (e) {}
+
+    return {
+      configured: false,
+      connected: false,
+      error: directErr?.message || 'Error de conexión con Uptash Redis'
+    };
+  }
+}
+
+export async function saveUptashCredentials(url: string, token: string): Promise<{
+  ok: boolean;
+  error?: string;
+  latencyMs?: number;
+}> {
+  const cleanUrl = url.trim();
+  const cleanToken = token.trim();
+
+  try {
+    localStorage.setItem('nba_uptash_url', cleanUrl);
+    localStorage.setItem('nba_uptash_token', cleanToken);
+  } catch (e) {}
+
+  // Invalidate cached client
+  clientRedisInstance = null;
+  lastUsedUrl = '';
+  lastUsedToken = '';
+
+  // Direct test
+  try {
+    const redis = new Redis({ url: cleanUrl, token: cleanToken });
+    const start = Date.now();
+    const pong = await redis.ping();
+    const latencyMs = Date.now() - start;
+
+    // Also update server config file if backend exists
+    try {
+      await fetch('/api/uptash/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: cleanUrl, token: cleanToken })
+      });
+    } catch (e) {}
+
+    return { ok: pong === 'PONG' || Boolean(pong), latencyMs };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Error al conectar con Uptash Redis' };
+  }
+}
+
+export async function getUserDataFromCloud(email: string): Promise<{
+  settings?: CloudUserSettings;
+  calibration?: ModelCalibrationState;
+  bankroll?: BankrollState;
+  bets?: BetAuditLog[];
+} | null> {
+  const cleanEmail = email.trim().toLowerCase();
+  const key = `nba:user:${cleanEmail.replace(/[^a-zA-Z0-9]/g, '_')}`;
+
+  // 1. Direct Redis fetch (Instant on Vercel)
+  try {
+    const redis = getClientRedis();
+    const data = await redis.get<any>(key);
+    if (data) {
+      return data;
+    }
+  } catch (e) {
+    // 2. Fallback to API route
+    try {
+      const res = await fetch(`/api/uptash/user/${encodeURIComponent(cleanEmail)}`);
+      if (res.ok) {
+        const json = await res.json();
+        if (json.success && json.data) {
+          return json.data;
+        }
+      }
+    } catch (e2) {}
+  }
+
+  // 3. Local fallback per email
+  try {
+    const raw = localStorage.getItem(`nba_email_data_${cleanEmail}`);
+    if (raw) return JSON.parse(raw);
+  } catch (e) {}
+
+  return null;
+}
+
+export async function saveUserDataToCloud(
+  email: string,
+  data: {
+    settings?: CloudUserSettings;
+    calibration?: ModelCalibrationState;
+    bankroll?: BankrollState;
+    bets?: BetAuditLog[];
+  }
+): Promise<void> {
+  const cleanEmail = email.trim().toLowerCase();
+  const key = `nba:user:${cleanEmail.replace(/[^a-zA-Z0-9]/g, '_')}`;
+
+  // Save to local storage per email first for instant response
+  try {
+    const current = localStorage.getItem(`nba_email_data_${cleanEmail}`);
+    const merged = current ? { ...JSON.parse(current), ...data } : data;
+    localStorage.setItem(`nba_email_data_${cleanEmail}`, JSON.stringify(merged));
+  } catch (e) {}
+
+  // 1. Direct Redis save (works on Vercel & Express)
+  try {
+    const redis = getClientRedis();
+    const existing = (await redis.get<any>(key)) || { email: cleanEmail };
+    const merged = {
+      ...existing,
+      ...data,
+      email: cleanEmail,
+      updatedAt: new Date().toISOString()
+    };
+    await redis.set(key, merged);
+    await redis.sadd('nba:users:list', cleanEmail);
+    return;
+  } catch (e) {
+    // 2. Fallback to API route
+    try {
+      await fetch(`/api/uptash/user/${encodeURIComponent(cleanEmail)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+      });
+    } catch (e2) {}
+  }
+}
+
+// -------------------------------------------------------------
+// Individual Sync Utilities (replacements for Firestore methods)
+// -------------------------------------------------------------
+
+export async function saveUserSettingsToCloud(email: string, settings: CloudUserSettings): Promise<void> {
+  await saveUserDataToCloud(email, { settings });
+}
+
+export async function getUserSettingsFromCloud(email: string): Promise<CloudUserSettings | null> {
+  const data = await getUserDataFromCloud(email);
+  return data?.settings || null;
+}
+
+export async function saveUserCalibrationToCloud(email: string, calibration: ModelCalibrationState): Promise<void> {
+  await saveUserDataToCloud(email, { calibration });
+}
+
+export async function getUserCalibrationFromCloud(email: string): Promise<ModelCalibrationState | null> {
+  const data = await getUserDataFromCloud(email);
+  return data?.calibration || null;
+}
+
+export async function saveUserBetToCloud(email: string, bet: BetAuditLog): Promise<void> {
+  const data = (await getUserDataFromCloud(email)) || {};
+  const currentBets = data.bets || [];
+  const updatedBets = [bet, ...currentBets.filter((b) => b.id !== bet.id)].slice(0, 100);
+  await saveUserDataToCloud(email, { bets: updatedBets });
+}
+
+export async function getUserBetsFromCloud(email: string): Promise<BetAuditLog[]> {
+  const data = await getUserDataFromCloud(email);
+  return data?.bets || [];
+}
+
+export async function clearUserBetsInCloud(email: string): Promise<void> {
+  await saveUserDataToCloud(email, { bets: [] });
+}
+
+// -------------------------------------------------------------
+// Telegram Notification Config via Uptash
+// -------------------------------------------------------------
+
+export async function saveUserNotificationConfigToCloud(
+  _userId: string,
+  config: NotificationScheduleConfig
+): Promise<void> {
+  try {
+    // 1. Save local
+    localStorage.setItem('nba_notif_enabled', String(config.enabled));
+    localStorage.setItem('nba_notif_frequency', String(config.frequency));
+    localStorage.setItem('nba_notif_times', JSON.stringify(config.times));
+    localStorage.setItem('nba_notif_timezone', config.timezone);
+    localStorage.setItem('nba_telegram_chat_id', config.telegramChatId);
+    localStorage.setItem('nba_telegram_bot_token', config.telegramBotToken);
+
+    // 2. Save directly to Uptash Redis (works on Vercel!)
+    try {
+      const redis = getClientRedis();
+      await redis.set('nba:config:notifications', {
+        ...config,
+        updatedAt: new Date().toISOString()
+      });
+    } catch (e) {}
+
+    // 3. Save to server if Express backend is running
+    await fetch('/api/notifications/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(config)
+    }).catch(() => {});
+  } catch (e) {
+    console.warn('[Uptash] Error saving notification config:', e);
+  }
+}
+
+export async function getUserNotificationConfigFromCloud(_userId?: string): Promise<NotificationScheduleConfig | null> {
+  // 1. Direct from Uptash Redis
+  try {
+    const redis = getClientRedis();
+    const data = await redis.get<any>('nba:config:notifications');
+    if (data && data.times) {
+      return data;
+    }
+  } catch (e) {}
+
+  // 2. From server route
+  try {
+    const res = await fetch('/api/notifications/config');
+    if (res.ok) {
+      const json = await res.json();
+      if (json.success && json.config) {
+        return json.config;
+      }
+    }
+  } catch (e) {}
+
+  return null;
+}
+
+// -------------------------------------------------------------
+// Multi-Account Migration to Uptash
+// -------------------------------------------------------------
+
+export async function migrateLocalAndFirebaseDataToUptash(currentEmail: string): Promise<{
+  success: boolean;
+  migratedCount: number;
+  emails: string[];
+  error?: string;
+}> {
+  const emails = getKnownEmails();
+  if (!emails.includes(currentEmail)) emails.push(currentEmail);
+
+  let count = 0;
+  const migratedEmails: string[] = [];
+  const redis = getClientRedis();
+
+  for (const email of emails) {
+    const cleanEmail = email.trim().toLowerCase();
+    const key = `nba:user:${cleanEmail.replace(/[^a-zA-Z0-9]/g, '_')}`;
+
+    // Gather any local data
+    let localData: any = {};
+    try {
+      const raw = localStorage.getItem(`nba_email_data_${cleanEmail}`);
+      if (raw) localData = JSON.parse(raw);
+    } catch (e) {}
+
+    let bets: BetAuditLog[] = localData.bets || [];
+    if (cleanEmail === currentEmail) {
+      try {
+        const rawBets = localStorage.getItem('baloncesto_paper_bets');
+        if (rawBets && (!bets || bets.length === 0)) {
+          bets = JSON.parse(rawBets);
+        }
+      } catch (e) {}
+    }
+
+    const payload = {
+      email: cleanEmail,
+      displayName: cleanEmail.split('@')[0],
+      settings: localData.settings || {
+        currency: (localStorage.getItem('baloncesto_currency') as Currency) || 'USD',
+        theme: (localStorage.getItem('baloncesto_theme') as 'dark' | 'light') || 'dark',
+        initialBankroll: 1000,
+        isPaperTrading: false,
+        updatedAt: new Date().toISOString()
+      },
+      calibration: localData.calibration || null,
+      bankroll: localData.bankroll || null,
+      bets: bets,
+      updatedAt: new Date().toISOString()
+    };
+
+    try {
+      await redis.set(key, payload);
+      await redis.sadd('nba:users:list', cleanEmail);
+      count++;
+      migratedEmails.push(cleanEmail);
+    } catch (err: any) {
+      console.warn('[Uptash] Error migrating email:', cleanEmail, err);
+    }
+  }
+
+  return {
+    success: count > 0,
+    migratedCount: count,
+    emails: migratedEmails
+  };
+}
