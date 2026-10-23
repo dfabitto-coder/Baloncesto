@@ -1,4 +1,6 @@
 {
+  "installCommand": "npm install --legacy-peer-deps",
+  "buildCommand": "npm run build",
   "rewrites": [
     {
       "source": "/((?!api/|manifest\\.json|manifest\\.webmanifest|sw\\.js|workbox-.*\\.js|.*\\.png|.*\\.svg|.*\\.ico).*)",
