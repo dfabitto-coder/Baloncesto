@@ -26,10 +26,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: 'npm'
 
       - name: Instalar dependencias
-        run: npm ci || npm install
+        run: npm install --legacy-peer-deps
 
       - name: Ejecutar Filtro Inteligente y Enviar Picks a Telegram
         env:
@@ -40,8 +39,8 @@ jobs:
         run: |
           if [ "${{ github.event.inputs.force }}" = "true" ]; then
             echo "⚡ Modo manual: forzando verificación inmediata..."
-            npx tsx scripts/nbaAlertsRunner.ts --force
+            npx --yes tsx scripts/nbaAlertsRunner.ts --force
           else
             echo "🔍 Modo automático: evaluando filtro inteligente de cuota..."
-            npx tsx scripts/nbaAlertsRunner.ts
+            npx --yes tsx scripts/nbaAlertsRunner.ts
           fi

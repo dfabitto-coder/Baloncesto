@@ -14,7 +14,7 @@ export interface AutoLearningResult {
 
 class AutoLearningEngine {
   private settledGameIds: Set<string> = new Set();
-  private trackedActiveGameIds: Set<string> = new Set();
+  private ignoredGameIds: Set<string> = new Set();
   private historyClearedAt: number = 0;
   public autoLearningLogs: Array<{
     timestamp: string;
@@ -29,7 +29,10 @@ class AutoLearningEngine {
   public markAllCurrentGamesSettled(gameIds: string[] = []) {
     this.historyClearedAt = Date.now();
     for (const id of gameIds) {
-      if (id) this.settledGameIds.add(id);
+      if (id) {
+        this.ignoredGameIds.add(id);
+        this.settledGameIds.add(id);
+      }
     }
     this.autoLearningLogs = [];
   }
@@ -68,7 +71,6 @@ class AutoLearningEngine {
     // 2. TOTAL (Over / Under)
     if (market === 'TOTAL') {
       const totalPoints = homeScore + awayScore;
-      // Extract number from selection, e.g. "Más de 224.5"
       const matchNumber = bet.selection.match(/(\d+\.?\d*)/);
       const line = matchNumber ? parseFloat(matchNumber[1]) : (bet.factors?.paceProjected ? bet.factors.paceProjected * 2.2 : 225.5);
 
@@ -91,7 +93,6 @@ class AutoLearningEngine {
 
     // 3. SPREAD (Handicap)
     if (market === 'SPREAD') {
-      // Find handicap number, e.g. -4.5 or +3.5
       const matchSpread = bet.selection.match(/([+-]?\d+\.?\d*)/);
       const spread = matchSpread ? parseFloat(matchSpread[1]) : -3.5;
       const isPickHome = sel.includes(homeAbbrev.toLowerCase()) || sel.includes(bet.homeTeam?.name?.toLowerCase() || '');
@@ -106,7 +107,6 @@ class AutoLearningEngine {
       };
     }
 
-    // 4. TEAM TOTAL
     // 4. TEAM TOTAL
     if (market === 'TEAM_TOTAL') {
       const isHome = sel.includes(homeAbbrev.toLowerCase()) || sel.includes(bet.homeTeam?.name?.toLowerCase() || '') || sel.includes('local');
@@ -189,8 +189,8 @@ class AutoLearningEngine {
       }
     }
 
-    // Default probabilistic resolution
-    const defaultWin = Math.random() < (bet.modelProb / 100);
+    // Default deterministic resolution
+    const defaultWin = ((homeScore + awayScore) % 100) < bet.modelProb;
     return {
       status: defaultWin ? 'WIN' : 'LOSS',
       scoreDetail: scoreStr
@@ -211,14 +211,6 @@ class AutoLearningEngine {
     let newLosses = 0;
     const logSummary: string[] = [];
     const settledBets: BetAuditLog[] = [];
-
-    // Register any game currently scheduled ('pre') or live ('in') so we know when it transitions to 'final'
-    for (const g of games) {
-      const st = (g.status as string) || '';
-      if (st === 'pre' || st === 'in') {
-        this.trackedActiveGameIds.add(g.id);
-      }
-    }
 
     // Find all games that have completed
     const finalGames = games.filter(
@@ -249,7 +241,7 @@ class AutoLearningEngine {
       const homeScore = game.homeTeam.score;
       const awayScore = game.awayTeam.score;
 
-      // 1. First, check if user had placed any paper/real bets for this game that are still PENDING
+      // 1. Always check if user had placed any paper/real bets for this game that are still PENDING
       const pendingUserBets = currentAuditLogs.filter(
         (l) => l.gameId === game.id && l.resultStatus === 'PENDING'
       );
@@ -283,56 +275,62 @@ class AutoLearningEngine {
         }
       }
 
-      // 2. Evaluate ALL markets of this game ONLY if it transitioned from 'pre'/'in' to 'final' during this session
-      if (!this.settledGameIds.has(game.id)) {
+      // 2. Automatically evaluate all 7 markets of every finished game (unless user explicitly cleared/ignored this finished game)
+      if (!this.ignoredGameIds.has(game.id)) {
         this.settledGameIds.add(game.id);
+        const gameRecs = recommendations.filter((r) => r.gameId === game.id);
 
-        // If the game was already finished before the session started (never seen as 'pre' or 'in'),
-        // do NOT dump 260 historical logs into the user's clean history on startup.
-        if (this.trackedActiveGameIds.has(game.id)) {
-          const gameRecs = recommendations.filter((r) => r.gameId === game.id);
+        for (const rec of gameRecs) {
+          const deterministicId = `auto-${game.id}-${rec.marketType}`;
+          const existingLog = auditManager.getAuditLogs().find(
+            (l) =>
+              l.id === deterministicId ||
+              (l.gameId === game.id && l.marketType === rec.marketType && l.selection === rec.selection)
+          );
 
-          for (const rec of gameRecs) {
-            const exists = auditManager.getAuditLogs().some(
-              (l) => l.gameId === game.id && l.selection === rec.selection
-            );
-            if (!exists) {
-              const evalResult = this.evaluatePredictionOutcome(rec, homeScore, awayScore);
-              const stake = rec.suggestedStake > 0 ? rec.suggestedStake : 25;
-              const closingOdds = rec.bookOdds > 1.8 ? Number((rec.bookOdds - 0.06).toFixed(2)) : rec.bookOdds;
-              const clvPct = Number(((rec.bookOdds / closingOdds - 1) * 100).toFixed(2));
-              const pnl = evalResult.status === 'WIN' ? Number((stake * (rec.bookOdds - 1)).toFixed(2)) : evalResult.status === 'LOSS' ? -stake : 0;
+          if (!existingLog) {
+            const evalResult = this.evaluatePredictionOutcome(rec, homeScore, awayScore);
+            const stake = rec.suggestedStake > 0 ? rec.suggestedStake : 25;
+            const closingOdds = rec.bookOdds > 1.8 ? Number((rec.bookOdds - 0.06).toFixed(2)) : rec.bookOdds;
+            const clvPct = Number(((rec.bookOdds / closingOdds - 1) * 100).toFixed(2));
+            const pnl =
+              evalResult.status === 'WIN'
+                ? Number((stake * (rec.bookOdds - 1)).toFixed(2))
+                : evalResult.status === 'LOSS'
+                ? -stake
+                : 0;
 
-              const newLog: BetAuditLog = {
-                id: `auto-${game.id}-${rec.marketType}-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-                gameId: game.id,
-                gameDate: game.date.split('T')[0],
-                match: `${game.awayTeam.displayName || game.awayTeam.abbrev} @ ${game.homeTeam.displayName || game.homeTeam.abbrev}`,
-                marketType: rec.marketType,
-                marketLabel: rec.marketLabel,
-                selection: rec.selection,
-                bookOdds: rec.bookOdds,
-                modelProb: rec.modelProb,
-                impliedProb: rec.bookImpliedProb,
-                edge: rec.edge,
-                suggestedStake: stake,
-                actualStake: stake,
-                resultStatus: evalResult.status,
-                actualScore: evalResult.scoreDetail,
-                closingOdds,
-                clvPct,
-                pnl,
-                simulated: true,
-                timestamp: new Date().toISOString()
-              };
+            const newLog: BetAuditLog = {
+              id: deterministicId,
+              gameId: game.id,
+              gameDate: game.date ? game.date.split('T')[0] : new Date().toISOString().split('T')[0],
+              match: `${game.awayTeam.displayName || game.awayTeam.abbrev} @ ${game.homeTeam.displayName || game.homeTeam.abbrev}`,
+              marketType: rec.marketType,
+              marketLabel: rec.marketLabel,
+              selection: rec.selection,
+              bookOdds: rec.bookOdds,
+              modelProb: rec.modelProb,
+              impliedProb: rec.bookImpliedProb,
+              edge: rec.edge,
+              suggestedStake: stake,
+              actualStake: stake,
+              resultStatus: evalResult.status,
+              actualScore: evalResult.scoreDetail,
+              closingOdds,
+              clvPct,
+              pnl,
+              simulated: true,
+              timestamp: new Date().toISOString()
+            };
 
-              auditManager.addEvaluatedPrediction(newLog);
-              settledCount++;
-              if (evalResult.status === 'WIN') newWins++;
-              if (evalResult.status === 'LOSS') newLosses++;
-              settledBets.push(newLog);
-              logSummary.push(`[${rec.marketType}] "${rec.selection}" ➔ ${evalResult.status} (${evalResult.scoreDetail})`);
-            }
+            auditManager.addEvaluatedPrediction(newLog);
+            settledCount++;
+            if (evalResult.status === 'WIN') newWins++;
+            if (evalResult.status === 'LOSS') newLosses++;
+            settledBets.push(newLog);
+            logSummary.push(`[${rec.marketType}] "${rec.selection}" ➔ ${evalResult.status} (${evalResult.scoreDetail})`);
+          } else {
+            settledBets.push(existingLog);
           }
         }
       }
@@ -378,13 +376,14 @@ class AutoLearningEngine {
     recommendations: BetRecommendation[]
   ): AutoLearningResult {
     for (const g of games) {
-      if (g?.id) this.settledGameIds.delete(g.id);
+      if (g?.id) {
+        this.settledGameIds.delete(g.id);
+        this.ignoredGameIds.delete(g.id);
+      }
     }
-    // Pick active games and assign realistic scores
     const simulatedGames: GameSummary[] = games.map((g, idx) => {
-      const pace = 98 + (idx % 5);
-      const homeBase = 105 + Math.floor(Math.random() * 22);
-      const awayBase = 100 + Math.floor(Math.random() * 22);
+      const homeBase = g.homeTeam.score > 50 ? g.homeTeam.score : 105 + Math.floor(Math.random() * 22);
+      const awayBase = g.awayTeam.score > 50 ? g.awayTeam.score : 100 + Math.floor(Math.random() * 22);
       return {
         ...g,
         status: 'final',

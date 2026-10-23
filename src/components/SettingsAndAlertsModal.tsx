@@ -346,17 +346,23 @@ export const SettingsAndAlertsModal: React.FC<SettingsAndAlertsModalProps> = ({
       updatedAt: new Date().toISOString()
     };
 
-    // 1. Inmediato y síncrono: Guardar en LocalStorage
+    // 1. Inmediato y síncrono: Guardar en LocalStorage y limpiar slots previos para permitir disparo inmediato en la nueva hora
     try {
+      const prevTimes = localStorage.getItem('nba_notif_times');
+      const nextTimes = JSON.stringify(notifTimes);
+      if (prevTimes !== nextTimes) {
+        localStorage.removeItem('nba_dispatched_slots');
+      }
       localStorage.setItem('nba_notif_enabled', String(notifEnabled));
       localStorage.setItem('nba_notif_frequency', String(notifFrequency));
-      localStorage.setItem('nba_notif_times', JSON.stringify(notifTimes));
+      localStorage.setItem('nba_notif_times', nextTimes);
       localStorage.setItem('nba_notif_timezone', notifTimezone);
       localStorage.setItem('nba_telegram_chat_id', telegramChatId.trim());
       localStorage.setItem('nba_telegram_bot_token', telegramBotToken.trim());
+      window.dispatchEvent(new CustomEvent('nba-notif-config-updated', { detail: configPayload }));
     } catch (e) {}
 
-    // 2. Guardar en Base de Datos de Firebase Firestore (con timeout interno de 2s)
+    // 2. Guardar en Base de Datos de Firebase Firestore (con timeout interno de 2.5s)
     const targetUid = userId || 'usr_default';
     const firestorePromise = saveUserNotificationConfigToCloud(targetUid, configPayload);
 
@@ -370,7 +376,7 @@ export const SettingsAndAlertsModal: React.FC<SettingsAndAlertsModalProps> = ({
     // Notificar al usuario con toast
     setNotifSavedSuccess(true);
     if (onShowToast) {
-      onShowToast(`Horarios registrados en Firebase (${notifTimes.join(', ')}). Despertador en la nube listo.`);
+      onShowToast(`Horarios registrados en Firebase (${notifTimes.join(', ')}). Despertador automático activo.`);
     }
 
     // Esperar un máximo de 600ms y cerrar el modal inmediatamente sin congelar jamás la interfaz
@@ -583,10 +589,10 @@ export const SettingsAndAlertsModal: React.FC<SettingsAndAlertsModalProps> = ({
                   <div>
                     <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center space-x-1.5">
                       <Bell className="h-4 w-4" />
-                      <span>Despertador en la Nube (GitHub Actions)</span>
+                      <span>Despertador Automático & Nube (GitHub Actions)</span>
                     </h3>
                     <p className={`text-xs mt-1 leading-relaxed ${isDark ? 'text-zinc-300' : 'text-slate-600'}`}>
-                      Se ejecuta gratis en los servidores de GitHub cada hora en punto. Analiza partidos que aún no comienzan y te envía a Telegram únicamente los picks en <strong>🟢 APOSTAR</strong>.
+                      Se ejecuta automáticamente en tus horas programadas (tanto en la app/servidor como en GitHub Actions). Analiza los partidos y te envía a Telegram los picks en <strong>🟢 APOSTAR</strong>.
                     </p>
                   </div>
                   <button
@@ -645,7 +651,7 @@ export const SettingsAndAlertsModal: React.FC<SettingsAndAlertsModalProps> = ({
                       <span>Horas exactas programadas:</span>
                     </label>
                     <span className={`text-[10px] ${isDark ? 'text-zinc-400' : 'text-slate-500'}`}>
-                      Formato 24h (HH:00)
+                      Formato 24h (HH:MM)
                     </span>
                   </div>
 
@@ -657,7 +663,6 @@ export const SettingsAndAlertsModal: React.FC<SettingsAndAlertsModalProps> = ({
                         </span>
                         <input
                           type="time"
-                          step="3600"
                           value={notifTimes[index] || '10:00'}
                           onChange={(e) => handleTimeChange(index, e.target.value)}
                           className={`rounded-lg border px-2.5 py-1.5 text-xs font-mono font-bold focus:outline-none focus:border-emerald-500 ${

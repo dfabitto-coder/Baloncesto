@@ -307,8 +307,12 @@ export async function fetchOverviewHybrid(
   }
 
   // Client-side execution for Vercel static hosting / offline PWA
-  const { data: scoreboard, source, cached } = await espnClient.getScoreboard(undefined, forceRefresh);
-  const injuriesMap = await espnClient.getInjuries();
+  const [scoreboardResult, injuriesMap, recentFinishedEvents] = await Promise.all([
+    espnClient.getScoreboard(undefined, forceRefresh),
+    espnClient.getInjuries(),
+    espnClient.getRecentFinishedEvents()
+  ]);
+  const { data: scoreboard, source, cached } = scoreboardResult;
 
   const allInjuries: any[] = [];
   for (const [teamAbbrev, injs] of Object.entries(injuriesMap)) {
@@ -330,22 +334,14 @@ export async function fetchOverviewHybrid(
 
   const allRecommendations: BetRecommendation[] = [];
   const gamesList: any[] = [];
+  const seenEventIds = new Set<string>();
 
-  for (const event of events) {
+  const buildGameSummary = (event: any, matchInjuries: any[]) => {
     const comp = event.competitions?.[0];
     const homeComp = comp?.competitors?.find((c: any) => c.homeAway === 'home');
     const awayComp = comp?.competitors?.find((c: any) => c.homeAway === 'away');
-
     const homeAbbrev = homeComp?.team?.abbreviation || 'NBA';
     const awayAbbrev = awayComp?.team?.abbreviation || 'NBA';
-
-    const matchInjuries = allInjuries.filter(
-      (i) => i.team === homeAbbrev || i.team === awayAbbrev
-    );
-
-    const recs = generateAllMarketRecommendations(event, matchInjuries, currentBankrollAmount);
-    allRecommendations.push(...recs);
-
     const rawState = event.status?.type?.state || 'pre';
     const normalizedStatus =
       rawState === 'in'
@@ -354,7 +350,7 @@ export async function fetchOverviewHybrid(
         ? 'final'
         : 'pre';
 
-    gamesList.push({
+    return {
       id: event.id,
       date: event.date,
       time: event.status?.type?.detail || event.status?.type?.description || 'Hoy',
@@ -392,13 +388,49 @@ export async function fetchOverviewHybrid(
         provider: comp?.odds?.[0]?.provider?.name || 'ESPN Consensus'
       },
       injuries: matchInjuries
-    });
+    };
+  };
+
+  for (const event of events) {
+    if (event?.id) seenEventIds.add(event.id);
+    const comp = event.competitions?.[0];
+    const homeComp = comp?.competitors?.find((c: any) => c.homeAway === 'home');
+    const awayComp = comp?.competitors?.find((c: any) => c.homeAway === 'away');
+
+    const homeAbbrev = homeComp?.team?.abbreviation || 'NBA';
+    const awayAbbrev = awayComp?.team?.abbreviation || 'NBA';
+
+    const matchInjuries = allInjuries.filter(
+      (i) => i.team === homeAbbrev || i.team === awayAbbrev
+    );
+
+    const recs = generateAllMarketRecommendations(event, matchInjuries, currentBankrollAmount);
+    allRecommendations.push(...recs);
+    gamesList.push(buildGameSummary(event, matchInjuries));
   }
 
   gamesList.sort((a, b) => {
     const order = (s: string) => (s === 'in' ? 0 : s === 'pre' ? 1 : 2);
     return order(a.status) - order(b.status);
   });
+
+  const settlementGames = [...gamesList];
+  const settlementRecs = [...allRecommendations];
+  for (const finEv of recentFinishedEvents || []) {
+    if (!finEv?.id || seenEventIds.has(finEv.id)) continue;
+    seenEventIds.add(finEv.id);
+    const comp = finEv.competitions?.[0];
+    const homeComp = comp?.competitors?.find((c: any) => c.homeAway === 'home');
+    const awayComp = comp?.competitors?.find((c: any) => c.homeAway === 'away');
+    const homeAbbrev = homeComp?.team?.abbreviation || 'NBA';
+    const awayAbbrev = awayComp?.team?.abbreviation || 'NBA';
+    const matchInjuries = allInjuries.filter(
+      (i) => i.team === homeAbbrev || i.team === awayAbbrev
+    );
+    const recs = generateAllMarketRecommendations(finEv, matchInjuries, currentBankrollAmount);
+    settlementRecs.push(...recs);
+    settlementGames.push(buildGameSummary(finEv, matchInjuries));
+  }
 
   // Respect cleared history for previously finished games while allowing newly finished games to be evaluated
   try {
@@ -413,7 +445,8 @@ export async function fetchOverviewHybrid(
     }
   } catch (e) {}
 
-  const learningResult = autoLearningEngine.processFinishedGames(gamesList, allRecommendations);
+  const learningResult = autoLearningEngine.processFinishedGames(settlementGames, settlementRecs);
+  const currentLogs = auditManager.getAuditLogs();
 
   return {
     success: true,
@@ -427,7 +460,8 @@ export async function fetchOverviewHybrid(
     marketPerformance: auditManager.getMarketPerformance(),
     clvSummary: auditManager.getClvSummary(),
     learningResult,
-    logs: auditManager.getAuditLogs()
+    auditLogs: currentLogs,
+    logs: currentLogs
   };
 }
 
@@ -486,4 +520,5 @@ export async function evaluateAllBoardHybrid(
   };
 }
 
-export { optimizeCorrelatedParlay, runBacktestSimulation, auditManager };
+export { optimizeCorrelatedParlay, runBacktestSimulation, auditManager, autoLearningEngine };
+

@@ -13,6 +13,7 @@ import {
   setActiveTelegramConfig,
   sendTelegramMessage,
   runAutomatedTelegramCheck,
+  fetchCloudNotificationConfigFromFirestore,
   TelegramAlertConfig
 } from './server/telegramNotificationService.ts';
 import fs from 'fs';
@@ -21,6 +22,25 @@ dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+// Load persisted notification config on startup if available
+try {
+  const configPath = path.resolve(__dirname, 'notifications-config.json');
+  if (fs.existsSync(configPath)) {
+    const raw = fs.readFileSync(configPath, 'utf-8');
+    const parsed = JSON.parse(raw);
+    setActiveTelegramConfig(parsed);
+  }
+} catch (e) {}
+
+// Also sync from Firebase Firestore on boot
+fetchCloudNotificationConfigFromFirestore()
+  .then((cloudCfg) => {
+    if (cloudCfg && cloudCfg.times) {
+      setActiveTelegramConfig(cloudCfg);
+    }
+  })
+  .catch(() => {});
 
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -37,6 +57,58 @@ let alertSettings = {
   emailAlert: ''
 };
 
+function mapEventToGameSummary(event: any, matchInjuries: any[]) {
+  const comp = event.competitions?.[0];
+  const homeComp = comp?.competitors?.find((c: any) => c.homeAway === 'home');
+  const awayComp = comp?.competitors?.find((c: any) => c.homeAway === 'away');
+  const homeAbbrev = homeComp?.team?.abbreviation || 'NBA';
+  const awayAbbrev = awayComp?.team?.abbreviation || 'NBA';
+
+  const rawState = event.status?.type?.state || 'pre';
+  const normalizedStatus =
+    rawState === 'in'
+      ? 'in'
+      : rawState === 'post' || rawState === 'final' || event.status?.type?.completed
+      ? 'final'
+      : 'pre';
+
+  return {
+    id: event.id,
+    date: event.date,
+    time: event.status?.type?.detail || event.status?.type?.description || 'Hoy',
+    venue: comp?.venue?.fullName || 'NBA Arena',
+    status: normalizedStatus,
+    statusDetail: event.status?.type?.detail || event.status?.type?.shortDetail || 'Programado',
+    period: event.status?.period,
+    clock: event.status?.displayClock,
+    homeTeam: {
+      id: homeComp?.team?.id || '1',
+      name: homeComp?.team?.name || homeAbbrev,
+      displayName: homeComp?.team?.displayName || homeAbbrev,
+      abbrev: homeAbbrev,
+      score: homeComp?.score ? Number(homeComp.score) : 0,
+      record: homeComp?.records?.[0]?.summary || '0-0',
+      logo: homeComp?.team?.logo || `https://a.espncdn.com/i/teamlogos/nba/500/${homeAbbrev.toLowerCase()}.png`
+    },
+    awayTeam: {
+      id: awayComp?.team?.id || '2',
+      name: awayComp?.team?.name || awayAbbrev,
+      displayName: awayComp?.team?.displayName || awayAbbrev,
+      abbrev: awayAbbrev,
+      score: awayComp?.score ? Number(awayComp.score) : 0,
+      record: awayComp?.records?.[0]?.summary || '0-0',
+      logo: awayComp?.team?.logo || `https://a.espncdn.com/i/teamlogos/nba/500/${awayAbbrev.toLowerCase()}.png`
+    },
+    oddsConsensus: {
+      details: comp?.odds?.[0]?.details || `${homeAbbrev} -3.5`,
+      overUnder: comp?.odds?.[0]?.overUnder || 226.5,
+      spread: comp?.odds?.[0]?.spread || -3.5,
+      provider: comp?.odds?.[0]?.provider?.name || 'ESPN Consensus'
+    },
+    injuries: matchInjuries
+  };
+}
+
 // API Route: Main NBA Overview (Scoreboard + Odds + All Market Recommendations)
 app.get('/api/nba/overview', async (req, res) => {
   try {
@@ -46,8 +118,12 @@ app.get('/api/nba/overview', async (req, res) => {
     if (queryOddsKey !== undefined) {
       espnClient.setOddsApiKey(queryOddsKey);
     }
-    const { data: scoreboard, source, cached } = await espnClient.getScoreboard(dateParam, forceRefresh);
-    const injuriesMap = await espnClient.getInjuries();
+    const [scoreboardResult, injuriesMap, recentFinishedEvents] = await Promise.all([
+      espnClient.getScoreboard(dateParam, forceRefresh),
+      espnClient.getInjuries(),
+      espnClient.getRecentFinishedEvents()
+    ]);
+    const { data: scoreboard, source, cached } = scoreboardResult;
 
     // Flatten injuries into list
     const allInjuries: any[] = [];
@@ -70,10 +146,12 @@ app.get('/api/nba/overview', async (req, res) => {
     const bankroll = auditManager.getBankroll();
     const queryBankroll = Number(req.query.bankroll);
     const activeBankroll = !isNaN(queryBankroll) && queryBankroll > 0 ? queryBankroll : bankroll.currentBankroll;
-    let allRecommendations: any[] = [];
+    const allRecommendations: any[] = [];
     const gamesList: any[] = [];
+    const seenEventIds = new Set<string>();
 
     for (const event of events) {
+      if (event?.id) seenEventIds.add(event.id);
       const comp = event.competitions?.[0];
       const homeComp = comp?.competitors?.find((c: any) => c.homeAway === 'home');
       const awayComp = comp?.competitors?.find((c: any) => c.homeAway === 'away');
@@ -88,50 +166,7 @@ app.get('/api/nba/overview', async (req, res) => {
       // Generate all market bets (Moneyline, Spreads, Totals, Team Totals, Halves, Player Props, Team Props)
       const recs = generateAllMarketRecommendations(event, matchInjuries, activeBankroll);
       allRecommendations.push(...recs);
-
-      const rawState = event.status?.type?.state || 'pre';
-      const normalizedStatus =
-        rawState === 'in'
-          ? 'in'
-          : rawState === 'post' || rawState === 'final' || event.status?.type?.completed
-          ? 'final'
-          : 'pre';
-
-      gamesList.push({
-        id: event.id,
-        date: event.date,
-        time: event.status?.type?.detail || event.status?.type?.description || 'Hoy',
-        venue: comp?.venue?.fullName || 'NBA Arena',
-        status: normalizedStatus,
-        statusDetail: event.status?.type?.detail || event.status?.type?.shortDetail || 'Programado',
-        period: event.status?.period,
-        clock: event.status?.displayClock,
-        homeTeam: {
-          id: homeComp?.team?.id || '1',
-          name: homeComp?.team?.name || homeAbbrev,
-          displayName: homeComp?.team?.displayName || homeAbbrev,
-          abbrev: homeAbbrev,
-          score: homeComp?.score ? Number(homeComp.score) : 0,
-          record: homeComp?.records?.[0]?.summary || '0-0',
-          logo: homeComp?.team?.logo || `https://a.espncdn.com/i/teamlogos/nba/500/${homeAbbrev.toLowerCase()}.png`
-        },
-        awayTeam: {
-          id: awayComp?.team?.id || '2',
-          name: awayComp?.team?.name || awayAbbrev,
-          displayName: awayComp?.team?.displayName || awayAbbrev,
-          abbrev: awayAbbrev,
-          score: awayComp?.score ? Number(awayComp.score) : 0,
-          record: awayComp?.records?.[0]?.summary || '0-0',
-          logo: awayComp?.team?.logo || `https://a.espncdn.com/i/teamlogos/nba/500/${awayAbbrev.toLowerCase()}.png`
-        },
-        oddsConsensus: {
-          details: comp?.odds?.[0]?.details || `${homeAbbrev} -3.5`,
-          overUnder: comp?.odds?.[0]?.overUnder || 226.5,
-          spread: comp?.odds?.[0]?.spread || -3.5,
-          provider: comp?.odds?.[0]?.provider?.name || 'ESPN Consensus'
-        },
-        injuries: matchInjuries
-      });
+      gamesList.push(mapEventToGameSummary(event, matchInjuries));
     }
 
     // Sort gamesList so LIVE ('in') games are always shown first
@@ -140,9 +175,28 @@ app.get('/api/nba/overview', async (req, res) => {
       return order(a.status) - order(b.status);
     });
 
+    // Include any recently finished games (e.g. from last night / after midnight ET rollover) for automatic settlement
+    const settlementGames = [...gamesList];
+    const settlementRecs = [...allRecommendations];
+    for (const finEv of recentFinishedEvents || []) {
+      if (!finEv?.id || seenEventIds.has(finEv.id)) continue;
+      seenEventIds.add(finEv.id);
+      const comp = finEv.competitions?.[0];
+      const homeComp = comp?.competitors?.find((c: any) => c.homeAway === 'home');
+      const awayComp = comp?.competitors?.find((c: any) => c.homeAway === 'away');
+      const homeAbbrev = homeComp?.team?.abbreviation || 'NBA';
+      const awayAbbrev = awayComp?.team?.abbreviation || 'NBA';
+      const matchInjuries = allInjuries.filter(
+        (i) => i.team === homeAbbrev || i.team === awayAbbrev
+      );
+      const recs = generateAllMarketRecommendations(finEv, matchInjuries, activeBankroll);
+      settlementRecs.push(...recs);
+      settlementGames.push(mapEventToGameSummary(finEv, matchInjuries));
+    }
+
     // 1. Automatic Learning & Settlement: Check if any matches have completed
     // Evaluates outcomes (WIN / LOSS), settles bets, and recalibrates Platt scaling weights
-    const learningResult = autoLearningEngine.processFinishedGames(gamesList, allRecommendations);
+    const learningResult = autoLearningEngine.processFinishedGames(settlementGames, settlementRecs);
 
     const modelState = calibrationEngine.getState();
     const marketPerformance = auditManager.getMarketPerformance();
@@ -169,11 +223,15 @@ app.get('/api/nba/overview', async (req, res) => {
   }
 });
 
-// Background Worker (Every 5 Minutes): Polls API, detects finished games, evaluates predictions with boolean/math logic, computes CLV, and updates Historial, Bankroll & Top Mercados
+// Background Worker (Every 2 Minutes): Polls API, detects finished games, evaluates predictions with boolean/math logic, computes CLV, and updates Historial, Bankroll & Top Mercados
 async function runBackgroundVerificationWorker() {
   try {
-    const { data: scoreboard } = await espnClient.getScoreboard(undefined, true);
-    const injuriesMap = await espnClient.getInjuries();
+    const [scoreboardResult, injuriesMap, recentFinishedEvents] = await Promise.all([
+      espnClient.getScoreboard(undefined, true),
+      espnClient.getInjuries(),
+      espnClient.getRecentFinishedEvents()
+    ]);
+    const { data: scoreboard } = scoreboardResult;
     const allInjuries: any[] = [];
     for (const [teamAbbrev, injs] of Object.entries(injuriesMap)) {
       for (const inj of injs) {
@@ -181,14 +239,17 @@ async function runBackgroundVerificationWorker() {
       }
     }
 
-    const events = scoreboard.events || [];
+    const events = [...(scoreboard.events || []), ...(recentFinishedEvents || [])];
     if (events.length === 0) return;
 
     const bankroll = auditManager.getBankroll();
     const allRecommendations: any[] = [];
     const gamesList: any[] = [];
+    const seenIds = new Set<string>();
 
     for (const event of events) {
+      if (!event?.id || seenIds.has(event.id)) continue;
+      seenIds.add(event.id);
       const comp = event.competitions?.[0];
       const homeComp = comp?.competitors?.find((c: any) => c.homeAway === 'home');
       const awayComp = comp?.competitors?.find((c: any) => c.homeAway === 'away');
@@ -201,50 +262,7 @@ async function runBackgroundVerificationWorker() {
 
       const recs = generateAllMarketRecommendations(event, matchInjuries, bankroll.currentBankroll);
       allRecommendations.push(...recs);
-
-      const rawState = event.status?.type?.state || 'pre';
-      const normalizedStatus =
-        rawState === 'in'
-          ? 'in'
-          : rawState === 'post' || rawState === 'final' || event.status?.type?.completed
-          ? 'final'
-          : 'pre';
-
-      gamesList.push({
-        id: event.id,
-        date: event.date,
-        time: event.status?.type?.detail || 'Hoy',
-        venue: comp?.venue?.fullName || 'NBA Arena',
-        status: normalizedStatus,
-        statusDetail: event.status?.type?.detail || 'Programado',
-        period: event.status?.period,
-        clock: event.status?.displayClock,
-        homeTeam: {
-          id: homeComp?.team?.id || '1',
-          name: homeComp?.team?.name || homeAbbrev,
-          displayName: homeComp?.team?.displayName || homeAbbrev,
-          abbrev: homeAbbrev,
-          score: homeComp?.score ? Number(homeComp.score) : 0,
-          record: homeComp?.records?.[0]?.summary || '0-0',
-          logo: homeComp?.team?.logo || `https://a.espncdn.com/i/teamlogos/nba/500/${homeAbbrev.toLowerCase()}.png`
-        },
-        awayTeam: {
-          id: awayComp?.team?.id || '2',
-          name: awayComp?.team?.name || awayAbbrev,
-          displayName: awayComp?.team?.displayName || awayAbbrev,
-          abbrev: awayAbbrev,
-          score: awayComp?.score ? Number(awayComp.score) : 0,
-          record: awayComp?.records?.[0]?.summary || '0-0',
-          logo: awayComp?.team?.logo || `https://a.espncdn.com/i/teamlogos/nba/500/${awayAbbrev.toLowerCase()}.png`
-        },
-        oddsConsensus: {
-          details: comp?.odds?.[0]?.details || `${homeAbbrev} -3.5`,
-          overUnder: comp?.odds?.[0]?.overUnder || 226.5,
-          spread: comp?.odds?.[0]?.spread || -3.5,
-          provider: comp?.odds?.[0]?.provider?.name || 'ESPN Consensus'
-        },
-        injuries: matchInjuries
-      });
+      gamesList.push(mapEventToGameSummary(event, matchInjuries));
     }
 
     autoLearningEngine.processFinishedGames(gamesList, allRecommendations);
@@ -253,8 +271,21 @@ async function runBackgroundVerificationWorker() {
   }
 }
 
-const FIVE_MINUTES_MS = 5 * 60 * 1000;
-setInterval(runBackgroundVerificationWorker, FIVE_MINUTES_MS);
+const TWO_MINUTES_MS = 2 * 60 * 1000;
+setInterval(runBackgroundVerificationWorker, TWO_MINUTES_MS);
+
+// Background Scheduler (Every 30 Seconds): Checks if current time in user's timezone matches any scheduled notification hour and dispatches 🟢 APOSTAR picks to Telegram automatically
+let telegramTickCount = 0;
+setInterval(async () => {
+  try {
+    telegramTickCount++;
+    // Sync from Firestore every 4 ticks (2 minutes) in case config was updated externally
+    const shouldSyncCloud = telegramTickCount % 4 === 0;
+    await runAutomatedTelegramCheck({ force: false, syncFromFirestore: shouldSyncCloud });
+  } catch (err) {
+    // silent
+  }
+}, 30 * 1000);
 
 // API Route: Pure Quantitative Factor Breakdown (Enhanced with Idea 1, 2, 3)
 app.post('/api/model/factors', (req, res) => {

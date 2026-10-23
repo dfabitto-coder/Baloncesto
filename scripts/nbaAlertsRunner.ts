@@ -7,7 +7,8 @@ import {
   sendTelegramMessage,
   DEFAULT_TELEGRAM_CONFIG,
   TelegramAlertConfig,
-  setActiveTelegramConfig
+  setActiveTelegramConfig,
+  fetchCloudNotificationConfigFromFirestore
 } from '../server/telegramNotificationService.ts';
 import { espnClient } from '../server/espnClient.ts';
 
@@ -24,7 +25,7 @@ async function main() {
   console.log(`⏰ Ejecución: ${new Date().toISOString()}`);
   console.log('----------------------------------------------------');
 
-  // Load config from file if present
+  // 1. Load config from local fallback file if present
   let fileConfig: Partial<TelegramAlertConfig> = {};
   const configPath = path.resolve(__dirname, '../notifications-config.json');
   try {
@@ -36,7 +37,18 @@ async function main() {
     // ignore
   }
 
-  // Parse environment variables
+  // 2. Load latest user-saved schedule directly from Firebase Firestore
+  let cloudConfig: Partial<TelegramAlertConfig> | null = null;
+  try {
+    cloudConfig = await fetchCloudNotificationConfigFromFirestore();
+    if (cloudConfig && cloudConfig.times) {
+      console.log(`☁️ Horarios sincronizados desde Firebase Firestore: ${cloudConfig.times.join(', ')} (${cloudConfig.timezone || 'America/Bogota'})`);
+    }
+  } catch (e) {
+    // fallback to fileConfig / env
+  }
+
+  // 3. Parse environment variables (cloudConfig from Firebase takes priority over static repo file)
   const envTimes = process.env.NOTIFICATION_TIMES
     ? process.env.NOTIFICATION_TIMES.split(',').map((t) => t.trim())
     : undefined;
@@ -44,12 +56,38 @@ async function main() {
   const mergedConfig: TelegramAlertConfig = {
     ...DEFAULT_TELEGRAM_CONFIG,
     ...fileConfig,
-    telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || fileConfig.telegramBotToken || DEFAULT_TELEGRAM_CONFIG.telegramBotToken,
-    telegramChatId: process.env.TELEGRAM_CHAT_ID || fileConfig.telegramChatId || DEFAULT_TELEGRAM_CONFIG.telegramChatId,
-    times: envTimes || fileConfig.times || DEFAULT_TELEGRAM_CONFIG.times,
-    timezone: process.env.NOTIFICATION_TIMEZONE || fileConfig.timezone || DEFAULT_TELEGRAM_CONFIG.timezone,
-    minEdge: Number(process.env.NOTIFICATION_MIN_EDGE) || fileConfig.minEdge || DEFAULT_TELEGRAM_CONFIG.minEdge,
-    enabled: fileConfig.enabled !== undefined ? fileConfig.enabled : true
+    ...(cloudConfig || {}),
+    telegramBotToken:
+      cloudConfig?.telegramBotToken ||
+      process.env.TELEGRAM_BOT_TOKEN ||
+      fileConfig.telegramBotToken ||
+      DEFAULT_TELEGRAM_CONFIG.telegramBotToken,
+    telegramChatId:
+      cloudConfig?.telegramChatId ||
+      process.env.TELEGRAM_CHAT_ID ||
+      fileConfig.telegramChatId ||
+      DEFAULT_TELEGRAM_CONFIG.telegramChatId,
+    times:
+      cloudConfig?.times ||
+      envTimes ||
+      fileConfig.times ||
+      DEFAULT_TELEGRAM_CONFIG.times,
+    timezone:
+      cloudConfig?.timezone ||
+      process.env.NOTIFICATION_TIMEZONE ||
+      fileConfig.timezone ||
+      DEFAULT_TELEGRAM_CONFIG.timezone,
+    minEdge:
+      cloudConfig?.minEdge ||
+      Number(process.env.NOTIFICATION_MIN_EDGE) ||
+      fileConfig.minEdge ||
+      DEFAULT_TELEGRAM_CONFIG.minEdge,
+    enabled:
+      cloudConfig?.enabled !== undefined
+        ? cloudConfig.enabled
+        : fileConfig.enabled !== undefined
+        ? fileConfig.enabled
+        : true
   };
 
   if (process.env.ODDS_API_KEY) {

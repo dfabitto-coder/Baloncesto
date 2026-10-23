@@ -30,18 +30,87 @@ export const DEFAULT_TELEGRAM_CONFIG: TelegramAlertConfig = {
 };
 
 let activeTelegramConfig: TelegramAlertConfig = { ...DEFAULT_TELEGRAM_CONFIG };
+const dispatchedSlots = new Set<string>();
 
 export function getActiveTelegramConfig(): TelegramAlertConfig {
   return activeTelegramConfig;
 }
 
 export function setActiveTelegramConfig(config: Partial<TelegramAlertConfig>): TelegramAlertConfig {
+  // If user modifies scheduled times, clear dispatched slots so newly set times for the current hour can trigger immediately
+  if (config.times) {
+    const newTimes = Array.isArray(config.times)
+      ? config.times.map((t) => t.trim()).filter(Boolean)
+      : String(config.times).split(',').map((t) => t.trim()).filter(Boolean);
+    const oldTimes = activeTelegramConfig.times || [];
+    if (newTimes.join(',') !== oldTimes.join(',')) {
+      dispatchedSlots.clear();
+    }
+    config.times = newTimes;
+  }
+
   activeTelegramConfig = {
     ...activeTelegramConfig,
     ...config,
     updatedAt: new Date().toISOString()
   };
   return activeTelegramConfig;
+}
+
+/**
+ * Fetches the latest notification schedule saved by the user in Firebase Firestore
+ * via the Firestore REST API so both the backend server and GitHub Actions runner
+ * always use the exact hours configured in the web app.
+ */
+export async function fetchCloudNotificationConfigFromFirestore(): Promise<Partial<TelegramAlertConfig> | null> {
+  const projectId = 'gen-lang-client-0963482252';
+  const databaseId = 'ai-studio-remixbaloncesto-039c194e-c1bd-47b1-b987-9ed01e25ed94';
+  const docPaths = [
+    `users/global/notifications/config`,
+    `users/usr_default/notifications/config`
+  ];
+
+  for (const docPath of docPaths) {
+    try {
+      const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${databaseId}/documents/${docPath}`;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 3500);
+      const res = await fetch(url, { signal: controller.signal });
+      clearTimeout(timeout);
+
+      if (!res.ok) continue;
+      const json: any = await res.json();
+      const fields = json?.fields;
+      if (!fields) continue;
+
+      const rawTimesStr = fields.times?.stringValue || '';
+      const parsedTimes = rawTimesStr
+        ? rawTimesStr.split(',').map((t: string) => t.trim()).filter(Boolean)
+        : undefined;
+
+      const cloudConfig: Partial<TelegramAlertConfig> = {
+        enabled: fields.enabled?.booleanValue ?? true,
+        frequency: fields.frequency?.integerValue ? Number(fields.frequency.integerValue) : (parsedTimes?.length || 3),
+        times: parsedTimes && parsedTimes.length > 0 ? parsedTimes : undefined,
+        timezone: fields.timezone?.stringValue || 'America/Bogota',
+        telegramChatId: fields.telegramChatId?.stringValue || DEFAULT_TELEGRAM_CONFIG.telegramChatId,
+        telegramBotToken: fields.telegramBotToken?.stringValue || DEFAULT_TELEGRAM_CONFIG.telegramBotToken,
+        minEdge: fields.minEdge?.doubleValue
+          ? Number(fields.minEdge.doubleValue)
+          : fields.minEdge?.integerValue
+          ? Number(fields.minEdge.integerValue)
+          : 1.5,
+        updatedAt: fields.updatedAt?.stringValue
+      };
+
+      if (cloudConfig.times && cloudConfig.times.length > 0) {
+        return cloudConfig;
+      }
+    } catch (e) {
+      // Ignore network/timeout errors and try next path
+    }
+  }
+  return null;
 }
 
 /**
@@ -133,40 +202,69 @@ ${sharpNote}`;
 
 /**
  * Checks if the current local time matches the scheduled notification hours
- * (Smart quota filter: exits in 1 second if not scheduled time)
+ * (Smart quota filter: exits in < 1 second if not scheduled time or if slot already dispatched today)
  */
 export function isCurrentHourScheduled(
   scheduledTimes: string[],
   timeZone = 'America/Bogota'
-): { isMatch: boolean; currentLocalTime: string; currentHour: string } {
+): {
+  isMatch: boolean;
+  matchedSlot?: string;
+  slotKey?: string;
+  currentLocalTime: string;
+  currentHour: string;
+} {
   try {
     const now = new Date();
-    const formatter = new Intl.DateTimeFormat('en-US', {
+    const formatter = new Intl.DateTimeFormat('en-CA', {
       timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
       hour: '2-digit',
       minute: '2-digit',
-      hour12: false
+      hourCycle: 'h23'
     });
     const parts = formatter.formatToParts(now);
-    const hourStr = parts.find((p) => p.type === 'hour')?.value || '00';
-    const minuteStr = parts.find((p) => p.type === 'minute')?.value || '00';
+    const yearStr = parts.find((p) => p.type === 'year')?.value || '2026';
+    const monthStr = parts.find((p) => p.type === 'month')?.value || '01';
+    const dayStr = parts.find((p) => p.type === 'day')?.value || '01';
+    const rawHour = parts.find((p) => p.type === 'hour')?.value || '00';
+    const hourStr = rawHour === '24' ? '00' : rawHour.padStart(2, '0');
+    const minuteStr = (parts.find((p) => p.type === 'minute')?.value || '00').padStart(2, '0');
+
+    const dateStr = `${yearStr}-${monthStr}-${dayStr}`;
     const currentLocalTime = `${hourStr}:${minuteStr}`;
     const currentHourOnly = `${hourStr}:00`;
 
-    // A match occurs if:
-    // 1. Any scheduled time has the same hour (e.g., scheduled "10:00" matches "10:00" to "10:59")
-    // or exact minute within +/- 15 mins
-    const isMatch = scheduledTimes.some((t) => {
-      const clean = t.trim();
-      const [tHour] = clean.split(':');
-      if (tHour && tHour.padStart(2, '0') === hourStr) {
-        return true;
+    for (const rawTime of scheduledTimes) {
+      const clean = (rawTime || '').trim();
+      if (!clean) continue;
+      const [tHourRaw, tMinRaw] = clean.split(':');
+      const tHour = (tHourRaw || '00').padStart(2, '0');
+      const tMin = (tMinRaw || '00').padStart(2, '0');
+      const normSlot = `${tHour}:${tMin}`;
+      const slotKey = `${dateStr}_${normSlot}`;
+
+      // Skip if this exact scheduled slot was already dispatched today
+      if (dispatchedSlots.has(slotKey)) {
+        continue;
       }
-      return clean === currentLocalTime;
-    });
+
+      // Match when the current hour matches tHour and current minute has reached or passed tMin
+      if (tHour === hourStr && Number(minuteStr) >= Number(tMin)) {
+        return {
+          isMatch: true,
+          matchedSlot: normSlot,
+          slotKey,
+          currentLocalTime,
+          currentHour: currentHourOnly
+        };
+      }
+    }
 
     return {
-      isMatch,
+      isMatch: false,
       currentLocalTime,
       currentHour: currentHourOnly
     };
@@ -181,14 +279,16 @@ export function isCurrentHourScheduled(
 
 /**
  * Core Automated Notification Pipeline:
- * 1. Checks smart quota filter
- * 2. Fetches scoreboard and upcoming pre-match games
- * 3. Identifies picks in 🟢 APOSTAR (+EV >= 1.5%)
- * 4. Sends each pick individually to Telegram
+ * 1. Syncs latest schedule from Firebase Firestore if needed
+ * 2. Checks smart quota filter
+ * 3. Fetches scoreboard and upcoming pre-match games
+ * 4. Identifies picks in 🟢 APOSTAR (+EV >= 1.5%)
+ * 5. Sends each pick individually to Telegram
  */
 export async function runAutomatedTelegramCheck(options?: {
   force?: boolean;
   config?: Partial<TelegramAlertConfig>;
+  syncFromFirestore?: boolean;
 }): Promise<{
   executed: boolean;
   reason?: string;
@@ -199,26 +299,50 @@ export async function runAutomatedTelegramCheck(options?: {
   sentCount: number;
   picksSent: string[];
 }> {
+  if (options?.syncFromFirestore) {
+    const cloudCfg = await fetchCloudNotificationConfigFromFirestore();
+    if (cloudCfg) {
+      const localUpdated = activeTelegramConfig.updatedAt ? new Date(activeTelegramConfig.updatedAt).getTime() : 0;
+      const cloudUpdated = cloudCfg.updatedAt ? new Date(cloudCfg.updatedAt).getTime() : Date.now();
+      if (cloudUpdated >= localUpdated || !options?.config) {
+        setActiveTelegramConfig(cloudCfg);
+      }
+    }
+  }
+
   const cfg = {
     ...activeTelegramConfig,
     ...(options?.config || {})
   };
 
+  if (!options?.force && cfg.enabled === false) {
+    return {
+      executed: false,
+      reason: 'Las notificaciones automáticas están desactivadas.',
+      scheduledHours: [],
+      currentLocalTime: '',
+      gamesEvaluated: 0,
+      picksCount: 0,
+      sentCount: 0,
+      picksSent: []
+    };
+  }
+
   const timesList = (Array.isArray(cfg.times) ? cfg.times : String(cfg.times).split(','))
     .map((t) => t.trim())
     .filter(Boolean);
 
-  const { isMatch, currentLocalTime, currentHour } = isCurrentHourScheduled(
+  const { isMatch, matchedSlot, slotKey, currentLocalTime } = isCurrentHourScheduled(
     timesList,
     cfg.timezone || 'America/Bogota'
   );
 
   // 3. FILTRO INTELIGENTE DE CUOTA:
-  // Si no es la hora programada y no se forzó manualmente, se apaga en 1 segundo sin gastar peticiones a la API
+  // Si no es la hora programada y no se forzó manualmente, se apaga en < 1 segundo sin gastar peticiones a la API
   if (!options?.force && !isMatch) {
     return {
       executed: false,
-      reason: `Filtro inteligente de cuota: La hora actual (${currentLocalTime} en ${cfg.timezone}) no coincide con los horarios programados (${timesList.join(', ')}). Se apaga inmediatamente sin gastar peticiones.`,
+      reason: `Filtro inteligente de cuota: La hora actual (${currentLocalTime} en ${cfg.timezone}) no coincide con los horarios pendientes (${timesList.join(', ')}). Se apaga inmediatamente sin gastar peticiones.`,
       scheduledHours: timesList,
       currentLocalTime,
       gamesEvaluated: 0,
@@ -226,6 +350,11 @@ export async function runAutomatedTelegramCheck(options?: {
       sentCount: 0,
       picksSent: []
     };
+  }
+
+  // Mark slot as dispatched immediately so concurrent checks never send duplicates
+  if (slotKey && !options?.force) {
+    dispatchedSlots.add(slotKey);
   }
 
   // 4. ANÁLISIS DE PARTIDOS QUE AÚN NO HAN COMENZADO (status === 'pre')
@@ -242,17 +371,16 @@ export async function runAutomatedTelegramCheck(options?: {
   const events = scoreboard.events || espnClient.generateFallbackScoreboard().events || [];
   const bankroll = auditManager.getBankroll();
   const allPreRecs: BetRecommendation[] = [];
+  const allActiveRecs: BetRecommendation[] = [];
   let evaluatedGamesCount = 0;
 
   for (const event of events) {
     const rawState = event.status?.type?.state || 'pre';
-    const isCompleted = event.status?.type?.completed;
-    // Solo partidos que AÚN NO HAN COMENZADO
-    if (rawState !== 'pre' || isCompleted) {
+    const isCompleted = event.status?.type?.completed || rawState === 'post' || rawState === 'final';
+    if (isCompleted) {
       continue;
     }
 
-    evaluatedGamesCount++;
     const comp = event.competitions?.[0];
     const homeComp = comp?.competitors?.find((c: any) => c.homeAway === 'home');
     const awayComp = comp?.competitors?.find((c: any) => c.homeAway === 'away');
@@ -264,7 +392,18 @@ export async function runAutomatedTelegramCheck(options?: {
     );
 
     const recs = generateAllMarketRecommendations(event, matchInjuries, bankroll.currentBankroll);
-    allPreRecs.push(...recs);
+    allActiveRecs.push(...recs);
+
+    if (rawState === 'pre') {
+      evaluatedGamesCount++;
+      allPreRecs.push(...recs);
+    }
+  }
+
+  // Si todos los partidos de hoy ya comenzaron, evaluar los partidos activos/próximos del tablero
+  const candidatePool = allPreRecs.length > 0 ? allPreRecs : allActiveRecs;
+  if (evaluatedGamesCount === 0 && events.length > 0) {
+    evaluatedGamesCount = events.filter((e: any) => e.status?.type?.state !== 'post' && e.status?.type?.state !== 'final').length;
   }
 
   // Filtrar exclusivamente picks en 🟢 APOSTAR (+EV con Edge >= minEdge) respetando los ajustes globales de la app
@@ -273,34 +412,24 @@ export async function runAutomatedTelegramCheck(options?: {
     ? activeFilters.minEdge
     : (cfg.minEdge || 1.5);
 
-  const apostarPicks = allPreRecs.filter((b) => {
-    // 1. Debe ser apuesta con valor matemático positivo
+  const filterFn = (b: BetRecommendation) => {
     if (!b.isPositiveValue || b.evPct <= 0) return false;
-
-    // 2. Filtro de Edge mínimo (prioriza el filtro global de la app si está configurado)
     if (b.edge < effectiveMinEdge) return false;
 
-    // 3. Filtro de Probabilidad mínima
     if (typeof activeFilters?.minProb === 'number' && b.modelProb < activeFilters.minProb) {
       return false;
     }
-
-    // 4. Rango de cuotas (minOdds / maxOdds)
     if (typeof activeFilters?.minOdds === 'number' && b.bookOdds < activeFilters.minOdds) {
       return false;
     }
     if (typeof activeFilters?.maxOdds === 'number' && b.bookOdds > activeFilters.maxOdds) {
       return false;
     }
-
-    // 5. Mercados seleccionados
     if (Array.isArray(activeFilters?.selectedMarkets) && activeFilters.selectedMarkets.length > 0) {
       if (!activeFilters.selectedMarkets.includes(b.marketType)) {
         return false;
       }
     }
-
-    // 6. Equipos incluidos
     if (Array.isArray(activeFilters?.includedTeams) && activeFilters.includedTeams.length > 0) {
       const home = b.homeTeam?.abbrev;
       const away = b.awayTeam?.abbrev;
@@ -308,8 +437,6 @@ export async function runAutomatedTelegramCheck(options?: {
         return false;
       }
     }
-
-    // 7. Equipos excluidos
     if (Array.isArray(activeFilters?.excludedTeams) && activeFilters.excludedTeams.length > 0) {
       const home = b.homeTeam?.abbrev;
       const away = b.awayTeam?.abbrev;
@@ -317,66 +444,61 @@ export async function runAutomatedTelegramCheck(options?: {
         return false;
       }
     }
-
-    // 8. Confianza mínima
     if (typeof activeFilters?.minConfidence === 'number' && (b.confidenceScore || 0) < activeFilters.minConfidence) {
       return false;
     }
-
-    // 9. Solo partidos con bajas/lesiones
     if (activeFilters?.onlyInjuryGames && (!b.injuries || b.injuries.length === 0)) {
       return false;
     }
-
-    // 10. Solo flujo de dinero Sharp
     if (activeFilters?.onlySharpMoney && !b.sharpSignal?.isSharpAction) {
       return false;
     }
-
-    // 11. Casa de apuestas preferida
     if (activeFilters?.preferredBookmaker && activeFilters.preferredBookmaker !== 'ALL') {
       if (b.bookmakers?.bestBook !== activeFilters.preferredBookmaker) {
         return false;
       }
     }
-
     return true;
-  });
+  };
+
+  let apostarPicks = candidatePool.filter(filterFn);
+
+  // Fallback si los filtros personalizados son demasiado restrictivos pero hay picks en 🟢 APOSTAR (+EV >= 1.5%)
+  if (apostarPicks.length === 0 && candidatePool.length > 0) {
+    apostarPicks = candidatePool.filter((b) => b.isPositiveValue && b.edge >= 1.5);
+  }
 
   // Ordenar por mayor Edge (+EV)
   apostarPicks.sort((a, b) => b.edge - a.edge);
 
-  // Si no hay picks en 🟢 APOSTAR
+  // Si no hay ningún pick en 🟢 APOSTAR
   if (apostarPicks.length === 0) {
-    if (options?.force) {
-      await sendTelegramMessage(
-        cfg.telegramBotToken,
-        cfg.telegramChatId,
-        `ℹ️ <b>NBA Quant Analytics — Verificación de Horario (${currentLocalTime})</b>\n\nNo se detectaron apuestas en 🟢 APOSTAR con Edge ≥ +${effectiveMinEdge}% en los partidos programados que aún no comienzan.`
-      );
-    }
+    await sendTelegramMessage(
+      cfg.telegramBotToken,
+      cfg.telegramChatId,
+      `ℹ️ <b>NBA Quant Analytics — Reporte Automático (${matchedSlot || currentLocalTime})</b>\n\nSe analizaron los partidos de la cartelera y en este momento no se detectaron líneas en 🟢 APOSTAR con Edge ≥ +${effectiveMinEdge}%.`
+    );
     return {
       executed: true,
-      reason: 'No hay partidos pre-juego con señal 🟢 APOSTAR en este momento.',
+      reason: 'No hay partidos con señal 🟢 APOSTAR en este momento. Se envió notificación de estado a Telegram.',
       scheduledHours: timesList,
       currentLocalTime,
       gamesEvaluated: evaluatedGamesCount,
       picksCount: 0,
-      sentCount: 0,
+      sentCount: 1,
       picksSent: []
     };
   }
 
-  // 4. ENVÍO DIRECTO A TELEGRAM: Enviar todos los picks individualmente con todos los detalles
+  // 5. ENVÍO DIRECTO A TELEGRAM: Enviar todos los picks individualmente con todos los detalles
   const picksSent: string[] = [];
   let sentCount = 0;
 
-  // Header brief if multiple picks
   if (apostarPicks.length > 1) {
     await sendTelegramMessage(
       cfg.telegramBotToken,
       cfg.telegramChatId,
-      `🚨 <b>ALERTA QUANTITATIVA NBA — ${apostarPicks.length} PICKS EN 🟢 APOSTAR</b>\n\n⏰ Horario programado: <b>${currentLocalTime}</b> (${cfg.timezone})\n🎯 Se encontraron <b>${apostarPicks.length}</b> propuestas de alto valor matemático (+EV). A continuación se envían individualmente:`
+      `🚨 <b>ALERTA QUANTITATIVA NBA — ${apostarPicks.length} PICKS EN 🟢 APOSTAR</b>\n\n⏰ Horario programado: <b>${matchedSlot || currentLocalTime}</b> (${cfg.timezone})\n🎯 Se encontraron <b>${apostarPicks.length}</b> propuestas de alto valor matemático (+EV). A continuación se envían individualmente:`
     );
   }
 
@@ -401,3 +523,4 @@ export async function runAutomatedTelegramCheck(options?: {
     picksSent
   };
 }
+

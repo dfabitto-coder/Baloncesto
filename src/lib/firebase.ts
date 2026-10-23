@@ -358,7 +358,6 @@ export const DEFAULT_NOTIFICATION_CONFIG: NotificationScheduleConfig = {
 
 export async function saveUserNotificationConfigToCloud(userId: string, config: NotificationScheduleConfig) {
   const effectiveUid = auth.currentUser?.uid || userId || getStoredUserSession()?.uid || 'usr_default';
-  const path = `users/${effectiveUid}/notifications/config`;
   try {
     const payload = {
       ...config,
@@ -366,10 +365,19 @@ export async function saveUserNotificationConfigToCloud(userId: string, config: 
       times: Array.isArray(config.times) ? config.times.join(',') : String(config.times),
       updatedAt: new Date().toISOString()
     };
-    // Safe timeout of 2000ms so cloud operations never block the user UI
-    await Promise.race([
+    const writeOps: Promise<any>[] = [
       setDoc(doc(db, 'users', effectiveUid, 'notifications', 'config'), payload, { merge: true }),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('Cloud timeout')), 2000))
+      setDoc(doc(db, 'users', 'global', 'notifications', 'config'), { ...payload, userId: 'global' }, { merge: true })
+    ];
+    if (effectiveUid !== 'usr_default') {
+      writeOps.push(
+        setDoc(doc(db, 'users', 'usr_default', 'notifications', 'config'), { ...payload, userId: 'usr_default' }, { merge: true })
+      );
+    }
+    // Safe timeout of 2500ms so cloud operations never block the user UI
+    await Promise.race([
+      Promise.allSettled(writeOps),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Cloud timeout')), 2500))
     ]);
   } catch (error) {
     console.warn('Firebase notification save note:', error);
@@ -378,14 +386,23 @@ export async function saveUserNotificationConfigToCloud(userId: string, config: 
 
 export async function getUserNotificationConfigFromCloud(userId: string): Promise<NotificationScheduleConfig | null> {
   const effectiveUid = auth.currentUser?.uid || userId || getStoredUserSession()?.uid || 'usr_default';
-  const path = `users/${effectiveUid}/notifications/config`;
   try {
     const snap = await Promise.race([
       getDoc(doc(db, 'users', effectiveUid, 'notifications', 'config')),
       new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000))
     ]);
-    if (snap && snap.exists()) {
-      const data = snap.data();
+    let targetSnap = snap && snap.exists() ? snap : null;
+    if (!targetSnap) {
+      const globalSnap = await Promise.race([
+        getDoc(doc(db, 'users', 'global', 'notifications', 'config')),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500))
+      ]);
+      if (globalSnap && globalSnap.exists()) {
+        targetSnap = globalSnap;
+      }
+    }
+    if (targetSnap && targetSnap.exists()) {
+      const data = targetSnap.data();
       const rawTimes = data.times;
       const parsedTimes = Array.isArray(rawTimes)
         ? rawTimes
@@ -410,4 +427,5 @@ export async function getUserNotificationConfigFromCloud(userId: string): Promis
     return null;
   }
 }
+
 

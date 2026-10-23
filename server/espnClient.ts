@@ -344,22 +344,55 @@ class EspnDataService {
     }
   }
 
-  private getUsEasternDateString(): string {
+  private recentFinishedCache: { events: any[]; timestamp: number } | null = null;
+
+  private getUsEasternDateString(offsetDays = 0): string {
     try {
+      const target = new Date(Date.now() + offsetDays * 86400000);
       const formatter = new Intl.DateTimeFormat('en-CA', {
         timeZone: 'America/New_York',
         year: 'numeric',
         month: '2-digit',
         day: '2-digit'
       });
-      return formatter.format(new Date()).replace(/-/g, '');
+      return formatter.format(target).replace(/-/g, '');
     } catch (e) {
-      const today = new Date();
-      const yyyy = today.getFullYear();
-      const mm = String(today.getMonth() + 1).padStart(2, '0');
-      const dd = String(today.getDate()).padStart(2, '0');
+      const target = new Date(Date.now() + offsetDays * 86400000);
+      const yyyy = target.getFullYear();
+      const mm = String(target.getMonth() + 1).padStart(2, '0');
+      const dd = String(target.getDate()).padStart(2, '0');
       return `${yyyy}${mm}${dd}`;
     }
+  }
+
+  public async getRecentFinishedEvents(): Promise<any[]> {
+    const now = Date.now();
+    if (this.recentFinishedCache && now - this.recentFinishedCache.timestamp < 5 * 60 * 1000) {
+      return this.recentFinishedCache.events;
+    }
+
+    const finishedMap = new Map<string, any>();
+    try {
+      const yesterdayStr = this.getUsEasternDateString(-1);
+      const urlYesterday = `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${yesterdayStr}`;
+      const res = await fetchWithExponentialBackoff(urlYesterday, { headers: { Accept: 'application/json' } }, 1);
+      if (res.ok) {
+        const json = await res.json();
+        for (const ev of json.events || []) {
+          const state = ev?.status?.type?.state;
+          const isDone = state === 'post' || state === 'final' || Boolean(ev?.status?.type?.completed);
+          if (ev?.id && isDone) {
+            finishedMap.set(ev.id, ev);
+          }
+        }
+      }
+    } catch (e) {
+      // ignore
+    }
+
+    const list = Array.from(finishedMap.values());
+    this.recentFinishedCache = { events: list, timestamp: now };
+    return list;
   }
 
   private getIsoDateFormatted(yyyymmdd: string): string {
@@ -498,10 +531,12 @@ class EspnDataService {
         const dateHadEvents = eventsMap.size > 0;
         for (const ev of defJson.events || []) {
           if (!ev?.id) continue;
-          const isLive = ev.status?.type?.state === 'in';
-          if (isLive || eventsMap.has(ev.id) || !dateHadEvents) {
+          const rawState = ev.status?.type?.state || 'pre';
+          const isLive = rawState === 'in';
+          const isFinished = rawState === 'post' || rawState === 'final' || Boolean(ev.status?.type?.completed);
+          if (isLive || isFinished || eventsMap.has(ev.id) || !dateHadEvents) {
             const existing = eventsMap.get(ev.id);
-            if (!existing || isLive) {
+            if (!existing || isLive || isFinished) {
               eventsMap.set(ev.id, ev);
             }
           }
