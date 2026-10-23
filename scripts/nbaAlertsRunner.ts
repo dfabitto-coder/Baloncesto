@@ -25,7 +25,6 @@ async function main() {
   console.log(`⏰ Ejecución: ${new Date().toISOString()}`);
   console.log('----------------------------------------------------');
 
-  // 1. Load config from local fallback file if present
   let fileConfig: Partial<TelegramAlertConfig> = {};
   const configPath = path.resolve(__dirname, '../notifications-config.json');
   try {
@@ -33,22 +32,16 @@ async function main() {
       const raw = fs.readFileSync(configPath, 'utf-8');
       fileConfig = JSON.parse(raw);
     }
-  } catch (e) {
-    // ignore
-  }
+  } catch (e) {}
 
-  // 2. Load latest user-saved schedule directly from Uptash Redis
   let cloudConfig: Partial<TelegramAlertConfig> | null = null;
   try {
     cloudConfig = await fetchNotificationConfigFromUptash();
     if (cloudConfig && cloudConfig.times) {
-      console.log(`☁️ Horarios sincronizados desde Uptash Redis: ${cloudConfig.times.join(', ')} (${cloudConfig.timezone || 'America/Bogota'})`);
+      console.log(`☁️ Horarios sincronizados desde Upstash: ${cloudConfig.times.join(', ')} (${cloudConfig.timezone || 'America/Bogota'})`);
     }
-  } catch (e) {
-    // fallback to fileConfig / env
-  }
+  } catch (e) {}
 
-  // 3. Parse environment variables (cloudConfig from Firebase takes priority over static repo file)
   const envTimes = process.env.NOTIFICATION_TIMES
     ? process.env.NOTIFICATION_TIMES.split(',').map((t) => t.trim())
     : undefined;
@@ -82,6 +75,7 @@ async function main() {
       Number(process.env.NOTIFICATION_MIN_EDGE) ||
       fileConfig.minEdge ||
       DEFAULT_TELEGRAM_CONFIG.minEdge,
+    filters: cloudConfig?.filters || fileConfig.filters || DEFAULT_TELEGRAM_CONFIG.filters, // <--- ESTA ES LA LÍNEA QUE FALTABA
     enabled:
       cloudConfig?.enabled !== undefined
         ? cloudConfig.enabled
@@ -124,7 +118,7 @@ async function main() {
 
   if (!result.executed) {
     console.log(`⏱️ [Filtro Inteligente de Cuota] ${result.reason}`);
-    console.log('🛑 Apagando en < 1 segundo sin consumir peticiones de The Odds API.');
+    console.log('🛑 Apagando en < 1 segundo sin consumir peticiones.');
     process.exit(0);
   }
 
