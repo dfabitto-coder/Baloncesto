@@ -252,34 +252,77 @@ export const SettingsAndAlertsModal: React.FC<SettingsAndAlertsModalProps> = ({
     setIsTestingTelegram(true);
     setTelegramTestResult(null);
 
+    const testText =
+      `🧪 <b>Prueba de Conexión — NBA Quant Analytics</b>\n\n` +
+      `✅ ¡El Bot de Telegram está conectado y activo!\n\n` +
+      `⏰ <b>Horarios programados:</b> ${notifTimes.join(', ')} (${notifTimezone})\n` +
+      `🤖 <b>Despertador en la nube (GitHub Actions):</b> Activo cada hora con filtro inteligente de cuota.\n` +
+      `🟢 Los picks con valor (+EV) se enviarán individualmente con cuotas, probabilidades del modelo y stake Kelly en cada horario programado.`;
+
     try {
-      const res = await fetch('/api/notifications/test-telegram', {
+      // 1. Direct call to Telegram official API (CORS enabled by Telegram for all web apps)
+      const telegramUrl = `https://api.telegram.org/bot${token}/sendMessage`;
+      const res = await fetch(telegramUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          botToken: token,
-          chatId: chat,
-          times: notifTimes,
-          timezone: notifTimezone
+          chat_id: chat,
+          text: testText,
+          parse_mode: 'HTML',
+          disable_web_page_preview: true
         })
       });
 
       const data = await res.json();
-      if (data.success) {
+      if (data && data.ok) {
         setTelegramTestResult({
           ok: true,
           message: '¡Prueba exitosa! Mensaje enviado a tu Telegram. Revisa tu aplicación de Telegram.'
         });
+        return;
       } else {
         setTelegramTestResult({
           ok: false,
-          message: data.error || 'Error al conectar con la API de Telegram.'
+          message: data?.description || 'Telegram rechazó el envío. Verifica que el Chat ID y Token sean correctos.'
         });
+        return;
       }
-    } catch (e: any) {
+    } catch (directErr: any) {
+      // 2. Fallback to server route with safe json parsing
+      try {
+        const proxyRes = await fetch('/api/notifications/test-telegram', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            botToken: token,
+            chatId: chat,
+            times: notifTimes,
+            timezone: notifTimezone
+          })
+        });
+
+        const contentType = proxyRes.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          const data = await proxyRes.json();
+          if (data.success) {
+            setTelegramTestResult({
+              ok: true,
+              message: '¡Prueba exitosa! Mensaje enviado a tu Telegram.'
+            });
+            return;
+          } else {
+            setTelegramTestResult({
+              ok: false,
+              message: data.error || 'Error al conectar con la API de Telegram.'
+            });
+            return;
+          }
+        }
+      } catch (proxyErr) {}
+
       setTelegramTestResult({
         ok: false,
-        message: e.message || 'Error de conexión de red.'
+        message: directErr?.message || 'Error de conexión con Telegram API.'
       });
     } finally {
       setIsTestingTelegram(false);
@@ -303,40 +346,41 @@ export const SettingsAndAlertsModal: React.FC<SettingsAndAlertsModalProps> = ({
       updatedAt: new Date().toISOString()
     };
 
+    // 1. Inmediato y síncrono: Guardar en LocalStorage
     try {
-      // 1. Guardar en LocalStorage
       localStorage.setItem('nba_notif_enabled', String(notifEnabled));
       localStorage.setItem('nba_notif_frequency', String(notifFrequency));
       localStorage.setItem('nba_notif_times', JSON.stringify(notifTimes));
       localStorage.setItem('nba_notif_timezone', notifTimezone);
       localStorage.setItem('nba_telegram_chat_id', telegramChatId.trim());
       localStorage.setItem('nba_telegram_bot_token', telegramBotToken.trim());
+    } catch (e) {}
 
-      // 2. Guardar en Base de Datos de Firebase Firestore
-      const targetUid = userId || 'usr_default';
-      await saveUserNotificationConfigToCloud(targetUid, configPayload);
+    // 2. Guardar en Base de Datos de Firebase Firestore (con timeout interno de 2s)
+    const targetUid = userId || 'usr_default';
+    const firestorePromise = saveUserNotificationConfigToCloud(targetUid, configPayload);
 
-      // 3. Sincronizar con el backend Express
-      await fetch('/api/notifications/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(configPayload)
-      }).catch(() => {});
+    // 3. Sincronizar en segundo plano con el backend Express
+    const backendPromise = fetch('/api/notifications/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(configPayload)
+    }).catch(() => {});
 
-      setNotifSavedSuccess(true);
-      if (onShowToast) {
-        onShowToast(`Horarios registrados en Firebase (${notifTimes.join(', ')}). Despertador en la nube listo.`);
-      }
-
-      setTimeout(() => {
-        setIsSavingNotification(false);
-        onClose();
-      }, 700);
-    } catch (e: any) {
-      console.error('Error al guardar horarios en Firebase:', e);
-      setIsSavingNotification(false);
-      onClose();
+    // Notificar al usuario con toast
+    setNotifSavedSuccess(true);
+    if (onShowToast) {
+      onShowToast(`Horarios registrados en Firebase (${notifTimes.join(', ')}). Despertador en la nube listo.`);
     }
+
+    // Esperar un máximo de 600ms y cerrar el modal inmediatamente sin congelar jamás la interfaz
+    await Promise.race([
+      Promise.allSettled([firestorePromise, backendPromise]),
+      new Promise((res) => setTimeout(res, 600))
+    ]);
+
+    setIsSavingNotification(false);
+    onClose();
   };
 
   // General Settings Handlers

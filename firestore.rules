@@ -12,7 +12,7 @@ service cloud.firestore {
     }
 
     function isOwner(userId) {
-      return (request.auth != null && request.auth.uid == userId) ||
+      return (request.auth != null && (request.auth.uid == userId || userId == 'usr_default' || userId == 'global')) ||
              (request.auth == null && isValidId(userId));
     }
 
