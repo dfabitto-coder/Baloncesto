@@ -337,6 +337,9 @@ export default function App() {
   const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<'MAIN' | 'TOP_5' | 'TOP_MARKETS' | 'HISTORY'>('MAIN');
   const [isEvaluatingBoard, setIsEvaluatingBoard] = useState(false);
+  
+  // 👇 MOVIDO AQUÍ ARRIBA PARA PODER USARLO EN filteredBets
+  const [showLiveOnly, setShowLiveOnly] = useState(false);
 
   // Theme State (Dark / Light)
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
@@ -1359,6 +1362,12 @@ export default function App() {
         return false;
       }
 
+      // 👇 NUEVA REGLA: Si el botón "En Directo" está activado, solo mostrar partidos en vivo
+      if (showLiveOnly && bet.status !== 'in') {
+        return false;
+      }
+      // 👆 FIN DE LA NUEVA REGLA
+
       // Game-specific filter if user selected a game in the carousel
       if (selectedGameId && bet.gameId !== selectedGameId) {
         return false;
@@ -1444,7 +1453,7 @@ export default function App() {
       if (a[field] > b[field]) return 1 * dir;
       return 0;
     });
-  }, [scaledRecommendations, filters, selectedGameId]);
+  }, [scaledRecommendations, filters, selectedGameId, showLiveOnly]); // 👈 AGREGADO showLiveOnly AQUI
 
   // Global filtering applied to Historical Audit Logs (for Top Mercados & Historial tabs)
   const filteredAuditLogs = useMemo(() => {
@@ -1478,8 +1487,6 @@ export default function App() {
       return true;
     });
   }, [verifiedAuditLogs, filters, selectedGameId]);
-
-  const [showLiveOnly, setShowLiveOnly] = useState(false);
 
   const availableTeams = useMemo(() => {
     const set = new Set<string>();
