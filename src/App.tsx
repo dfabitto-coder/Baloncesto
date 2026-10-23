@@ -146,6 +146,10 @@ export default function App() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [baseModelState, setBaseModelState] = useState<ModelCalibrationState | null>(null);
 
+  // 👇 MOVIDO AQUÍ ARRIBA PARA EVITAR EL ERROR DE PANTALLA NEGRA
+  const [activeUser, setActiveUser] = useState<AppUser | null>(() => getStoredUserSession());
+  const [showCloudModal, setShowCloudModal] = useState(false);
+
   // Persisted Bankroll Config & Audit Logs (works on Express, Vercel, and Firebase)
   const [initialBankroll, setInitialBankroll] = useState<number>(() => {
     try {
@@ -192,7 +196,6 @@ export default function App() {
         if (saved !== null) {
           const parsed = JSON.parse(saved);
           if (Array.isArray(parsed)) {
-            // Keep only genuine manual bets placed by the user (strip simulated 'auto-' logs and legacy demo 'audit-001..012' logs)
             const manualOnly = parsed.filter(
               (l: BetAuditLog) =>
                 l &&
@@ -325,7 +328,6 @@ export default function App() {
   });
 
   // Auto-sync active filter preferences to localStorage and server notification configuration
-  // so Telegram alerts always match the exact filters configured in the application
   useEffect(() => {
     try {
       localStorage.setItem('baloncesto_filters', JSON.stringify(filters));
@@ -336,13 +338,11 @@ export default function App() {
       body: JSON.stringify({ filters })
     }).catch(() => {});
 
-    // 👇 NUEVO: Guardar filtros en Upstash si hay usuario activo
     if (activeUser) {
       saveUserSettingsToCloud(activeUser.email, {
         filters: filters,
         updatedAt: new Date().toISOString()
-      });
-      // 👇 AGREGA ESTA LÍNEA:
+      } as any);
       localStorage.setItem('baloncesto_last_sync', new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }));
     }
   }, [filters, activeUser]);
@@ -353,13 +353,11 @@ export default function App() {
       localStorage.setItem('baloncesto_presets', JSON.stringify(presets));
     } catch (e) {}
 
-    // 👇 NUEVO: Guardar presets en Upstash si hay usuario activo
     if (activeUser) {
       saveUserSettingsToCloud(activeUser.email, {
         presets: presets,
         updatedAt: new Date().toISOString()
-      });
-      // 👇 AGREGA ESTA LÍNEA:
+      } as any);
       localStorage.setItem('baloncesto_last_sync', new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }));
     }
   }, [presets, activeUser]);
@@ -369,7 +367,6 @@ export default function App() {
   const [activeView, setActiveView] = useState<'MAIN' | 'TOP_5' | 'TOP_MARKETS' | 'HISTORY'>('MAIN');
   const [isEvaluatingBoard, setIsEvaluatingBoard] = useState(false);
   
-  // 👇 MOVIDO AQUÍ ARRIBA PARA PODER USARLO EN filteredBets
   const [showLiveOnly, setShowLiveOnly] = useState(false);
 
   // Theme State (Dark / Light)
@@ -444,10 +441,6 @@ export default function App() {
     handleChangeCurrency(currency === 'USD' ? 'COP' : 'USD');
   };
 
-  // Uptash Multi-Email Cloud User State
-  const [activeUser, setActiveUser] = useState<AppUser | null>(() => getStoredUserSession());
-  const [showCloudModal, setShowCloudModal] = useState(false);
-
   // Modal Dialogs State
   const [analyzingBet, setAnalyzingBet] = useState<BetRecommendation | null>(null);
   const [showBacktestModal, setShowBacktestModal] = useState(false);
@@ -468,7 +461,6 @@ export default function App() {
   useEffect(() => {
     const syncUserData = async (email: string) => {
       try {
-        // Restore user settings
         const cloudSettings = await getUserSettingsFromCloud(email);
         if (cloudSettings) {
           if (cloudSettings.currency) {
@@ -488,7 +480,6 @@ export default function App() {
             try { localStorage.setItem('baloncesto_odds_api_key', cloudSettings.oddsApiKey); } catch (e) {}
           }
 
-          // 👇 NUEVO: Restaurar presets y filtros desde Upstash
           if (cloudSettings.presets && Array.isArray(cloudSettings.presets)) {
             setPresets(cloudSettings.presets);
             try { localStorage.setItem('baloncesto_presets', JSON.stringify(cloudSettings.presets)); } catch (e) {}
@@ -498,13 +489,11 @@ export default function App() {
           }
         }
 
-        // Restore user calibration
         const cloudCalibration = await getUserCalibrationFromCloud(email);
         if (cloudCalibration) {
           setBaseModelState(cloudCalibration);
         }
 
-        // Restore user bets only if user has not explicitly cleared history
         const isHistoryCleared = localStorage.getItem('baloncesto_history_cleared') === 'true';
         if (!isHistoryCleared) {
           const cloudBets = await getUserBetsFromCloud(email);
@@ -530,7 +519,6 @@ export default function App() {
       }
     };
 
-    // If an email session is already stored, restore cloud data on launch
     const storedUser = getStoredUserSession();
     if (storedUser) {
       setActiveUser(storedUser);
@@ -552,7 +540,6 @@ export default function App() {
         setLastUpdated(data.lastUpdated || new Date().toISOString());
         if (data.modelState) setBaseModelState(data.modelState);
 
-        // Identify all games currently PENDING ('pre') or LIVE ('in') on the main board
         const pendingGameIds = new Set<string>();
         const pendingMatches = new Set<string>();
         const finalGamesById = new Map<string, GameSummary>();
@@ -581,14 +568,12 @@ export default function App() {
           }
         }
 
-        // Merge any newly settled learning bets (from background worker or live check) into auditLogs
         const rawIncoming: BetAuditLog[] = [
           ...(data.learningResult?.settledBets || []),
           ...(Array.isArray(data.auditLogs) ? data.auditLogs : []),
           ...(Array.isArray(data.logs) ? data.logs : [])
         ];
 
-        // Deduplicate rawIncoming by id
         const incomingById = new Map<string, BetAuditLog>();
         for (const item of rawIncoming) {
           if (item && item.id) {
@@ -626,7 +611,6 @@ export default function App() {
         setAuditLogs((prev) => {
           let changed = false;
 
-          // 0. Strip any settled log that belongs to a game currently pending or live on the main board
           const cleanedPrev = prev.filter((l) => {
             if (!l || isLegacyDemoLog(l.id)) {
               changed = true;
@@ -650,7 +634,6 @@ export default function App() {
             return true;
           });
 
-          // 1. Update any existing PENDING bets in cleanedPrev that have now finished
           const updatedPrev = cleanedPrev.map((existingLog) => {
             if (existingLog.resultStatus !== 'PENDING') return existingLog;
 
@@ -708,7 +691,6 @@ export default function App() {
             return existingLog;
           });
 
-          // 2. Append any newly evaluated finished-game bets not yet in updatedPrev
           const existingIds = new Set(updatedPrev.map((l) => l.id));
           const existingCompKeys = new Set(
             updatedPrev.map((l) => `${l.gameId}__${l.marketType}__${l.selection}`)
@@ -741,14 +723,12 @@ export default function App() {
     }
   };
 
-  // Real-time live polling every 20 seconds + 5-minute background verification worker + immediate refresh on tab focus
   useEffect(() => {
     loadData(false, false);
     const liveInterval = setInterval(() => {
     loadData(true, false);
     }, 60000);
 
-    // 5-Minute Background Worker: Queries API, evaluates finished games, and updates Historial, Bankroll & Top Mercados without reload
     const fiveMinWorkerInterval = setInterval(() => {
       loadData(true, true);
     }, 5 * 60 * 1000);
@@ -779,8 +759,6 @@ export default function App() {
     latestFiltersRef.current = filters;
   }, [filters]);
 
-  // Automatic Scheduled Telegram Dispatcher:
-  // Checks every 15 seconds (and immediately when user updates notification hours) if the current time in the user's timezone matches any scheduled hour
   useEffect(() => {
     const checkAndDispatchScheduledTelegram = async () => {
       if (isDispatchingTelegramRef.current) return;
@@ -846,14 +824,12 @@ export default function App() {
 
         if (!matchedSlot || !matchedKey) return;
 
-        // Lock slot immediately in localStorage so it only fires once for this scheduled time
         dispatchedMap[matchedKey] = true;
         localStorage.setItem('nba_dispatched_slots', JSON.stringify(dispatchedMap));
 
         const currentFilters = latestFiltersRef.current;
         const currentRecs = latestRecsRef.current;
 
-        // 1. Try triggering via backend endpoint first (passing slotKey so backend deduplicates across tabs/processes)
         let handledByBackend = false;
         try {
           const res = await fetch('/api/notifications/run-check', {
@@ -884,7 +860,6 @@ export default function App() {
           }
         } catch (e) {}
 
-        // 2. Direct client-side fallback via official Telegram API (ONLY if backend endpoint is unreachable/static hosting)
         if (!handledByBackend) {
           const activeRecs = currentRecs.filter((r) => r.status !== 'final');
           const minEdge = typeof currentFilters.minEdge === 'number' ? currentFilters.minEdge : 1.5;
@@ -898,7 +873,6 @@ export default function App() {
             candidatePool = activeRecs.filter((b) => b.isPositiveValue && b.edge >= 1.5);
           }
 
-          // Calcular el Top 5 exactamente igual que en Top5SemaforoTab y tomar los 2 primeros (Top #1 y Top #2)
           const scored = candidatePool.map((bet) => {
             const sharpBonus = bet.sharpSignal?.isSharpAction ? 4.0 : bet.sharpSignal?.isTrapLine ? -6.0 : 0;
             const confNorm = (bet.confidenceScore || 75) * 0.25;
@@ -1003,7 +977,6 @@ export default function App() {
       }
     };
 
-    // Run check shortly after mount and every 15 seconds
     const initTimeout = setTimeout(checkAndDispatchScheduledTelegram, 1500);
     const schedInterval = setInterval(checkAndDispatchScheduledTelegram, 15000);
     const handleConfigUpdated = () => {
@@ -1018,7 +991,6 @@ export default function App() {
     };
   }, []);
 
-  // Preset Handlers
   const handleSavePreset = (name: string) => {
     if (!name || !name.trim()) {
       showToast('Por favor, ingresa un nombre válido para el preset.');
@@ -1028,7 +1000,7 @@ export default function App() {
       id: `preset-${Date.now()}`,
       name: name.trim(),
       mode: filters.mode,
-      settings: { ...filters }, // Copia exacta de los filtros actuales
+      settings: { ...filters },
       createdAt: new Date().toISOString().split('T')[0]
     };
     setPresets((prev) => [...prev, newPreset]);
@@ -1060,7 +1032,6 @@ export default function App() {
     showToast('Filtros restablecidos a los valores por defecto.');
   };
 
-  // Sorting Handler
   const handleSortChange = (field: any) => {
     if (filters.sortField === field) {
       setFilters({
@@ -1076,7 +1047,6 @@ export default function App() {
     }
   };
 
-  // Place Bet Handler (Works on both Express backend and Vercel client-side runtime)
   const handlePlaceBet = async (bet: BetRecommendation) => {
     const stake = bet.suggestedStake || 25;
     const newEntry: BetAuditLog = {
@@ -1119,13 +1089,11 @@ export default function App() {
         isPaperTrading,
         updatedAt: new Date().toISOString()
       });
-      // 👇 AGREGA ESTA LÍNEA:
       localStorage.setItem('baloncesto_last_sync', new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }));
     }
     showToast(`Apuesta registrada: ${bet.selection} (${formatStake(stake, currency)})`);
   };
 
-  // IDEA 4: Parlay Slip Handlers
   const handleToggleParlayLeg = (bet: BetRecommendation) => {
     setParlayBets((prev) => {
       const exists = prev.some((b) => b.id === bet.id);
@@ -1192,7 +1160,6 @@ export default function App() {
     showToast(`¡Combinada colocada! Cuota ${parlay.combinedBookOdds.toFixed(2)} (${formatStake(stake, currency)})`);
   };
 
-  // Settle Bet in Audit Handler (Immediately updates Bankroll, ROI, Accuracy, Top Markets & Firebase)
   const handleSettleBet = async (
     betId: string,
     status: 'WIN' | 'LOSS' | 'PUSH',
@@ -1239,7 +1206,6 @@ export default function App() {
     showToast(`Apuesta liquidada como ${status === 'WIN' ? 'ACIERTO' : 'FALLO'}. Métricas y Bankroll actualizados.`);
   };
 
-  // Bankroll update handler (Immediately updates state, localStorage, stakes, and Firebase; supports from 50.000 COP / $12.50 USD)
   const handleUpdateBankroll = async (initial: number, paperTrading: boolean) => {
     const validInitial = Number(initial) >= 12.5 ? Number(initial) : 12.5;
     setInitialBankroll(validInitial);
@@ -1265,7 +1231,6 @@ export default function App() {
         isPaperTrading: paperTrading,
         updatedAt: new Date().toISOString()
       });
-      // 👇 AGREGA ESTA LÍNEA:
       localStorage.setItem('baloncesto_last_sync', new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }));
     }
     showToast(`Bankroll actualizado a ${formatCurrency(validInitial, currency)}. Todos los stakes fueron recalculados.`);
@@ -1294,7 +1259,6 @@ export default function App() {
     showToast(`Bankroll reiniciado a ${formatCurrency(targetResetUSD, currency)}.`);
   };
 
-  // Save The Odds API Key handler
   const handleSaveOddsApiKey = async (newKey: string) => {
     const cleanKey = (newKey || '').trim();
     setOddsApiKey(cleanKey);
@@ -1329,7 +1293,6 @@ export default function App() {
     );
   };
 
-  // Reset complete audit and historical bets handler (Persists permanently across reloads for already-finished games)
   const handleResetAuditHistory = async () => {
     const finishedGameIds = games
       .filter((g) => g.status === 'final' || (g.status as string) === 'post')
@@ -1363,7 +1326,6 @@ export default function App() {
     showToast('Historial de apuestas borrado permanentemente.');
   };
 
-  // Evaluate all markets across all games on the current board (Hybrid Express / Browser for Vercel)
   const handleEvaluateAllBoard = async () => {
     setIsEvaluatingBoard(true);
     try {
@@ -1389,26 +1351,20 @@ export default function App() {
     }
   };
 
-  // Filtering & Sorting Pipeline (uses scaledRecommendations so stakes always match currentBankroll)
   const filteredBets = useMemo(() => {
     return scaledRecommendations.filter((bet) => {
-      // Never show already-finished games as active/pending picks in Principal or Top 5
       if (bet.status === 'final' || (bet.status as string) === 'post') {
         return false;
       }
 
-      // 👇 NUEVA REGLA: Si el botón "En Directo" está activado, solo mostrar partidos en vivo
       if (showLiveOnly && bet.status !== 'in') {
         return false;
       }
-      // 👆 FIN DE LA NUEVA REGLA
 
-      // Game-specific filter if user selected a game in the carousel
       if (selectedGameId && bet.gameId !== selectedGameId) {
         return false;
       }
 
-      // Mode filtering: VALUE (+EV) vs HIGH_PROB
       if (filters.mode === 'VALUE') {
         if (bet.edge < filters.minEdge) return false;
         if (bet.evPct <= 0) return false;
@@ -1416,10 +1372,8 @@ export default function App() {
         if (bet.modelProb < filters.minProb) return false;
       }
 
-      // Odds Range
       if (bet.bookOdds < filters.minOdds || bet.bookOdds > filters.maxOdds) return false;
 
-      // Market selection
       if (
         Array.isArray(filters.selectedMarkets) &&
         filters.selectedMarkets.length > 0 &&
@@ -1428,12 +1382,10 @@ export default function App() {
         return false;
       }
 
-      // Confidence threshold (handles both 1-10 and 40-98 scales seamlessly)
       const normalizedConf = bet.confidenceScore <= 10 ? bet.confidenceScore * 10 : bet.confidenceScore;
       const targetMinConf = filters.minConfidence <= 10 ? filters.minConfidence * 10 : filters.minConfidence;
       if (normalizedConf < targetMinConf) return false;
 
-      // Date filter in Hora Colombia
       if (filters.dateFilter && filters.dateFilter !== 'all' && filters.dateFilter !== 'week') {
         const timeInfo = getColombiaGameTimeInfo(bet.gameDate, bet.status, bet.gameId);
         if (filters.dateFilter === 'today' && timeInfo.dateLabelCol !== 'Hoy') {
@@ -1444,7 +1396,6 @@ export default function App() {
         }
       }
 
-      // Injury filter (checks both bet.injuries and bet.factors.keyInjuries)
       if (filters.onlyInjuryGames) {
         const injs = bet.injuries && bet.injuries.length > 0 ? bet.injuries : bet.factors?.keyInjuries || [];
         const hasOutOrGtd = injs.some(
@@ -1453,12 +1404,10 @@ export default function App() {
         if (!hasOutOrGtd) return false;
       }
 
-      // IDEA 3: Only Sharp Money (Dinero Inteligente)
       if (filters.onlySharpMoney && !bet.sharpSignal?.isSharpAction) {
         return false;
       }
 
-      // IDEA 2: Preferred Bookmaker (Line Shopping)
       if (filters.preferredBookmaker && filters.preferredBookmaker !== 'ALL') {
         const prefKey = filters.preferredBookmaker.toLowerCase() as keyof NonNullable<BetRecommendation['bookmakers']>;
         const prefOdds = bet.bookmakers ? (bet.bookmakers[prefKey] as number | undefined) : undefined;
@@ -1470,7 +1419,6 @@ export default function App() {
         }
       }
 
-      // Search query
       if (filters.searchQuery && filters.searchQuery.trim()) {
         const q = filters.searchQuery.toLowerCase().trim();
         const matchSelection = bet.selection.toLowerCase().includes(q);
@@ -1490,7 +1438,6 @@ export default function App() {
     });
   }, [scaledRecommendations, filters, selectedGameId, showLiveOnly]);
 
-  // Global filtering applied to Historical Audit Logs (for Top Mercados & Historial tabs)
   const filteredAuditLogs = useMemo(() => {
     return verifiedAuditLogs.filter((log) => {
       if (selectedGameId && log.gameId !== selectedGameId) return false;
@@ -1537,7 +1484,6 @@ export default function App() {
     [games]
   );
 
-  // Switch navigation views cleanly without wiping user's valid global filters
   const handleChangeView = (view: 'MAIN' | 'TOP_5' | 'TOP_MARKETS' | 'HISTORY') => {
     if (view === 'MAIN') {
       setSelectedGameId(null);
@@ -1549,7 +1495,6 @@ export default function App() {
     <div className={`min-h-screen flex flex-col selection:bg-emerald-500 selection:text-zinc-950 transition-colors pb-6 ${
       theme === 'dark' ? 'bg-[#090d16] text-zinc-100' : 'bg-[#f8fafc] text-slate-900'
     }`}>
-      {/* Unified Top Navigation Bar: All Tabs & Controls in One Place */}
       <Header
         activeSource={activeSource}
         isRefreshing={isRefreshing}
@@ -1581,9 +1526,7 @@ export default function App() {
         onToggleLiveOnly={() => setShowLiveOnly((prev) => !prev)}
       />
 
-      {/* Main Content Area */}
       <main className="flex-1 mx-auto w-full max-w-7xl px-2.5 py-3 sm:px-6 sm:py-6 space-y-3 sm:space-y-6">
-        {/* TAB 1: PRINCIPAL (Filter Panel + Game Cards with Filtered Markets Inside + En Directo + Comparative Table) */}
         {activeView === 'MAIN' && (
           <>
             <FilterPanel
@@ -1647,7 +1590,6 @@ export default function App() {
           </>
         )}
 
-        {/* TAB 2: TOP 5 (Las 5 mejores propuestas del día según filtros globales) */}
         {activeView === 'TOP_5' && (
           <Top5SemaforoTab
             recommendations={filteredBets}
@@ -1658,7 +1600,6 @@ export default function App() {
           />
         )}
 
-        {/* TAB 3: TOP MERCADOS (Ranking dinámico basado en historial y filtros globales) */}
         {activeView === 'TOP_MARKETS' && (
           <TopMarketsTab
             logs={filteredAuditLogs}
@@ -1674,7 +1615,6 @@ export default function App() {
           />
         )}
 
-        {/* TAB 4: HISTORIAL (Métricas Globales + Partidos Finalizados agrupados con desplegable) */}
         {activeView === 'HISTORY' && (
           <div className="space-y-4 sm:space-y-6">
             <TopStatsSummary
@@ -1705,7 +1645,6 @@ export default function App() {
         )}
       </main>
 
-      {/* Toast Notification */}
       {toastMessage && (
         <div className={`fixed bottom-5 right-4 z-50 flex items-center space-x-2 rounded-xl border px-4 py-3 text-xs font-semibold shadow-2xl backdrop-blur-md ${
           theme === 'dark'
@@ -1717,7 +1656,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Pure Mathematical & Statistical Factor Breakdown Modal (NO AI) */}
       {analyzingBet && (
         <StatisticalBreakdownModal
           bet={analyzingBet}
@@ -1728,7 +1666,6 @@ export default function App() {
         />
       )}
 
-      {/* Backtesting Simulator Modal */}
       {showBacktestModal && (
         <BacktestModal
           onClose={() => setShowBacktestModal(false)}
@@ -1737,7 +1674,6 @@ export default function App() {
         />
       )}
 
-      {/* Settings & Bankroll Configuration Modal */}
       {showSettingsModal && (
         <SettingsAndAlertsModal
           bankroll={bankroll}
@@ -1756,7 +1692,6 @@ export default function App() {
         />
       )}
 
-      {/* Uptash Serverless Cloud Sync & Multi-Email Account Modal */}
       {showCloudModal && (
         <UptashCloudModal
           currentUser={activeUser}
