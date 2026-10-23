@@ -1,6 +1,6 @@
 import { Redis } from '@upstash/redis';
-import { BankrollState, BetAuditLog, ModelCalibrationState } from '../types/index.ts';
-import { Currency } from '../utils/currency.ts';
+import type { BankrollState, BetAuditLog, ModelCalibrationState } from '../types/index.ts';
+import type { Currency } from '../utils/currency.ts';
 
 export interface AppUser {
   uid: string;
