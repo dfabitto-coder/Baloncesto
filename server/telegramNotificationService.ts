@@ -431,11 +431,7 @@ export async function runAutomatedTelegramCheck(options?: {
       return true;
     };
 
-    let filteredPool = candidatePool.filter(filterFn);
-    if (filteredPool.length === 0 && candidatePool.length > 0) {
-      // Fallback de emergencia si los filtros del usuario son muy estrictos
-      filteredPool = candidatePool.filter((b) => b.isPositiveValue && b.edge >= 1.5);
-    }
+    const filteredPool = candidatePool.filter(filterFn);
 
     // Selecciona el Top 5 y corta solo los 2 primeros
     const top2FromTop5 = selectTopPicksFromPool(filteredPool, 2);
