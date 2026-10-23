@@ -341,6 +341,8 @@ export default function App() {
         filters: filters,
         updatedAt: new Date().toISOString()
       });
+      // 👇 AGREGA ESTA LÍNEA:
+      localStorage.setItem('baloncesto_last_sync', new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }));
     }
   }, [filters, activeUser]);
 
@@ -356,6 +358,8 @@ export default function App() {
         presets: presets,
         updatedAt: new Date().toISOString()
       });
+      // 👇 AGREGA ESTA LÍNEA:
+      localStorage.setItem('baloncesto_last_sync', new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }));
     }
   }, [presets, activeUser]);
 
@@ -1114,6 +1118,8 @@ export default function App() {
         isPaperTrading,
         updatedAt: new Date().toISOString()
       });
+      // 👇 AGREGA ESTA LÍNEA:
+      localStorage.setItem('baloncesto_last_sync', new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }));
     }
     showToast(`Apuesta registrada: ${bet.selection} (${formatStake(stake, currency)})`);
   };
@@ -1258,6 +1264,8 @@ export default function App() {
         isPaperTrading: paperTrading,
         updatedAt: new Date().toISOString()
       });
+      // 👇 AGREGA ESTA LÍNEA:
+      localStorage.setItem('baloncesto_last_sync', new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }));
     }
     showToast(`Bankroll actualizado a ${formatCurrency(validInitial, currency)}. Todos los stakes fueron recalculados.`);
   };
