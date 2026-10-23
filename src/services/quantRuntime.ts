@@ -267,6 +267,13 @@ export async function testOddsApiKeyHybrid(apiKey: string): Promise<{
   };
 }
 
+// 👇 1. AGREGAMOS LA VARIABLE DE CACHÉ GLOBAL AQUÍ (Fuera de la función)
+let overviewCache: {
+  data: any;
+  timestamp: number;
+  bankroll: number;
+} | null = null;
+
 /**
  * Fetches NBA overview data from backend `/api/nba/overview`, or automatically
  * runs the full ESPN + quantitative engine client-side when deployed on Vercel static hosting.
@@ -285,6 +292,19 @@ export async function fetchOverviewHybrid(
     }
   }
 
+  // 👇 2. REVISAMOS EL CACHÉ ANTES DE HACER CUALQUIER PETICIÓN
+  const CACHE_MS = 5 * 60 * 1000; // 5 minutos
+  const now = Date.now();
+
+  if (
+    !forceRefresh &&
+    overviewCache &&
+    (now - overviewCache.timestamp) < CACHE_MS &&
+    overviewCache.bankroll === currentBankrollAmount
+  ) {
+    return { ...overviewCache.data, cached: true };
+  }
+
   try {
     const params = new URLSearchParams();
     if (forceRefresh) params.set('refresh', 'true');
@@ -295,6 +315,8 @@ export async function fetchOverviewHybrid(
     if (res.ok && contentType.includes('application/json')) {
       const data = await res.json();
       if (data && data.success && Array.isArray(data.games) && data.games.length > 0) {
+        // 👇 3. GUARDAMOS EN EL CACHÉ SI EL BACKEND RESPONDE BIEN
+        overviewCache = { data, timestamp: now, bankroll: currentBankrollAmount };
         return data;
       }
     }
@@ -448,7 +470,7 @@ export async function fetchOverviewHybrid(
   const learningResult = autoLearningEngine.processFinishedGames(gamesList, settlementRecs, extraFinishedGames);
   const currentLogs = auditManager.getAuditLogs();
 
-  return {
+  const finalResult = {
     success: true,
     source: effectiveSource,
     cached,
@@ -463,6 +485,11 @@ export async function fetchOverviewHybrid(
     auditLogs: currentLogs,
     logs: currentLogs
   };
+
+  // 👇 4. GUARDAMOS EN EL CACHÉ EL RESULTADO DEL PLAN B (Frontend)
+  overviewCache = { data: finalResult, timestamp: now, bankroll: currentBankrollAmount };
+
+  return finalResult;
 }
 
 /**
@@ -507,4 +534,3 @@ export async function evaluateAllBoardHybrid(
 }
 
 export { optimizeCorrelatedParlay, runBacktestSimulation, auditManager, autoLearningEngine };
-
