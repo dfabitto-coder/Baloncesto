@@ -534,3 +534,32 @@ export async function migrateLocalAndFirebaseDataToUptash(currentEmail: string):
     emails: migratedEmails
   };
 }
+// 👇 AGREGA ESTAS DOS FUNCIONES AL FINAL DE TU ARCHIVO uptash.ts
+
+export function getStoredSavedEmails(): string[] {
+  try {
+    if (typeof window === 'undefined') return [];
+    const saved = localStorage.getItem('uptash_saved_emails');
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) return parsed;
+    }
+    // Si no hay correos guardados, retornamos el correo activo por defecto si existe
+    const activeSession = getStoredUserSession();
+    if (activeSession && activeSession.email) {
+      return [activeSession.email];
+    }
+  } catch (e) {}
+  return [];
+}
+
+export function saveEmailToList(email: string) {
+  try {
+    if (typeof window === 'undefined' || !email) return;
+    const current = getStoredSavedEmails();
+    if (!current.includes(email)) {
+      const updated = [...current, email];
+      localStorage.setItem('uptash_saved_emails', JSON.stringify(updated));
+    }
+  } catch (e) {}
+}
