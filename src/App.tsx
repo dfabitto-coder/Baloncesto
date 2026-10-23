@@ -315,7 +315,10 @@ export default function App() {
   const [presets, setPresets] = useState<FilterPreset[]>(() => {
     try {
       const saved = localStorage.getItem('baloncesto_presets');
-      if (saved) return JSON.parse(saved);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
     } catch (e) {}
     return DEFAULT_PRESETS;
   });
@@ -332,6 +335,13 @@ export default function App() {
       body: JSON.stringify({ filters })
     }).catch(() => {});
   }, [filters]);
+
+  // Save presets to localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem('baloncesto_presets', JSON.stringify(presets));
+    } catch (e) {}
+  }, [presets]);
 
   // Selected Game Filter (when user clicks a match card in the carousel)
   const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
@@ -978,46 +988,37 @@ export default function App() {
     };
   }, []);
 
-  // Save filters to localStorage whenever modified
-  useEffect(() => {
-    try {
-      localStorage.setItem('baloncesto_filters', JSON.stringify(filters));
-    } catch (e) {}
-  }, [filters]);
-
-  // Save presets to localStorage
-  useEffect(() => {
-    try {
-      localStorage.setItem('baloncesto_presets', JSON.stringify(presets));
-    } catch (e) {}
-  }, [presets]);
-
   // Preset Handlers
   const handleSavePreset = (name: string) => {
+    if (!name || !name.trim()) {
+      showToast('Por favor, ingresa un nombre válido para el preset.');
+      return;
+    }
     const newPreset: FilterPreset = {
       id: `preset-${Date.now()}`,
-      name,
+      name: name.trim(),
       mode: filters.mode,
-      settings: { ...filters },
+      settings: { ...filters }, // Copia exacta de los filtros actuales
       createdAt: new Date().toISOString().split('T')[0]
     };
     setPresets((prev) => [...prev, newPreset]);
-    showToast(`Preset "${name}" guardado.`);
+    showToast(`Preset "${name.trim()}" guardado con éxito.`);
   };
 
   const handleLoadPreset = (preset: FilterPreset) => {
-    setFilters({
-      ...filters,
+    setFilters((prevFilters) => ({
+      ...prevFilters,
       ...preset.settings,
       mode: preset.mode,
       sortField: preset.mode === 'VALUE' ? 'edge' : 'modelProb',
       sortDirection: 'desc'
-    });
+    }));
     showToast(`Preset "${preset.name}" aplicado.`);
   };
 
   const handleDeletePreset = (id: string) => {
     setPresets((prev) => prev.filter((p) => p.id !== id));
+    showToast('Preset eliminado.');
   };
 
   const handleResetFilters = () => {
@@ -1453,7 +1454,7 @@ export default function App() {
       if (a[field] > b[field]) return 1 * dir;
       return 0;
     });
-  }, [scaledRecommendations, filters, selectedGameId, showLiveOnly]); // 👈 AGREGADO showLiveOnly AQUI
+  }, [scaledRecommendations, filters, selectedGameId, showLiveOnly]);
 
   // Global filtering applied to Historical Audit Logs (for Top Mercados & Historial tabs)
   const filteredAuditLogs = useMemo(() => {
