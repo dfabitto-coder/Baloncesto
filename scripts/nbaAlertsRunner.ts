@@ -21,7 +21,7 @@ async function main() {
   const isTest = args.includes('--test');
 
   console.log('----------------------------------------------------');
-  console.log('🤖 NBA Quant Analytics — Despertador en la Nube');
+  console.log('🤖 NBA ');
   console.log(`⏰ Ejecución: ${new Date().toISOString()}`);
   console.log('----------------------------------------------------');
 
