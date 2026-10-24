@@ -146,6 +146,7 @@ export default function App() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [baseModelState, setBaseModelState] = useState<ModelCalibrationState | null>(null);
 
+  // 👇 MOVIDO AQUÍ ARRIBA PARA EVITAR EL ERROR DE PANTALLA NEGRA
   const [activeUser, setActiveUser] = useState<AppUser | null>(() => getStoredUserSession());
   const [showCloudModal, setShowCloudModal] = useState(false);
 
@@ -947,6 +948,7 @@ export default function App() {
     showToast(`Apuesta liquidada como ${status === 'WIN' ? 'ACIERTO' : 'FALLO'}. Métricas y Bankroll actualizados.`);
   };
 
+  // 👇 AQUÍ ESTÁ LA FUNCIÓN CORREGIDA DEL BANKROLL 👇
   const handleUpdateBankroll = async (initial: number, paperTrading: boolean) => {
     const validInitial = Number(initial) >= 12.5 ? Number(initial) : 12.5;
     setInitialBankroll(validInitial);
@@ -977,10 +979,10 @@ export default function App() {
     showToast(`Bankroll actualizado a ${formatCurrency(validInitial, currency)}. Todos los stakes fueron recalculados.`);
   };
 
-    const handleResetBankroll = async () => {
+  const handleResetBankroll = async () => {
     const targetResetAmount = currency === 'COP' ? 50000 : 1000;
     setInitialBankroll(targetResetAmount);
-    setIsPaperTrading(true); // Lo activamos por defecto al reiniciar
+    setIsPaperTrading(true);
     
     try {
       localStorage.setItem('baloncesto_initial_bankroll', String(targetResetAmount));
@@ -1002,8 +1004,7 @@ export default function App() {
     }
     showToast(`Bankroll reiniciado a ${formatCurrency(targetResetAmount, currency)}.`);
   };
-    showToast(`Bankroll reiniciado a ${formatCurrency(targetResetUSD, currency)}.`);
-  };
+  // 👆 FIN DE LA FUNCIÓN CORREGIDA 👆
 
   const handleSaveOddsApiKey = async (newKey: string) => {
     const cleanKey = (newKey || '').trim();
