@@ -25,11 +25,6 @@ const ALL_MARKET_TYPES: MarketType[] = [
   'TEAM_PROPS'
 ];
 
-/**
- * Recalculates suggested Kelly stakes and unified Edge for all recommendations whenever the active bankroll changes
- * (e.g., when set to $50.000 COP / $12.50 USD or $100.000 COP / $25 USD), ensuring every view and modal displays coherent stakes
- * with a strict 3% maximum bankroll safety cap and unified Edge = (Probabilidad Real * (Cuota - 1)) - (1 - Probabilidad Real).
- */
 export function recalculateRecommendationsForBankroll(
   recommendations: BetRecommendation[],
   currentBankroll: number
@@ -43,7 +38,6 @@ export function recalculateRecommendationsForBankroll(
     let edgeDecimal = p * b - q;
     let unifiedEdgePct = Number((edgeDecimal * 100).toFixed(2));
 
-    // Límite de Cordura (Sanity Check): tope estricto <= 10.0%
     if (unifiedEdgePct > 10.0) {
       const maxProb = ((1 + 9.8 / 100) / r.bookOdds) * 100;
       cleanProb = Number(Math.min(84.0, Math.max(18.0, Math.floor(maxProb * 10) / 10)).toFixed(1));
@@ -54,7 +48,6 @@ export function recalculateRecommendationsForBankroll(
     }
 
     const rawKelly = b > 0 && edgeDecimal > 0 ? edgeDecimal / b : 0;
-    // 25% fractional Kelly with strict 3% (0.03) maximum bankroll safety cap
     const quarterKelly = Math.min(0.03, Math.max(0, Number((rawKelly * 0.25).toFixed(4))));
     const kellyStakePct = Number((quarterKelly * 100).toFixed(2));
     const suggestedStake = Number((safeBankroll * quarterKelly).toFixed(4));
@@ -79,21 +72,15 @@ export function recalculateRecommendationsForBankroll(
   });
 }
 
-/**
- * Dynamically computes all dashboard metrics (Bankroll, ROI, Historical Accuracy,
- * Market Performance across all 7 markets, and CLV Summary) from the current
- * auditLogs and active recommendations so that every single action updates the UI immediately.
- */
+// 👇 AQUÍ ESTÁ EL CAMBIO: Quitamos isPaperTrading de los parámetros
 export function computeDynamicMetrics(
   logs: BetAuditLog[],
   recommendations: BetRecommendation[],
   initialBankroll: number,
-  isPaperTrading: boolean,
   baseModelState: ModelCalibrationState | null
 ) {
   const safeInitial = initialBankroll > 0 ? initialBankroll : 1000;
 
-  // 1. Bankroll & Realized PnL from settled bets
   let settledPnL = 0;
   let totalWagered = 0;
   let winningBets = 0;
@@ -132,11 +119,10 @@ export function computeDynamicMetrics(
       currentBankroll < safeInitial
         ? Number((((safeInitial - currentBankroll) / safeInitial) * 100).toFixed(2))
         : 0,
-    isPaperTrading,
-    paperDurationDays: 14
+    isPaperTrading: false, // 👈 Forzado a false (Modo real)
+    paperDurationDays: 0
   };
 
-  // 2. Market Performance across all 7 markets
   const marketPerformance: Record<
     MarketType,
     { bets: number; wins: number; winRate: number; profit: number; roi: number }
@@ -160,7 +146,6 @@ export function computeDynamicMetrics(
     };
   }
 
-  // 3. Historical Accuracy & Brier Score (0% when history is empty/cleared)
   const settledLogs = logs.filter((l) => l.resultStatus === 'WIN' || l.resultStatus === 'LOSS');
   const totalWins = settledLogs.filter((l) => l.resultStatus === 'WIN').length;
   const overallAccuracyPct =
@@ -192,7 +177,6 @@ export function computeDynamicMetrics(
     historyPoints: settledLogs.length > 0 ? (baseModelState?.historyPoints || []) : []
   };
 
-  // 4. CLV Summary (0% and 0/0 when history is empty/cleared)
   const clvLogs = logs.filter((l) => l.clvPct !== undefined && l.closingOdds !== undefined);
   const avgClvPct =
     clvLogs.length > 0
@@ -206,7 +190,6 @@ export function computeDynamicMetrics(
     totalTracked: clvLogs.length > 0 ? clvLogs.length : 0
   };
 
-  // 5. Value Bets & Projected ROI
   const valueBets = recommendations.filter((r) => r.isPositiveValue || (r.edge >= 1.5 && r.evPct > 0));
   const projectedRoi =
     valueBets.length > 0
@@ -228,9 +211,6 @@ export function computeDynamicMetrics(
   };
 }
 
-/**
- * Tests and verifies a The Odds API key both on the backend and client-side.
- */
 export async function testOddsApiKeyHybrid(apiKey: string): Promise<{
   ok: boolean;
   gamesCount: number;
@@ -252,9 +232,7 @@ export async function testOddsApiKeyHybrid(apiKey: string): Promise<{
         return data;
       }
     }
-  } catch (e) {
-    // Fallback to direct client test
-  }
+  } catch (e) {}
 
   espnClient.setOddsApiKey(cleanKey);
   const res = await espnClient.testAndFetchOddsApi(cleanKey, true);
@@ -267,17 +245,12 @@ export async function testOddsApiKeyHybrid(apiKey: string): Promise<{
   };
 }
 
-// 👇 1. AGREGAMOS LA VARIABLE DE CACHÉ GLOBAL AQUÍ (Fuera de la función)
 let overviewCache: {
   data: any;
   timestamp: number;
   bankroll: number;
 } | null = null;
 
-/**
- * Fetches NBA overview data from backend `/api/nba/overview`, or automatically
- * runs the full ESPN + quantitative engine client-side when deployed on Vercel static hosting.
- */
 export async function fetchOverviewHybrid(
   currentBankrollAmount: number = 1000,
   forceRefresh = false,
@@ -292,8 +265,7 @@ export async function fetchOverviewHybrid(
     }
   }
 
-  // 👇 2. REVISAMOS EL CACHÉ ANTES DE HACER CUALQUIER PETICIÓN
-  const CACHE_MS = 5 * 60 * 1000; // 5 minutos
+  const CACHE_MS = 5 * 60 * 1000; 
   const now = Date.now();
 
   if (
@@ -315,20 +287,16 @@ export async function fetchOverviewHybrid(
     if (res.ok && contentType.includes('application/json')) {
       const data = await res.json();
       if (data && data.success && Array.isArray(data.games) && data.games.length > 0) {
-        // 👇 3. GUARDAMOS EN EL CACHÉ SI EL BACKEND RESPONDE BIEN
         overviewCache = { data, timestamp: now, bankroll: currentBankrollAmount };
         return data;
       }
     }
-  } catch (e) {
-    // Fallback to client-side direct ESPN + quant engine (e.g., on Vercel static deployment)
-  }
+  } catch (e) {}
 
   if (storedOddsKey !== undefined) {
     espnClient.setOddsApiKey(storedOddsKey);
   }
 
-  // Client-side execution for Vercel static hosting / offline PWA
   const [scoreboardResult, injuriesMap, recentFinishedEvents] = await Promise.all([
     espnClient.getScoreboard(undefined, forceRefresh),
     espnClient.getInjuries(),
@@ -454,7 +422,6 @@ export async function fetchOverviewHybrid(
     extraFinishedGames.push(buildGameSummary(finEv, matchInjuries));
   }
 
-  // Respect cleared history for previously finished games while allowing newly finished games to be evaluated
   try {
     if (typeof window !== 'undefined') {
       const ignoredRaw = localStorage.getItem('baloncesto_ignored_game_ids');
@@ -486,16 +453,11 @@ export async function fetchOverviewHybrid(
     logs: currentLogs
   };
 
-  // 👇 4. GUARDAMOS EN EL CACHÉ EL RESULTADO DEL PLAN B (Frontend)
   overviewCache = { data: finalResult, timestamp: now, bankroll: currentBankrollAmount };
 
   return finalResult;
 }
 
-/**
- * Evaluates all predictions across all 7 markets ONLY for games on the current board that have genuinely finished.
- * Works both via `/api/learning/simulate` and directly in the browser on Vercel.
- */
 export async function evaluateAllBoardHybrid(
   games: any[],
   recommendations: BetRecommendation[],
@@ -514,9 +476,7 @@ export async function evaluateAllBoardHybrid(
         };
       }
     }
-  } catch (e) {
-    // Fallback to client-side evaluation on Vercel
-  }
+  } catch (e) {}
 
   const learningResult = autoLearningEngine.processFinishedGames(games, recommendations);
   const updatedLogs = auditManager.getAuditLogs();
