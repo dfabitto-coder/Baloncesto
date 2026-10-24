@@ -146,7 +146,6 @@ export default function App() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [baseModelState, setBaseModelState] = useState<ModelCalibrationState | null>(null);
 
-  // 👇 MOVIDO AQUÍ ARRIBA PARA EVITAR EL ERROR DE PANTALLA NEGRA
   const [activeUser, setActiveUser] = useState<AppUser | null>(() => getStoredUserSession());
   const [showCloudModal, setShowCloudModal] = useState(false);
 
@@ -229,14 +228,12 @@ export default function App() {
     return [];
   });
 
-  // Persist auditLogs to localStorage whenever they change
   useEffect(() => {
     try {
       localStorage.setItem('baloncesto_audit_logs', JSON.stringify(auditLogs));
     } catch (e) {}
   }, [auditLogs]);
 
-  // Strictly exclude any settled ('WIN'/'LOSS'/'PUSH') log that belongs to a game currently PENDING ('pre') or LIVE ('in') on the main tab
   const verifiedAuditLogs = useMemo(() => {
     const pendingGameIds = new Set<string>();
     const pendingMatches = new Set<string>();
@@ -266,7 +263,6 @@ export default function App() {
     });
   }, [auditLogs, games]);
 
-  // Dynamically compute Bankroll, ROI, Historical Accuracy, Market Performance, and CLV in real time
   const dynamicMetrics = useMemo(
     () =>
       computeDynamicMetrics(
@@ -285,7 +281,6 @@ export default function App() {
   const clvSummary = dynamicMetrics.clvSummary;
   const projectedRoi = dynamicMetrics.projectedRoi;
 
-  // Dynamically scale all suggested Kelly stakes whenever currentBankroll changes (supports from 50.000 COP / $12.50 USD up)
   const scaledRecommendations = useMemo(
     () =>
       recalculateRecommendationsForBankroll(
@@ -295,7 +290,6 @@ export default function App() {
     [recommendations, bankroll?.currentBankroll, initialBankroll]
   );
 
-  // Filter & Preset State (Persisted in localStorage)
   const [filters, setFilters] = useState<FilterSettings>(() => {
     try {
       const saved = localStorage.getItem('baloncesto_filters');
@@ -327,7 +321,6 @@ export default function App() {
     return DEFAULT_PRESETS;
   });
 
-  // Auto-sync active filter preferences to localStorage and server notification configuration
   useEffect(() => {
     try {
       localStorage.setItem('baloncesto_filters', JSON.stringify(filters));
@@ -347,7 +340,6 @@ export default function App() {
     }
   }, [filters, activeUser]);
 
-  // Save presets to localStorage
   useEffect(() => {
     try {
       localStorage.setItem('baloncesto_presets', JSON.stringify(presets));
@@ -362,14 +354,12 @@ export default function App() {
     }
   }, [presets, activeUser]);
 
-  // Selected Game Filter (when user clicks a match card in the carousel)
   const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<'MAIN' | 'TOP_5' | 'TOP_MARKETS' | 'HISTORY'>('MAIN');
   const [isEvaluatingBoard, setIsEvaluatingBoard] = useState(false);
   
   const [showLiveOnly, setShowLiveOnly] = useState(false);
 
-  // Theme State (Dark / Light)
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     try {
       const saved = localStorage.getItem('baloncesto_theme');
@@ -411,7 +401,6 @@ export default function App() {
     });
   };
 
-  // Currency State ('USD' | 'COP') - Persisted across application
   const [currency, setCurrency] = useState<Currency>(() => {
     try {
       const saved = localStorage.getItem('baloncesto_currency');
@@ -441,14 +430,12 @@ export default function App() {
     handleChangeCurrency(currency === 'USD' ? 'COP' : 'USD');
   };
 
-  // Modal Dialogs State
   const [analyzingBet, setAnalyzingBet] = useState<BetRecommendation | null>(null);
   const [showBacktestModal, setShowBacktestModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'general' | 'notifications'>('general');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // IDEA 4: Correlated Parlay Slip State
   const [parlayBets, setParlayBets] = useState<BetRecommendation[]>([]);
   const [isParlayOpen, setIsParlayOpen] = useState(false);
 
@@ -457,7 +444,6 @@ export default function App() {
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  // Uptash Cloud Sync Observer: Auto-loads user cloud settings, bets, and calibration upon sign-in
   useEffect(() => {
     const syncUserData = async (email: string) => {
       try {
@@ -526,7 +512,6 @@ export default function App() {
     }
   }, []);
 
-  // Fetch live data in real time (Hybrid Express / Direct ESPN + Quant Engine for Vercel)
   const loadData = async (silent = false, forceRefresh = false) => {
     if (!silent) setIsRefreshing(true);
     try {
@@ -744,250 +729,6 @@ export default function App() {
       clearInterval(liveInterval);
       clearInterval(fiveMinWorkerInterval);
       document.removeEventListener('visibilitychange', handleVisibility);
-    };
-  }, []);
-
-  const isDispatchingTelegramRef = React.useRef(false);
-  const latestRecsRef = React.useRef(scaledRecommendations);
-  const latestFiltersRef = React.useRef(filters);
-
-  useEffect(() => {
-    latestRecsRef.current = scaledRecommendations;
-  }, [scaledRecommendations]);
-
-  useEffect(() => {
-    latestFiltersRef.current = filters;
-  }, [filters]);
-
-  useEffect(() => {
-    const checkAndDispatchScheduledTelegram = async () => {
-      if (isDispatchingTelegramRef.current) return;
-      isDispatchingTelegramRef.current = true;
-      try {
-        const enabled = localStorage.getItem('nba_notif_enabled') !== 'false';
-        if (!enabled) return;
-
-        const rawTimes = localStorage.getItem('nba_notif_times');
-        const timesList: string[] = rawTimes ? JSON.parse(rawTimes) : ['10:00', '16:00', '22:00'];
-        if (!Array.isArray(timesList) || timesList.length === 0) return;
-
-        const timezone = localStorage.getItem('nba_notif_timezone') || 'America/Bogota';
-        const chatId = (localStorage.getItem('nba_telegram_chat_id') || '5768108940').trim();
-        const botToken = (localStorage.getItem('nba_telegram_bot_token') || '8736180052:AAGqIjWCs2stWwZK3BO__Xv3wrOUZwLsbgI').trim();
-        if (!chatId || !botToken) return;
-
-        const now = new Date();
-        const formatter = new Intl.DateTimeFormat('en-CA', {
-          timeZone: timezone,
-          year: 'numeric',
-          month: '2-digit',
-          day: '2-digit',
-          hour: '2-digit',
-          minute: '2-digit',
-          hourCycle: 'h23'
-        });
-        const parts = formatter.formatToParts(now);
-        const yearStr = parts.find((p) => p.type === 'year')?.value || '2026';
-        const monthStr = parts.find((p) => p.type === 'month')?.value || '01';
-        const dayStr = parts.find((p) => p.type === 'day')?.value || '01';
-        const rawHour = parts.find((p) => p.type === 'hour')?.value || '00';
-        const hourStr = rawHour === '24' ? '00' : rawHour.padStart(2, '0');
-        const minuteStr = (parts.find((p) => p.type === 'minute')?.value || '00').padStart(2, '0');
-        const dateStr = `${yearStr}-${monthStr}-${dayStr}`;
-
-        let dispatchedMap: Record<string, boolean> = {};
-        try {
-          const rawDispatched = localStorage.getItem('nba_dispatched_slots');
-          if (rawDispatched) dispatchedMap = JSON.parse(rawDispatched);
-        } catch (e) {}
-
-        let matchedSlot: string | null = null;
-        let matchedKey: string | null = null;
-
-        for (const rawTime of timesList) {
-          const clean = (rawTime || '').trim();
-          if (!clean) continue;
-          const [tHourRaw, tMinRaw] = clean.split(':');
-          const tHour = (tHourRaw || '00').padStart(2, '0');
-          const tMin = (tMinRaw || '00').padStart(2, '0');
-          const normSlot = `${tHour}:${tMin}`;
-          const slotKey = `${dateStr}_${normSlot}`;
-
-          if (dispatchedMap[slotKey]) continue;
-
-          if (tHour === hourStr && Number(minuteStr) >= Number(tMin)) {
-            matchedSlot = normSlot;
-            matchedKey = slotKey;
-            break;
-          }
-        }
-
-        if (!matchedSlot || !matchedKey) return;
-
-        dispatchedMap[matchedKey] = true;
-        localStorage.setItem('nba_dispatched_slots', JSON.stringify(dispatchedMap));
-
-        const currentFilters = latestFiltersRef.current;
-        const currentRecs = latestRecsRef.current;
-
-        let handledByBackend = false;
-        try {
-          const res = await fetch('/api/notifications/run-check', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              force: true,
-              slotKey: matchedKey,
-              config: {
-                enabled: true,
-                times: timesList,
-                timezone,
-                telegramChatId: chatId,
-                telegramBotToken: botToken,
-                filters: currentFilters
-              }
-            })
-          });
-          const contentType = res.headers.get('content-type') || '';
-          if (res.ok && contentType.includes('application/json')) {
-            const json = await res.json();
-            if (json && json.success && (json.result?.executed || json.result?.alreadyDispatched)) {
-              handledByBackend = true;
-              if (json.result?.executed) {
-                showToast(`📨 Alerta automática enviada a Telegram (${matchedSlot})`);
-              }
-            }
-          }
-        } catch (e) {}
-
-        if (!handledByBackend) {
-          const activeRecs = currentRecs.filter((r) => r.status !== 'final');
-          const minEdge = typeof currentFilters.minEdge === 'number' ? currentFilters.minEdge : 1.5;
-          let candidatePool = activeRecs.filter((b) => {
-            if (currentFilters.mode === 'HIGH_PROB') {
-              return b.modelProb >= currentFilters.minProb;
-            }
-            return b.edge >= minEdge && b.evPct > 0;
-          });
-          if (candidatePool.length === 0) {
-            candidatePool = activeRecs.filter((b) => b.isPositiveValue && b.edge >= 1.5);
-          }
-
-          const scored = candidatePool.map((bet) => {
-            const sharpBonus = bet.sharpSignal?.isSharpAction ? 4.0 : bet.sharpSignal?.isTrapLine ? -6.0 : 0;
-            const confNorm = (bet.confidenceScore || 75) * 0.25;
-            const quantScore = Number(
-              Math.min(
-                99.5,
-                Math.max(
-                  25.0,
-                  bet.modelProb * 0.55 +
-                    bet.edge * 2.2 +
-                    bet.evPct * 0.4 +
-                    confNorm +
-                    sharpBonus
-                )
-              ).toFixed(1)
-            );
-            return { bet, quantScore };
-          });
-          scored.sort((a, b) => b.quantScore - a.quantScore);
-
-          const selectedFive: Array<{ bet: BetRecommendation; quantScore: number }> = [];
-          const usedKeys = new Set<string>();
-          for (const item of scored) {
-            const key = `${item.bet.gameId}-${item.bet.marketType}`;
-            if (!usedKeys.has(key)) {
-              usedKeys.add(key);
-              selectedFive.push(item);
-            }
-            if (selectedFive.length === 5) break;
-          }
-          if (selectedFive.length < 5) {
-            for (const item of scored) {
-              if (!selectedFive.some((s) => s.bet.id === item.bet.id)) {
-                selectedFive.push(item);
-              }
-              if (selectedFive.length === 5) break;
-            }
-          }
-
-          const top2FromTop5 = selectedFive.slice(0, 2);
-
-          const telegramUrl = `https://api.telegram.org/bot${botToken}/sendMessage`;
-          if (top2FromTop5.length === 0) {
-            await fetch(telegramUrl, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                chat_id: chatId,
-                text: `ℹ️ <b>NBA Quant Analytics — Reporte Automático (${matchedSlot})</b>\n\nSe analizaron los partidos de la cartelera y en este momento no se detectaron propuestas activas en el Top 5.`,
-                parse_mode: 'HTML',
-                disable_web_page_preview: true
-              })
-            });
-          } else {
-            for (let idx = 0; idx < top2FromTop5.length; idx++) {
-              const { bet: pick, quantScore } = top2FromTop5[idx];
-              const rank = idx + 1;
-              const timeInfo = getColombiaGameTimeInfo(
-                pick.gameDate,
-                pick.status,
-                pick.gameId,
-                pick.period,
-                pick.clock
-              );
-              const homeName = pick.homeTeam?.name || 'Local';
-              const awayName = pick.awayTeam?.name || 'Visitante';
-              const bestBook = pick.bookmakers?.bestBook || 'Consenso';
-              const bestOdds = pick.bookmakers?.bestOdds || pick.bookOdds;
-              const stakeUSD = formatStake(pick.suggestedStake, 'USD');
-              const stakeCOP = formatStake(pick.suggestedStake, 'COP');
-              const kellyPct = (pick.kellyFraction * 100).toFixed(2);
-              const msg =
-                `🟢 <b>TOP #${rank} DEL DÍA — APUESTA RECOMENDADA NBA (+EV)</b>\n\n` +
-                `🏀 <b>Partido:</b> ${awayName} @ ${homeName}\n` +
-                `⏰ <b>🇨🇴 Hora Colombia:</b> ${timeInfo.dateLabelCol}, ${timeInfo.startTimeCol} (⏳ ${timeInfo.countdownText})\n` +
-                `🎯 <b>Mercado:</b> ${pick.marketLabel}\n` +
-                `📌 <b>Selección:</b> <code>${pick.selection}</code>\n\n` +
-                `📊 <b>Cuota de Valor:</b> ${bestOdds.toFixed(2)} (${bestBook})\n` +
-                `📈 <b>Probabilidad Real Modelo:</b> ${pick.modelProb.toFixed(1)}% (Implícita Casa: ${pick.bookImpliedProb.toFixed(1)}%)\n` +
-                `💎 <b>Edge (+EV):</b> +${pick.edge.toFixed(2)}%\n\n` +
-                `💰 <b>Stake Kelly (25% Fraccional, tope 3%):</b> <b>${stakeCOP}</b> / <b>${stakeUSD}</b> (${kellyPct}%)\n` +
-                `🔍 <b>Score Cuantitativo Top 5:</b> ${quantScore}`;
-              await fetch(telegramUrl, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  chat_id: chatId,
-                  text: msg,
-                  parse_mode: 'HTML',
-                  disable_web_page_preview: true
-                })
-              });
-              await new Promise((r) => setTimeout(r, 300));
-            }
-          }
-          showToast(`📨 Alerta automática enviada a Telegram (${matchedSlot})`);
-        }
-      } catch (e) {
-        // silent
-      } finally {
-        isDispatchingTelegramRef.current = false;
-      }
-    };
-
-    const initTimeout = setTimeout(checkAndDispatchScheduledTelegram, 1500);
-    const schedInterval = setInterval(checkAndDispatchScheduledTelegram, 15000);
-    const handleConfigUpdated = () => {
-      setTimeout(checkAndDispatchScheduledTelegram, 300);
-    };
-    window.addEventListener('nba-notif-config-updated', handleConfigUpdated);
-
-    return () => {
-      clearTimeout(initTimeout);
-      clearInterval(schedInterval);
-      window.removeEventListener('nba-notif-config-updated', handleConfigUpdated);
     };
   }, []);
 
