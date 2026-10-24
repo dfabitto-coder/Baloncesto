@@ -1,9 +1,8 @@
-name: Despertador NBA Quant Telegram (Hourly Cloud Cron)
+name: NBA  (Hourly Cloud Cron)
 
 on:
   schedule:
-    # Se ejecuta en los servidores de GitHub cada hora en punto en segundo plano sin costo
-    - cron: '0 * * * *'
+    - cron: '15 * * * *'
   workflow_dispatch:
     inputs:
       force:
