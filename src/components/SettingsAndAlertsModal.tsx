@@ -33,7 +33,7 @@ import {
 
 interface SettingsAndAlertsModalProps {
   bankroll: BankrollState | null;
-  onUpdateBankroll: (initial: number, isPaperTrading: boolean) => void;
+  onUpdateBankroll: (initial: number) => void;
   onResetBankroll: () => void;
   onResetAuditHistory?: () => void;
   oddsApiKey?: string;
