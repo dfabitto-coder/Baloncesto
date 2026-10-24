@@ -38,8 +38,13 @@ jobs:
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY || '296c751e1fc6db445203f964692e1ec7' }}
           NOTIFICATION_TIMEZONE: ${{ secrets.NOTIFICATION_TIMEZONE || 'America/Bogota' }}
         run: |
-          # Al poner siempre --force, evitas que el reloj inestable de GitHub bloquee el envío.
-          # El script simplemente irá a Upstash, tomará los partidos filtrados por tu app y los enviará.
-          echo "🤖 Procesando alertas validadas por la app desde Upstash..."
-          npx --yes tsx scripts/nbaAlertsRunner.ts --force
+          if [ "${{ github.event.inputs.force }}" = "true" ]; then
+            echo "⚡ Modo manual: forzando verificación inmediata..."
+            npx --yes tsx scripts/nbaAlertsRunner.ts --force
+          else
+            echo "🔍 Modo automático: procesando datos validados por Upstash..."
+            # CAMBIA ESTA LÍNEA: Agrégale --force para evitar que el reloj de GitHub tire el flujo
+            npx --yes tsx scripts/nbaAlertsRunner.ts --force
+          fi
+
 
