@@ -1,6 +1,6 @@
 permissions: 
- contents: read
-name: NBA  (Hourly Cloud Cron)
+  contents: read
+name: NBA (Hourly Cloud Cron)
 
 on:
   schedule:
@@ -43,8 +43,5 @@ jobs:
             npx --yes tsx scripts/nbaAlertsRunner.ts --force
           else
             echo "🔍 Modo automático: procesando datos validados por Upstash..."
-            # CAMBIA ESTA LÍNEA: Agrégale --force para evitar que el reloj de GitHub tire el flujo
-            npx --yes tsx scripts/nbaAlertsRunner.ts --force
+            npx --yes tsx scripts/nbaAlertsRunner.ts
           fi
-
-
