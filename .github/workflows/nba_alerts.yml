@@ -42,6 +42,8 @@ jobs:
             echo "⚡ Modo manual: forzando verificación inmediata..."
             npx --yes tsx scripts/nbaAlertsRunner.ts --force
           else
-            echo "🔍 Modo automático: evaluando filtro inteligente de cuota..."
-            npx --yes tsx scripts/nbaAlertsRunner.ts
+            echo "🔍 Probando modo automático forzado..."
+            # CAMBIA ESTA LÍNEA: Añade --force al final
+            npx --yes tsx scripts/nbaAlertsRunner.ts --force
           fi
+
