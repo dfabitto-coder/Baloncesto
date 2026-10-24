@@ -11,7 +11,9 @@ import {
   Filter,
   Sparkles,
   PlusCircle,
-  Check
+  Check,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import { BetAuditLog, BetRecommendation, GameSummary, MarketType } from '../types/index.ts';
 import { Currency, formatCurrency } from '../utils/currency.ts';
@@ -93,12 +95,19 @@ export const TopMarketsTab: React.FC<TopMarketsTabProps> = ({
   const [selectedMarketFilter, setSelectedMarketFilter] = useState<MarketType | 'ALL'>('ALL');
   const [selectedMatchFilter, setSelectedMatchFilter] = useState<string>('ALL');
   const [activeSubView, setActiveSubView] = useState<'EVALUATED' | 'ACTIVE_BOARD'>('EVALUATED');
+  const [expandedCard, setExpandedCard] = useState<MarketType | null>(null);
 
   // Compute ranked markets sorted by winRate descending, then ROI descending
   const rankedMarkets = useMemo(() => {
     return ALL_MARKETS.map((mType) => {
       const perf = marketPerformance?.[mType] || { bets: 0, wins: 0, winRate: 0, profit: 0, roi: 0 };
+      
+      // Logs evaluados de este mercado específico
       const marketLogs = logs.filter((l) => l.marketType === mType && (l.resultStatus === 'WIN' || l.resultStatus === 'LOSS'));
+      
+      // Recomendaciones activas de este mercado específico
+      const activeMarketRecs = recommendations.filter((r) => r.marketType === mType && (r.modelProb >= 50 || r.edge > 0));
+
       const avgEdge =
         marketLogs.length > 0
           ? Number((marketLogs.reduce((acc, l) => acc + l.edge, 0) / marketLogs.length).toFixed(1))
@@ -107,7 +116,6 @@ export const TopMarketsTab: React.FC<TopMarketsTabProps> = ({
         marketLogs.length > 0
           ? Number((marketLogs.reduce((acc, l) => acc + l.modelProb, 0) / marketLogs.length).toFixed(1))
           : 0;
-      const activeCount = recommendations.filter((r) => r.marketType === mType && (r.modelProb >= 50 || r.edge > 0)).length;
 
       return {
         marketType: mType,
@@ -120,7 +128,9 @@ export const TopMarketsTab: React.FC<TopMarketsTabProps> = ({
         roi: perf.roi,
         avgEdge,
         avgProb,
-        activeCount
+        activeCount: activeMarketRecs.length,
+        marketLogs, // Agregado para el detalle
+        activeMarketRecs // Agregado para el detalle
       };
     }).sort((a, b) => {
       if (b.winRate !== a.winRate) return b.winRate - a.winRate;
@@ -183,6 +193,10 @@ export const TopMarketsTab: React.FC<TopMarketsTabProps> = ({
     });
   }, [games, recommendations, selectedMarketFilter]);
 
+  const toggleCard = (marketType: MarketType) => {
+    setExpandedCard((prev) => (prev === marketType ? null : marketType));
+  };
+
   return (
     <div className="space-y-6">
       {/* Header Banner */}
@@ -238,36 +252,21 @@ export const TopMarketsTab: React.FC<TopMarketsTabProps> = ({
         <div className="flex items-center justify-between px-1">
           <h3 className={`text-xs sm:text-sm font-bold uppercase tracking-wider flex items-center space-x-2 ${isDark ? 'text-zinc-300' : 'text-slate-700'}`}>
             <Award className="h-4 w-4 text-amber-400" />
-            <span>Ranking de Precisión por Mercado (Ordenado por % de Acierto)</span>
+            <span>Ranking de Precisión por Mercado (Toca una tarjeta para ver el detalle)</span>
           </h3>
-          {selectedMarketFilter !== 'ALL' && (
-            <button
-              onClick={() => setSelectedMarketFilter('ALL')}
-              className="text-xs font-semibold text-emerald-500 hover:underline"
-            >
-              Mostrar todos los mercados
-            </button>
-          )}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
           {rankedMarkets.map((item, index) => {
             const rank = index + 1;
-            const isSelected = selectedMarketFilter === item.marketType;
             const isTop3 = rank <= 3;
+            const isExpanded = expandedCard === item.marketType;
 
             return (
               <div
                 key={item.marketType}
-                onClick={() =>
-                  setSelectedMarketFilter(isSelected ? 'ALL' : item.marketType)
-                }
-                className={`group relative rounded-xl border p-4 transition-all cursor-pointer ${
-                  isSelected
-                    ? isDark
-                      ? 'border-emerald-500 bg-emerald-950/25 ring-1 ring-emerald-500/40'
-                      : 'border-emerald-500 bg-emerald-50/60 ring-1 ring-emerald-500/40'
-                    : isTop3
+                className={`group relative rounded-xl border p-4 transition-all flex flex-col justify-between ${
+                  isTop3
                     ? isDark
                       ? 'border-zinc-700/90 bg-zinc-900/90 hover:border-emerald-500/50'
                       : 'border-slate-300 bg-white hover:border-emerald-500/50 shadow-sm'
@@ -276,93 +275,160 @@ export const TopMarketsTab: React.FC<TopMarketsTabProps> = ({
                     : 'border-slate-200 bg-white/80 hover:border-slate-300'
                 }`}
               >
-                {/* Top Row: Rank Badge + Win Rate */}
-                <div className="flex items-start justify-between gap-2 mb-2.5">
-                  <div className="flex items-center space-x-2">
-                    <span
-                      className={`inline-flex items-center justify-center rounded-lg px-2.5 py-1 font-mono text-xs font-extrabold border ${
-                        rank === 1
-                          ? 'bg-amber-500/20 text-amber-400 border-amber-500/40'
-                          : rank === 2
-                          ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
-                          : rank === 3
-                          ? 'bg-cyan-500/20 text-cyan-400 border-cyan-500/40'
-                          : isDark
-                          ? 'bg-zinc-800 text-zinc-400 border-zinc-700'
-                          : 'bg-slate-100 text-slate-600 border-slate-200'
-                      }`}
-                    >
-                      #{rank} {rank === 1 ? 'TOP ACIERTO' : rank <= 3 ? 'DESTACADO' : ''}
-                    </span>
+                <div>
+                  {/* Top Row: Rank Badge + Win Rate */}
+                  <div className="flex items-start justify-between gap-2 mb-2.5">
+                    <div className="flex items-center space-x-2">
+                      <span
+                        className={`inline-flex items-center justify-center rounded-lg px-2.5 py-1 font-mono text-xs font-extrabold border ${
+                          rank === 1
+                            ? 'bg-amber-500/20 text-amber-400 border-amber-500/40'
+                            : rank === 2
+                            ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
+                            : rank === 3
+                            ? 'bg-cyan-500/20 text-cyan-400 border-cyan-500/40'
+                            : isDark
+                            ? 'bg-zinc-800 text-zinc-400 border-zinc-700'
+                            : 'bg-slate-100 text-slate-600 border-slate-200'
+                        }`}
+                      >
+                        #{rank} {rank === 1 ? 'TOP ACIERTO' : rank <= 3 ? 'DESTACADO' : ''}
+                      </span>
 
-                    <span className={`text-[10px] font-mono px-2 py-0.5 rounded border ${item.meta.badgeColor}`}>
-                      {item.marketType}
-                    </span>
-                  </div>
-
-                  <div className="text-right font-mono">
-                    <div
-                      className={`text-2xl font-extrabold leading-none ${
-                        item.winRate >= 65
-                          ? 'text-emerald-400'
-                          : item.winRate >= 55
-                          ? 'text-cyan-400'
-                          : 'text-amber-400'
-                      }`}
-                    >
-                      {item.winRate}%
+                      <span className={`text-[10px] font-mono px-2 py-0.5 rounded border ${item.meta.badgeColor}`}>
+                        {item.marketType}
+                      </span>
                     </div>
-                    <span className="text-[10px] text-zinc-400">
-                      {item.wins}A - {item.losses}F ({item.bets} eval.)
-                    </span>
+
+                    <div className="text-right font-mono">
+                      <div
+                        className={`text-2xl font-extrabold leading-none ${
+                          item.winRate >= 65
+                            ? 'text-emerald-400'
+                            : item.winRate >= 55
+                            ? 'text-cyan-400'
+                            : 'text-amber-400'
+                        }`}
+                      >
+                        {item.winRate}%
+                      </div>
+                      <span className="text-[10px] text-zinc-400">
+                        {item.wins}A - {item.losses}F ({item.bets} eval.)
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Title & Subtitle */}
+                  <div className="mb-3">
+                    <h4 className={`text-sm font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                      {item.meta.title}
+                    </h4>
+                    <p className={`text-[11px] line-clamp-1 ${isDark ? 'text-zinc-400' : 'text-slate-500'}`}>
+                      {item.meta.subtitle}
+                    </p>
+                  </div>
+
+                  {/* Progress Bar */}
+                  <div className={`w-full h-2 rounded-full overflow-hidden mb-3 ${isDark ? 'bg-zinc-800' : 'bg-slate-200'}`}>
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${
+                        rank === 1
+                          ? 'bg-gradient-to-r from-amber-400 to-emerald-400'
+                          : item.winRate >= 60
+                          ? 'bg-emerald-500'
+                          : 'bg-cyan-500'
+                      }`}
+                      style={{ width: `${Math.min(100, Math.max(8, item.winRate))}%` }}
+                    />
+                  </div>
+
+                  {/* Metrics Footer */}
+                  <div className={`grid grid-cols-3 gap-2 pt-2 border-t font-mono text-[11px] ${isDark ? 'border-zinc-800/80' : 'border-slate-100'}`}>
+                    <div>
+                      <span className="text-[10px] text-zinc-500 block">ROI Real</span>
+                      <span className={`font-bold ${item.roi >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {item.roi >= 0 ? '+' : ''}{item.roi}%
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-zinc-500 block">Beneficio</span>
+                      <span className={`font-bold ${item.profit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {item.profit >= 0 ? '+' : ''}{formatCurrency(item.profit, currency, { showCode: false, compact: true })}
+                      </span>
+                    </div>
+                    <div className="text-right">
+                      <span className="text-[10px] text-zinc-500 block">Activas Hoy</span>
+                      <span className={`font-bold ${isDark ? 'text-zinc-200' : 'text-slate-800'}`}>
+                        {item.activeCount} picks
+                      </span>
+                    </div>
                   </div>
                 </div>
 
-                {/* Title & Subtitle */}
-                <div className="mb-3">
-                  <h4 className={`text-sm font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                    {item.meta.title}
-                  </h4>
-                  <p className={`text-[11px] line-clamp-1 ${isDark ? 'text-zinc-400' : 'text-slate-500'}`}>
-                    {item.meta.subtitle}
-                  </p>
-                </div>
+                {/* Botón Desplegable para Detalle */}
+                <button
+                  onClick={() => toggleCard(item.marketType)}
+                  className={`mt-3 w-full py-1.5 flex items-center justify-center space-x-1 rounded-lg border text-xs font-semibold transition ${
+                    isDark
+                      ? 'border-zinc-700 bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+                      : 'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  <span>{isExpanded ? 'Ocultar Apuestas' : 'Ver Apuestas Detalladas'}</span>
+                  {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                </button>
 
-                {/* Progress Bar */}
-                <div className={`w-full h-2 rounded-full overflow-hidden mb-3 ${isDark ? 'bg-zinc-800' : 'bg-slate-200'}`}>
-                  <div
-                    className={`h-full rounded-full transition-all duration-500 ${
-                      rank === 1
-                        ? 'bg-gradient-to-r from-amber-400 to-emerald-400'
-                        : item.winRate >= 60
-                        ? 'bg-emerald-500'
-                        : 'bg-cyan-500'
-                    }`}
-                    style={{ width: `${Math.min(100, Math.max(8, item.winRate))}%` }}
-                  />
-                </div>
+                {/* CONTENIDO EXPANDIBLE: Lista detallada de apuestas */}
+                {isExpanded && (
+                  <div className={`mt-3 pt-3 border-t space-y-3 ${isDark ? 'border-zinc-700/80' : 'border-slate-200'}`}>
+                    
+                    {/* Evaluadas */}
+                    <div>
+                      <p className={`text-[11px] font-bold mb-1.5 ${isDark ? 'text-zinc-300' : 'text-slate-700'}`}>
+                        Evaluadas ({item.marketLogs.length}):
+                      </p>
+                      {item.marketLogs.length === 0 ? (
+                        <p className="text-[10px] text-zinc-500 italic">Sin apuestas evaluadas.</p>
+                      ) : (
+                        <div className="space-y-1.5 max-h-32 overflow-y-auto pr-1 custom-scrollbar">
+                          {item.marketLogs.map((log) => (
+                            <div key={log.id} className={`flex items-center justify-between p-1.5 rounded text-[11px] ${
+                              isDark ? 'bg-zinc-800/50' : 'bg-slate-100'
+                            }`}>
+                              <span className="truncate pr-2 font-medium">{log.selection}</span>
+                              {log.resultStatus === 'WIN' ? (
+                                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                              ) : (
+                                <XCircle className="h-3.5 w-3.5 text-rose-500 shrink-0" />
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
 
-                {/* Metrics Footer */}
-                <div className={`grid grid-cols-3 gap-2 pt-2 border-t font-mono text-[11px] ${isDark ? 'border-zinc-800/80' : 'border-slate-100'}`}>
-                  <div>
-                    <span className="text-[10px] text-zinc-500 block">ROI Real</span>
-                    <span className={`font-bold ${item.roi >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {item.roi >= 0 ? '+' : ''}{item.roi}%
-                    </span>
+                    {/* Activas Hoy */}
+                    <div>
+                      <p className={`text-[11px] font-bold mb-1.5 ${isDark ? 'text-zinc-300' : 'text-slate-700'}`}>
+                        Picks Activos Hoy ({item.activeMarketRecs.length}):
+                      </p>
+                      {item.activeMarketRecs.length === 0 ? (
+                        <p className="text-[10px] text-zinc-500 italic">No hay picks activos hoy.</p>
+                      ) : (
+                        <div className="space-y-1.5 max-h-32 overflow-y-auto pr-1 custom-scrollbar">
+                          {item.activeMarketRecs.map((pred) => (
+                            <div key={pred.id} className={`flex items-center justify-between p-1.5 rounded text-[11px] ${
+                              isDark ? 'bg-zinc-800/50' : 'bg-slate-100'
+                            }`}>
+                              <span className="truncate pr-2 font-medium">{pred.selection}</span>
+                              <span className="font-mono text-cyan-400 shrink-0">@{pred.bookOdds.toFixed(2)}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
-                  <div>
-                    <span className="text-[10px] text-zinc-500 block">Beneficio</span>
-                    <span className={`font-bold ${item.profit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {item.profit >= 0 ? '+' : ''}{formatCurrency(item.profit, currency, { showCode: false, compact: true })}
-                    </span>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-[10px] text-zinc-500 block">Activas Hoy</span>
-                    <span className={`font-bold ${isDark ? 'text-zinc-200' : 'text-slate-800'}`}>
-                      {item.activeCount} picks
-                    </span>
-                  </div>
-                </div>
+                )}
               </div>
             );
           })}
