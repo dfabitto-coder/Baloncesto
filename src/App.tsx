@@ -977,11 +977,14 @@ export default function App() {
     showToast(`Bankroll actualizado a ${formatCurrency(validInitial, currency)}. Todos los stakes fueron recalculados.`);
   };
 
-  const handleResetBankroll = async () => {
-    const targetResetUSD = currency === 'COP' ? 12.5 : 1000;
-    setInitialBankroll(targetResetUSD);
+    const handleResetBankroll = async () => {
+    const targetResetAmount = currency === 'COP' ? 50000 : 1000;
+    setInitialBankroll(targetResetAmount);
+    setIsPaperTrading(true); // Lo activamos por defecto al reiniciar
+    
     try {
-      localStorage.setItem('baloncesto_initial_bankroll', String(targetResetUSD));
+      localStorage.setItem('baloncesto_initial_bankroll', String(targetResetAmount));
+      localStorage.setItem('baloncesto_paper_trading', 'true');
     } catch (e) {}
 
     try {
@@ -992,11 +995,13 @@ export default function App() {
       saveUserSettingsToCloud(activeUser.email, {
         currency,
         theme,
-        initialBankroll: targetResetUSD,
-        isPaperTrading: false,
+        initialBankroll: targetResetAmount,
+        isPaperTrading: true,
         updatedAt: new Date().toISOString()
       });
     }
+    showToast(`Bankroll reiniciado a ${formatCurrency(targetResetAmount, currency)}.`);
+  };
     showToast(`Bankroll reiniciado a ${formatCurrency(targetResetUSD, currency)}.`);
   };
 
