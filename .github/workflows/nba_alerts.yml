@@ -4,7 +4,7 @@ name: NBA (Hourly Cloud Cron)
 
 on:
   schedule:
-    - cron: '*/15 * * * *'
+    - cron: '0 * * * *'
   workflow_dispatch:
     inputs:
       force:
