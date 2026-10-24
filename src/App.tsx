@@ -1,144 +1,39 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import {
-  Header
-} from './components/Header.tsx';
-import {
-  TopStatsSummary
-} from './components/TopStatsSummary.tsx';
-import {
-  GamesCarousel
-} from './components/GamesCarousel.tsx';
-import {
-  FilterPanel
-} from './components/FilterPanel.tsx';
-import {
-  BetsTable
-} from './components/BetsTable.tsx';
-import {
-  StatisticalBreakdownModal
-} from './components/StatisticalBreakdownModal.tsx';
-import {
-  HistoricalAuditModal
-} from './components/HistoricalAuditModal.tsx';
-import {
-  BacktestModal
-} from './components/BacktestModal.tsx';
-import {
-  SettingsAndAlertsModal
-} from './components/SettingsAndAlertsModal.tsx';
-import {
-  CorrelatedParlaySlip
-} from './components/CorrelatedParlaySlip.tsx';
-import {
-  TopMarketsTab
-} from './components/TopMarketsTab.tsx';
-import {
-  Top5SemaforoTab
-} from './components/Top5SemaforoTab.tsx';
-import type {
-  BankrollState,
-  BetAuditLog,
-  BetRecommendation,
-  CorrelatedParlay,
-  FilterPreset,
-  FilterSettings,
-  GameSummary,
-  ModelCalibrationState
-} from './types/index.ts';
+import { Header } from './components/Header.tsx';
+import { TopStatsSummary } from './components/TopStatsSummary.tsx';
+import { GamesCarousel } from './components/GamesCarousel.tsx';
+import { FilterPanel } from './components/FilterPanel.tsx';
+import { BetsTable } from './components/BetsTable.tsx';
+import { StatisticalBreakdownModal } from './components/StatisticalBreakdownModal.tsx';
+import { HistoricalAuditModal } from './components/HistoricalAuditModal.tsx';
+import { BacktestModal } from './components/BacktestModal.tsx';
+import { SettingsAndAlertsModal } from './components/SettingsAndAlertsModal.tsx';
+import { CorrelatedParlaySlip } from './components/CorrelatedParlaySlip.tsx';
+import { TopMarketsTab } from './components/TopMarketsTab.tsx';
+import { Top5SemaforoTab } from './components/Top5SemaforoTab.tsx';
+import type { BankrollState, BetAuditLog, BetRecommendation, CorrelatedParlay, FilterPreset, FilterSettings, GameSummary, ModelCalibrationState } from './types/index.ts';
 import { formatCurrency, formatStake } from './utils/currency.ts';
 import type { Currency } from './utils/currency.ts';
 import { getColombiaGameTimeInfo } from './utils/colombiaTime.ts';
-import {
-  getUserSettingsFromCloud,
-  getUserBetsFromCloud,
-  getUserCalibrationFromCloud,
-  saveUserSettingsToCloud,
-  saveUserBetToCloud,
-  saveUserCalibrationToCloud,
-  clearUserBetsInCloud,
-  getStoredUserSession
-} from './lib/uptash.ts';
+import { getUserSettingsFromCloud, getUserBetsFromCloud, getUserCalibrationFromCloud, saveUserSettingsToCloud, saveUserBetToCloud, saveUserCalibrationToCloud, clearUserBetsInCloud, getStoredUserSession } from './lib/uptash.ts';
 import type { AppUser } from './lib/uptash.ts';
 import { UptashCloudModal } from './components/UptashCloudModal.tsx';
-import {
-  computeDynamicMetrics,
-  recalculateRecommendationsForBankroll,
-  fetchOverviewHybrid,
-  evaluateAllBoardHybrid,
-  auditManager,
-  autoLearningEngine
-} from './services/quantRuntime.ts';
+import { computeDynamicMetrics, recalculateRecommendationsForBankroll, fetchOverviewHybrid, evaluateAllBoardHybrid, auditManager, autoLearningEngine } from './services/quantRuntime.ts';
 
 const DEFAULT_FILTERS: FilterSettings = {
-  mode: 'VALUE',
-  minEdge: 1.5,
-  minProb: 58.0,
-  minOdds: 1.15,
-  maxOdds: 5.50,
-  selectedMarkets: [
-    'MONEYLINE',
-    'SPREAD',
-    'TOTAL',
-    'TEAM_TOTAL',
-    'QUARTERS_HALVES',
-    'PLAYER_PROPS',
-    'TEAM_PROPS'
-  ],
-  includedTeams: [],
-  excludedTeams: [],
-  minConfidence: 45,
-  onlyInjuryGames: false,
-  onlySharpMoney: false,
-  preferredBookmaker: 'ALL',
-  dateFilter: 'all',
-  searchQuery: '',
-  sortField: 'edge',
-  sortDirection: 'desc'
+  mode: 'VALUE', minEdge: 1.5, minProb: 58.0, minOdds: 1.15, maxOdds: 5.50,
+  selectedMarkets: ['MONEYLINE', 'SPREAD', 'TOTAL', 'TEAM_TOTAL', 'QUARTERS_HALVES', 'PLAYER_PROPS', 'TEAM_PROPS'],
+  includedTeams: [], excludedTeams: [], minConfidence: 45, onlyInjuryGames: false, onlySharpMoney: false,
+  preferredBookmaker: 'ALL', dateFilter: 'all', searchQuery: '', sortField: 'edge', sortDirection: 'desc'
 };
 
 const DEFAULT_PRESETS: FilterPreset[] = [
-  {
-    id: 'preset-conservative',
-    name: 'Conservador (+4% Edge, Principales)',
-    mode: 'VALUE',
-    settings: {
-      minEdge: 4.0,
-      minOdds: 1.30,
-      maxOdds: 2.60,
-      minConfidence: 65,
-      selectedMarkets: ['MONEYLINE', 'SPREAD', 'TOTAL']
-    },
-    createdAt: '2026-10-21'
-  },
-  {
-    id: 'preset-high-prob',
-    name: 'Alta Certeza (>65% Win Prob)',
-    mode: 'HIGH_PROB',
-    settings: {
-      minProb: 65.0,
-      minOdds: 1.20,
-      maxOdds: 2.30,
-      minConfidence: 60,
-      selectedMarkets: ['MONEYLINE', 'PLAYER_PROPS', 'SPREAD']
-    },
-    createdAt: '2026-10-21'
-  },
-  {
-    id: 'preset-props',
-    name: 'Player Props (+4% Edge)',
-    mode: 'VALUE',
-    settings: {
-      minEdge: 4.0,
-      minOdds: 1.50,
-      maxOdds: 3.50,
-      selectedMarkets: ['PLAYER_PROPS']
-    },
-    createdAt: '2026-10-21'
-  }
+  { id: 'preset-conservative', name: 'Conservador (+4% Edge, Principales)', mode: 'VALUE', settings: { minEdge: 4.0, minOdds: 1.30, maxOdds: 2.60, minConfidence: 65, selectedMarkets: ['MONEYLINE', 'SPREAD', 'TOTAL'] }, createdAt: '2026-10-21' },
+  { id: 'preset-high-prob', name: 'Alta Certeza (>65% Win Prob)', mode: 'HIGH_PROB', settings: { minProb: 65.0, minOdds: 1.20, maxOdds: 2.30, minConfidence: 60, selectedMarkets: ['MONEYLINE', 'PLAYER_PROPS', 'SPREAD'] }, createdAt: '2026-10-21' },
+  { id: 'preset-props', name: 'Player Props (+4% Edge)', mode: 'VALUE', settings: { minEdge: 4.0, minOdds: 1.50, maxOdds: 3.50, selectedMarkets: ['PLAYER_PROPS'] }, createdAt: '2026-10-21' }
 ];
 
 export default function App() {
-  // Data State
   const [games, setGames] = useState<GameSummary[]>([]);
   const [recommendations, setRecommendations] = useState<BetRecommendation[]>([]);
   const [activeSource, setActiveSource] = useState<'ESPN' | 'FALLBACK'>('ESPN');
@@ -146,11 +41,9 @@ export default function App() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [baseModelState, setBaseModelState] = useState<ModelCalibrationState | null>(null);
 
-  // 👇 MOVIDO AQUÍ ARRIBA PARA EVITAR EL ERROR DE PANTALLA NEGRA
   const [activeUser, setActiveUser] = useState<AppUser | null>(() => getStoredUserSession());
   const [showCloudModal, setShowCloudModal] = useState(false);
 
-  // Persisted Bankroll Config & Audit Logs (works on Express, Vercel, and Firebase)
   const [initialBankroll, setInitialBankroll] = useState<number>(() => {
     try {
       const saved = localStorage.getItem('baloncesto_initial_bankroll');
@@ -159,20 +52,8 @@ export default function App() {
     return 1000;
   });
 
-  const [isPaperTrading, setIsPaperTrading] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem('baloncesto_paper_trading');
-      if (saved !== null) return saved === 'true';
-    } catch (e) {}
-    return false;
-  });
-
   const [oddsApiKey, setOddsApiKey] = useState<string>(() => {
-    try {
-      return localStorage.getItem('baloncesto_odds_api_key') || '';
-    } catch (e) {
-      return '';
-    }
+    try { return localStorage.getItem('baloncesto_odds_api_key') || ''; } catch (e) { return ''; }
   });
 
   const isLegacyDemoLog = (id: string) => /^audit-0(0[1-9]|1[0-2])$/.test(String(id || ''));
@@ -187,26 +68,14 @@ export default function App() {
         localStorage.setItem('baloncesto_cleanup_pending_v3', 'done');
         localStorage.setItem('baloncesto_cleanup_260_v1', 'done');
         auditManager.resetAuditHistory();
-        fetch('/api/audit/reset', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ gameIds: [] })
-        }).catch(() => {});
+        fetch('/api/audit/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gameIds: [] }) }).catch(() => {});
 
         if (saved !== null) {
           const parsed = JSON.parse(saved);
           if (Array.isArray(parsed)) {
-            const manualOnly = parsed.filter(
-              (l: BetAuditLog) =>
-                l &&
-                !String(l.id).startsWith('auto-') &&
-                !isLegacyDemoLog(l.id) &&
-                !String(l.actualScore || '').toLowerCase().includes('simulado')
-            );
+            const manualOnly = parsed.filter((l: BetAuditLog) => l && !String(l.id).startsWith('auto-') && !isLegacyDemoLog(l.id) && !String(l.actualScore || '').toLowerCase().includes('simulado'));
             localStorage.setItem('baloncesto_audit_logs', JSON.stringify(manualOnly));
-            if (manualOnly.length === 0) {
-              localStorage.setItem('baloncesto_history_cleared', 'true');
-            }
+            if (manualOnly.length === 0) localStorage.setItem('baloncesto_history_cleared', 'true');
             return manualOnly;
           }
         }
@@ -217,22 +86,15 @@ export default function App() {
 
       if (saved !== null) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          return parsed.filter((l: BetAuditLog) => l && !isLegacyDemoLog(l.id));
-        }
+        if (Array.isArray(parsed)) return parsed.filter((l: BetAuditLog) => l && !isLegacyDemoLog(l.id));
       }
-      if (isCleared) {
-        auditManager.resetAuditHistory();
-        return [];
-      }
+      if (isCleared) { auditManager.resetAuditHistory(); return []; }
     } catch (e) {}
     return [];
   });
 
   useEffect(() => {
-    try {
-      localStorage.setItem('baloncesto_audit_logs', JSON.stringify(auditLogs));
-    } catch (e) {}
+    try { localStorage.setItem('baloncesto_audit_logs', JSON.stringify(auditLogs)); } catch (e) {}
   }, [auditLogs]);
 
   const verifiedAuditLogs = useMemo(() => {
@@ -251,7 +113,6 @@ export default function App() {
         }
       }
     }
-
     return auditLogs.filter((log) => {
       if (!log || isLegacyDemoLog(log.id)) return false;
       if (String(log.actualScore || '').toLowerCase().includes('simulado')) return false;
@@ -264,17 +125,7 @@ export default function App() {
     });
   }, [auditLogs, games]);
 
-  const dynamicMetrics = useMemo(
-    () =>
-      computeDynamicMetrics(
-        verifiedAuditLogs,
-        recommendations,
-        initialBankroll,
-        isPaperTrading,
-        baseModelState
-      ),
-    [verifiedAuditLogs, recommendations, initialBankroll, isPaperTrading, baseModelState]
-  );
+  const dynamicMetrics = useMemo(() => computeDynamicMetrics(verifiedAuditLogs, recommendations, initialBankroll, baseModelState), [verifiedAuditLogs, recommendations, initialBankroll, baseModelState]);
 
   const bankroll = dynamicMetrics.bankroll;
   const marketPerformance = dynamicMetrics.marketPerformance;
@@ -282,14 +133,7 @@ export default function App() {
   const clvSummary = dynamicMetrics.clvSummary;
   const projectedRoi = dynamicMetrics.projectedRoi;
 
-  const scaledRecommendations = useMemo(
-    () =>
-      recalculateRecommendationsForBankroll(
-        recommendations,
-        bankroll?.currentBankroll || initialBankroll
-      ),
-    [recommendations, bankroll?.currentBankroll, initialBankroll]
-  );
+  const scaledRecommendations = useMemo(() => recalculateRecommendationsForBankroll(recommendations, bankroll?.currentBankroll || initialBankroll), [recommendations, bankroll?.currentBankroll, initialBankroll]);
 
   const [filters, setFilters] = useState<FilterSettings>(() => {
     try {
@@ -297,14 +141,7 @@ export default function App() {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed && typeof parsed === 'object') {
-          return {
-            ...DEFAULT_FILTERS,
-            ...parsed,
-            selectedMarkets:
-              Array.isArray(parsed.selectedMarkets) && parsed.selectedMarkets.length > 0
-                ? parsed.selectedMarkets
-                : DEFAULT_FILTERS.selectedMarkets
-          };
+          return { ...DEFAULT_FILTERS, ...parsed, selectedMarkets: Array.isArray(parsed.selectedMarkets) && parsed.selectedMarkets.length > 0 ? parsed.selectedMarkets : DEFAULT_FILTERS.selectedMarkets };
         }
       }
     } catch (e) {}
@@ -314,43 +151,24 @@ export default function App() {
   const [presets, setPresets] = useState<FilterPreset[]>(() => {
     try {
       const saved = localStorage.getItem('baloncesto_presets');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
+      if (saved) { const parsed = JSON.parse(saved); if (Array.isArray(parsed)) return parsed; }
     } catch (e) {}
     return DEFAULT_PRESETS;
   });
 
   useEffect(() => {
-    try {
-      localStorage.setItem('baloncesto_filters', JSON.stringify(filters));
-    } catch (e) {}
-    fetch('/api/notifications/config', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ filters })
-    }).catch(() => {});
-
+    try { localStorage.setItem('baloncesto_filters', JSON.stringify(filters)); } catch (e) {}
+    fetch('/api/notifications/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ filters }) }).catch(() => {});
     if (activeUser) {
-      saveUserSettingsToCloud(activeUser.email, {
-        filters: filters,
-        updatedAt: new Date().toISOString()
-      } as any);
+      saveUserSettingsToCloud(activeUser.email, { filters: filters, updatedAt: new Date().toISOString() } as any);
       localStorage.setItem('baloncesto_last_sync', new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }));
     }
   }, [filters, activeUser]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('baloncesto_presets', JSON.stringify(presets));
-    } catch (e) {}
-
+    try { localStorage.setItem('baloncesto_presets', JSON.stringify(presets)); } catch (e) {}
     if (activeUser) {
-      saveUserSettingsToCloud(activeUser.email, {
-        presets: presets,
-        updatedAt: new Date().toISOString()
-      } as any);
+      saveUserSettingsToCloud(activeUser.email, { presets: presets, updatedAt: new Date().toISOString() } as any);
       localStorage.setItem('baloncesto_last_sync', new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }));
     }
   }, [presets, activeUser]);
@@ -358,78 +176,45 @@ export default function App() {
   const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<'MAIN' | 'TOP_5' | 'TOP_MARKETS' | 'HISTORY'>('MAIN');
   const [isEvaluatingBoard, setIsEvaluatingBoard] = useState(false);
-  
   const [showLiveOnly, setShowLiveOnly] = useState(false);
 
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
-    try {
-      const saved = localStorage.getItem('baloncesto_theme');
-      if (saved === 'light' || saved === 'dark') return saved;
-    } catch (e) {}
+    try { const saved = localStorage.getItem('baloncesto_theme'); if (saved === 'light' || saved === 'dark') return saved; } catch (e) {}
     return 'dark';
   });
 
   useEffect(() => {
     if (theme === 'light') {
-      document.documentElement.classList.remove('dark');
-      document.documentElement.classList.add('light');
-      document.body.classList.remove('dark');
-      document.body.classList.add('light');
+      document.documentElement.classList.remove('dark'); document.documentElement.classList.add('light');
+      document.body.classList.remove('dark'); document.body.classList.add('light');
     } else {
-      document.documentElement.classList.remove('light');
-      document.documentElement.classList.add('dark');
-      document.body.classList.remove('light');
-      document.body.classList.add('dark');
+      document.documentElement.classList.remove('light'); document.documentElement.classList.add('dark');
+      document.body.classList.remove('light'); document.body.classList.add('dark');
     }
   }, [theme]);
 
   const toggleTheme = () => {
     setTheme((prev) => {
       const next = prev === 'dark' ? 'light' : 'dark';
-      try {
-        localStorage.setItem('baloncesto_theme', next);
-      } catch (e) {}
-      if (activeUser) {
-        saveUserSettingsToCloud(activeUser.email, {
-          currency,
-          theme: next,
-          initialBankroll: bankroll?.currentBankroll || 1000,
-          isPaperTrading: false,
-          updatedAt: new Date().toISOString()
-        });
-      }
+      try { localStorage.setItem('baloncesto_theme', next); } catch (e) {}
+      if (activeUser) saveUserSettingsToCloud(activeUser.email, { currency, theme: next, initialBankroll: bankroll?.currentBankroll || 1000, updatedAt: new Date().toISOString() });
       return next;
     });
   };
 
   const [currency, setCurrency] = useState<Currency>(() => {
-    try {
-      const saved = localStorage.getItem('baloncesto_currency');
-      if (saved === 'COP' || saved === 'USD') return saved;
-    } catch (e) {}
+    try { const saved = localStorage.getItem('baloncesto_currency'); if (saved === 'COP' || saved === 'USD') return saved; } catch (e) {}
     return 'USD';
   });
 
   const handleChangeCurrency = (newCurrency: Currency) => {
     setCurrency(newCurrency);
-    try {
-      localStorage.setItem('baloncesto_currency', newCurrency);
-    } catch (e) {}
-    if (activeUser) {
-      saveUserSettingsToCloud(activeUser.email, {
-        currency: newCurrency,
-        theme,
-        initialBankroll: bankroll?.currentBankroll || 1000,
-        isPaperTrading: false,
-        updatedAt: new Date().toISOString()
-      });
-    }
-    showToast(`Moneda cambiada a ${newCurrency} (${newCurrency === 'COP' ? 'Pesos Colombianos' : 'Dólares USD'}).`);
+    try { localStorage.setItem('baloncesto_currency', newCurrency); } catch (e) {}
+    if (activeUser) saveUserSettingsToCloud(activeUser.email, { currency: newCurrency, theme, initialBankroll: bankroll?.currentBankroll || 1000, updatedAt: new Date().toISOString() });
+    showToast(`Moneda cambiada a ${newCurrency}.`);
   };
 
-  const toggleCurrency = () => {
-    handleChangeCurrency(currency === 'USD' ? 'COP' : 'USD');
-  };
+  const toggleCurrency = () => handleChangeCurrency(currency === 'USD' ? 'COP' : 'USD');
 
   const [analyzingBet, setAnalyzingBet] = useState<BetRecommendation | null>(null);
   const [showBacktestModal, setShowBacktestModal] = useState(false);
@@ -450,67 +235,32 @@ export default function App() {
       try {
         const cloudSettings = await getUserSettingsFromCloud(email);
         if (cloudSettings) {
-          if (cloudSettings.currency) {
-            setCurrency(cloudSettings.currency);
-            try { localStorage.setItem('baloncesto_currency', cloudSettings.currency); } catch (e) {}
-          }
-          if (cloudSettings.theme) {
-            setTheme(cloudSettings.theme);
-            try { localStorage.setItem('baloncesto_theme', cloudSettings.theme); } catch (e) {}
-          }
-          if (cloudSettings.initialBankroll && cloudSettings.initialBankroll > 0) {
-            setInitialBankroll(cloudSettings.initialBankroll);
-            try { localStorage.setItem('baloncesto_initial_bankroll', String(cloudSettings.initialBankroll)); } catch (e) {}
-          }
-          if (typeof cloudSettings.oddsApiKey === 'string') {
-            setOddsApiKey(cloudSettings.oddsApiKey);
-            try { localStorage.setItem('baloncesto_odds_api_key', cloudSettings.oddsApiKey); } catch (e) {}
-          }
-
-          if (cloudSettings.presets && Array.isArray(cloudSettings.presets)) {
-            setPresets(cloudSettings.presets);
-            try { localStorage.setItem('baloncesto_presets', JSON.stringify(cloudSettings.presets)); } catch (e) {}
-          }
-          if (cloudSettings.filters) {
-            setFilters((prev) => ({ ...prev, ...cloudSettings.filters }));
-          }
+          if (cloudSettings.currency) { setCurrency(cloudSettings.currency); try { localStorage.setItem('baloncesto_currency', cloudSettings.currency); } catch (e) {} }
+          if (cloudSettings.theme) { setTheme(cloudSettings.theme); try { localStorage.setItem('baloncesto_theme', cloudSettings.theme); } catch (e) {} }
+          if (cloudSettings.initialBankroll && cloudSettings.initialBankroll > 0) { setInitialBankroll(cloudSettings.initialBankroll); try { localStorage.setItem('baloncesto_initial_bankroll', String(cloudSettings.initialBankroll)); } catch (e) {} }
+          if (typeof cloudSettings.oddsApiKey === 'string') { setOddsApiKey(cloudSettings.oddsApiKey); try { localStorage.setItem('baloncesto_odds_api_key', cloudSettings.oddsApiKey); } catch (e) {} }
+          if (cloudSettings.presets && Array.isArray(cloudSettings.presets)) { setPresets(cloudSettings.presets); try { localStorage.setItem('baloncesto_presets', JSON.stringify(cloudSettings.presets)); } catch (e) {} }
+          if (cloudSettings.filters) setFilters((prev) => ({ ...prev, ...cloudSettings.filters }));
         }
-
         const cloudCalibration = await getUserCalibrationFromCloud(email);
-        if (cloudCalibration) {
-          setBaseModelState(cloudCalibration);
-        }
-
+        if (cloudCalibration) setBaseModelState(cloudCalibration);
         const isHistoryCleared = localStorage.getItem('baloncesto_history_cleared') === 'true';
         if (!isHistoryCleared) {
           const cloudBets = await getUserBetsFromCloud(email);
           if (cloudBets && cloudBets.length > 0) {
-            const cleanCloudBets = cloudBets.filter(
-              (b) =>
-                b &&
-                !isLegacyDemoLog(b.id) &&
-                !String(b.id).startsWith('auto-') &&
-                !String(b.actualScore || '').toLowerCase().includes('simulado')
-            );
+            const cleanCloudBets = cloudBets.filter(b => b && !isLegacyDemoLog(b.id) && !String(b.id).startsWith('auto-') && !String(b.actualScore || '').toLowerCase().includes('simulado'));
             if (cleanCloudBets.length > 0) {
               setAuditLogs((prev) => {
                 const cloudIds = new Set(cleanCloudBets.map((b) => b.id));
-                const merged = [...cleanCloudBets, ...prev.filter((p) => !cloudIds.has(p.id))];
-                return merged;
+                return [...cleanCloudBets, ...prev.filter((p) => !cloudIds.has(p.id))];
               });
             }
           }
         }
-      } catch (err: any) {
-        console.warn('Uptash auto-sync note:', err);
-      }
+      } catch (err) { console.warn('Uptash auto-sync note:', err); }
     };
-
     const storedUser = getStoredUserSession();
-    if (storedUser) {
-      setActiveUser(storedUser);
-      syncUserData(storedUser.email);
-    }
+    if (storedUser) { setActiveUser(storedUser); syncUserData(storedUser.email); }
   }, []);
 
   const loadData = async (silent = false, forceRefresh = false) => {
@@ -532,17 +282,9 @@ export default function App() {
 
         for (const g of fetchedGames) {
           if (!g || !g.id) continue;
-          const isGameFinal =
-            g.status === 'final' ||
-            (g.status as string) === 'post' ||
-            (g.homeTeam?.score > 0 &&
-              g.awayTeam?.score > 0 &&
-              g.statusDetail?.toLowerCase().includes('final') &&
-              !g.statusDetail?.toLowerCase().includes('simulado'));
-
-          if (isGameFinal) {
-            finalGamesById.set(g.id, g);
-          } else {
+          const isGameFinal = g.status === 'final' || (g.status as string) === 'post' || (g.homeTeam?.score > 0 && g.awayTeam?.score > 0 && g.statusDetail?.toLowerCase().includes('final') && !g.statusDetail?.toLowerCase().includes('simulado'));
+          if (isGameFinal) finalGamesById.set(g.id, g);
+          else {
             pendingGameIds.add(g.id);
             const awayDisp = (g.awayTeam?.displayName || g.awayTeam?.name || g.awayTeam?.abbrev || '').toLowerCase().trim();
             const homeDisp = (g.homeTeam?.displayName || g.homeTeam?.name || g.homeTeam?.abbrev || '').toLowerCase().trim();
@@ -554,25 +296,13 @@ export default function App() {
           }
         }
 
-        const rawIncoming: BetAuditLog[] = [
-          ...(data.learningResult?.settledBets || []),
-          ...(Array.isArray(data.auditLogs) ? data.auditLogs : []),
-          ...(Array.isArray(data.logs) ? data.logs : [])
-        ];
-
+        const rawIncoming: BetAuditLog[] = [...(data.learningResult?.settledBets || []), ...(Array.isArray(data.auditLogs) ? data.auditLogs : []), ...(Array.isArray(data.logs) ? data.logs : [])];
         const incomingById = new Map<string, BetAuditLog>();
-        for (const item of rawIncoming) {
-          if (item && item.id) {
-            incomingById.set(item.id, item);
-          }
-        }
+        for (const item of rawIncoming) { if (item && item.id) incomingById.set(item.id, item); }
         const incomingSettled = Array.from(incomingById.values());
 
         let ignoredIds: string[] = [];
-        try {
-          const rawIgnored = localStorage.getItem('baloncesto_ignored_game_ids');
-          if (rawIgnored) ignoredIds = JSON.parse(rawIgnored);
-        } catch (e) {}
+        try { const rawIgnored = localStorage.getItem('baloncesto_ignored_game_ids'); if (rawIgnored) ignoredIds = JSON.parse(rawIgnored); } catch (e) {}
         const ignoredSet = new Set(ignoredIds);
 
         const validNewBets = incomingSettled.filter((b: BetAuditLog) => {
@@ -587,176 +317,71 @@ export default function App() {
         });
 
         const settledByKey = new Map<string, BetAuditLog>();
-        for (const b of validNewBets) {
-          if (b.resultStatus !== 'PENDING') {
-            settledByKey.set(b.id, b);
-            settledByKey.set(`${b.gameId}__${b.marketType}__${b.selection}`, b);
-          }
-        }
+        for (const b of validNewBets) { if (b.resultStatus !== 'PENDING') { settledByKey.set(b.id, b); settledByKey.set(`${b.gameId}__${b.marketType}__${b.selection}`, b); } }
 
         setAuditLogs((prev) => {
           let changed = false;
-
           const cleanedPrev = prev.filter((l) => {
-            if (!l || isLegacyDemoLog(l.id)) {
-              changed = true;
-              return false;
-            }
-            if (String(l.actualScore || '').toLowerCase().includes('simulado')) {
-              changed = true;
-              return false;
-            }
+            if (!l || isLegacyDemoLog(l.id) || String(l.actualScore || '').toLowerCase().includes('simulado')) { changed = true; return false; }
             if (l.resultStatus !== 'PENDING') {
-              if (pendingGameIds.has(l.gameId)) {
-                changed = true;
-                return false;
-              }
+              if (pendingGameIds.has(l.gameId)) { changed = true; return false; }
               const normMatch = (l.match || '').toLowerCase().trim();
-              if (normMatch && pendingMatches.has(normMatch)) {
-                changed = true;
-                return false;
-              }
+              if (normMatch && pendingMatches.has(normMatch)) { changed = true; return false; }
             }
             return true;
           });
 
           const updatedPrev = cleanedPrev.map((existingLog) => {
             if (existingLog.resultStatus !== 'PENDING') return existingLog;
-
-            const matchSettled =
-              settledByKey.get(existingLog.id) ||
-              settledByKey.get(`${existingLog.gameId}__${existingLog.marketType}__${existingLog.selection}`);
+            const matchSettled = settledByKey.get(existingLog.id) || settledByKey.get(`${existingLog.gameId}__${existingLog.marketType}__${existingLog.selection}`);
             if (matchSettled && matchSettled.resultStatus !== 'PENDING') {
               changed = true;
-              return {
-                ...existingLog,
-                resultStatus: matchSettled.resultStatus,
-                actualScore: matchSettled.actualScore,
-                closingOdds: matchSettled.closingOdds,
-                clvPct: matchSettled.clvPct,
-                pnl: matchSettled.pnl
-              };
+              return { ...existingLog, resultStatus: matchSettled.resultStatus, actualScore: matchSettled.actualScore, closingOdds: matchSettled.closingOdds, clvPct: matchSettled.clvPct, pnl: matchSettled.pnl };
             }
-
             const finGame = finalGamesById.get(existingLog.gameId);
             if (finGame) {
-              const evalRes = autoLearningEngine.evaluatePredictionOutcome(
-                {
-                  gameId: finGame.id,
-                  marketType: existingLog.marketType,
-                  marketLabel: existingLog.marketLabel,
-                  selection: existingLog.selection,
-                  homeTeam: finGame.homeTeam,
-                  awayTeam: finGame.awayTeam,
-                  bookOdds: existingLog.bookOdds,
-                  modelProb: existingLog.modelProb
-                } as unknown as BetRecommendation,
-                finGame.homeTeam.score,
-                finGame.awayTeam.score
-              );
+              const evalRes = autoLearningEngine.evaluatePredictionOutcome({ gameId: finGame.id, marketType: existingLog.marketType, marketLabel: existingLog.marketLabel, selection: existingLog.selection, homeTeam: finGame.homeTeam, awayTeam: finGame.awayTeam, bookOdds: existingLog.bookOdds, modelProb: existingLog.modelProb } as unknown as BetRecommendation, finGame.homeTeam.score, finGame.awayTeam.score);
               const stake = existingLog.actualStake || existingLog.suggestedStake || 25;
               const closingOdds = existingLog.bookOdds > 1.8 ? Number((existingLog.bookOdds - 0.06).toFixed(2)) : existingLog.bookOdds;
               const clvPct = Number(((existingLog.bookOdds / closingOdds - 1) * 100).toFixed(2));
-              const pnl =
-                evalRes.status === 'WIN'
-                  ? Number((stake * (existingLog.bookOdds - 1)).toFixed(2))
-                  : evalRes.status === 'LOSS'
-                  ? -stake
-                  : 0;
+              const pnl = evalRes.status === 'WIN' ? Number((stake * (existingLog.bookOdds - 1)).toFixed(2)) : evalRes.status === 'LOSS' ? -stake : 0;
               changed = true;
-              return {
-                ...existingLog,
-                resultStatus: evalRes.status,
-                actualScore: evalRes.scoreDetail,
-                closingOdds,
-                clvPct,
-                pnl
-              };
+              return { ...existingLog, resultStatus: evalRes.status, actualScore: evalRes.scoreDetail, closingOdds, clvPct, pnl };
             }
-
             return existingLog;
           });
 
           const existingIds = new Set(updatedPrev.map((l) => l.id));
-          const existingCompKeys = new Set(
-            updatedPrev.map((l) => `${l.gameId}__${l.marketType}__${l.selection}`)
-          );
-
-          const newItems = validNewBets.filter(
-            (b: BetAuditLog) =>
-              !existingIds.has(b.id) &&
-              !existingCompKeys.has(`${b.gameId}__${b.marketType}__${b.selection}`)
-          );
-
-          if (newItems.length > 0) {
-            changed = true;
-            try {
-              localStorage.removeItem('baloncesto_history_cleared');
-            } catch (e) {}
-          }
-
+          const existingCompKeys = new Set(updatedPrev.map((l) => `${l.gameId}__${l.marketType}__${l.selection}`));
+          const newItems = validNewBets.filter((b: BetAuditLog) => !existingIds.has(b.id) && !existingCompKeys.has(`${b.gameId}__${b.marketType}__${b.selection}`));
+          if (newItems.length > 0) { changed = true; try { localStorage.removeItem('baloncesto_history_cleared'); } catch (e) {} }
           return changed ? [...newItems, ...updatedPrev] : prev;
         });
 
-        if (data.learningResult?.recalibrated && activeUser && data.modelState) {
-          saveUserCalibrationToCloud(activeUser.email, data.modelState);
-        }
+        if (data.learningResult?.recalibrated && activeUser && data.modelState) saveUserCalibrationToCloud(activeUser.email, data.modelState);
       }
-    } catch (err) {
-      console.error('Error fetching overview:', err);
-    } finally {
-      if (!silent) setIsRefreshing(false);
-    }
+    } catch (err) { console.error('Error fetching overview:', err); }
+    finally { if (!silent) setIsRefreshing(false); }
   };
 
   useEffect(() => {
     loadData(false, false);
-    const liveInterval = setInterval(() => {
-    loadData(true, false);
-    }, 60000);
-
-    const fiveMinWorkerInterval = setInterval(() => {
-      loadData(true, true);
-    }, 5 * 60 * 1000);
-
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        loadData(true, true);
-      }
-    };
+    const liveInterval = setInterval(() => loadData(true, false), 60000);
+    const fiveMinWorkerInterval = setInterval(() => loadData(true, true), 5 * 60 * 1000);
+    const handleVisibility = () => { if (document.visibilityState === 'visible') loadData(true, true); };
     document.addEventListener('visibilitychange', handleVisibility);
-
-    return () => {
-      clearInterval(liveInterval);
-      clearInterval(fiveMinWorkerInterval);
-      document.removeEventListener('visibilitychange', handleVisibility);
-    };
+    return () => { clearInterval(liveInterval); clearInterval(fiveMinWorkerInterval); document.removeEventListener('visibilitychange', handleVisibility); };
   }, []);
 
   const handleSavePreset = (name: string) => {
-    if (!name || !name.trim()) {
-      showToast('Por favor, ingresa un nombre válido para el preset.');
-      return;
-    }
-    const newPreset: FilterPreset = {
-      id: `preset-${Date.now()}`,
-      name: name.trim(),
-      mode: filters.mode,
-      settings: { ...filters },
-      createdAt: new Date().toISOString().split('T')[0]
-    };
+    if (!name || !name.trim()) { showToast('Por favor, ingresa un nombre válido para el preset.'); return; }
+    const newPreset: FilterPreset = { id: `preset-${Date.now()}`, name: name.trim(), mode: filters.mode, settings: { ...filters }, createdAt: new Date().toISOString().split('T')[0] };
     setPresets((prev) => [...prev, newPreset]);
     showToast(`Preset "${name.trim()}" guardado con éxito.`);
   };
 
   const handleLoadPreset = (preset: FilterPreset) => {
-    setFilters((prevFilters) => ({
-      ...prevFilters,
-      ...preset.settings,
-      mode: preset.mode,
-      sortField: preset.mode === 'VALUE' ? 'edge' : 'modelProb',
-      sortDirection: 'desc'
-    }));
+    setFilters((prevFilters) => ({ ...prevFilters, ...preset.settings, mode: preset.mode, sortField: preset.mode === 'VALUE' ? 'edge' : 'modelProb', sortDirection: 'desc' }));
     showToast(`Preset "${preset.name}" aplicado.`);
   };
 
@@ -766,71 +391,32 @@ export default function App() {
   };
 
   const handleResetFilters = () => {
-    setSelectedGameId(null);
-    setFilters(DEFAULT_FILTERS);
-    try {
-      localStorage.setItem('baloncesto_filters', JSON.stringify(DEFAULT_FILTERS));
-    } catch (e) {}
+    setSelectedGameId(null); setFilters(DEFAULT_FILTERS);
+    try { localStorage.setItem('baloncesto_filters', JSON.stringify(DEFAULT_FILTERS)); } catch (e) {}
     showToast('Filtros restablecidos a los valores por defecto.');
   };
 
   const handleSortChange = (field: any) => {
-    if (filters.sortField === field) {
-      setFilters({
-        ...filters,
-        sortDirection: filters.sortDirection === 'asc' ? 'desc' : 'asc'
-      });
-    } else {
-      setFilters({
-        ...filters,
-        sortField: field,
-        sortDirection: 'desc'
-      });
-    }
+    if (filters.sortField === field) setFilters({ ...filters, sortDirection: filters.sortDirection === 'asc' ? 'desc' : 'asc' });
+    else setFilters({ ...filters, sortField: field, sortDirection: 'desc' });
   };
 
   const handlePlaceBet = async (bet: BetRecommendation) => {
     const stake = bet.suggestedStake || 25;
     const newEntry: BetAuditLog = {
-      id: `audit-${Date.now()}`,
-      gameId: bet.gameId,
-      gameDate: bet.gameDate ? bet.gameDate.split('T')[0] : new Date().toISOString().split('T')[0],
-      match: `${bet.awayTeam?.name || 'Vis'} @ ${bet.homeTeam?.name || 'Local'}`,
-      marketType: bet.marketType,
-      marketLabel: bet.marketLabel,
-      selection: bet.selection,
-      bookOdds: bet.bookOdds,
-      modelProb: bet.modelProb,
-      impliedProb: bet.bookImpliedProb,
-      edge: bet.edge,
-      suggestedStake: stake,
-      actualStake: stake,
-      resultStatus: 'PENDING',
-      pnl: 0,
-      simulated: isPaperTrading,
-      timestamp: new Date().toISOString()
+      id: `audit-${Date.now()}`, gameId: bet.gameId, gameDate: bet.gameDate ? bet.gameDate.split('T')[0] : new Date().toISOString().split('T')[0],
+      match: `${bet.awayTeam?.name || 'Vis'} @ ${bet.homeTeam?.name || 'Local'}`, marketType: bet.marketType, marketLabel: bet.marketLabel, selection: bet.selection,
+      bookOdds: bet.bookOdds, modelProb: bet.modelProb, impliedProb: bet.bookImpliedProb, edge: bet.edge, suggestedStake: stake, actualStake: stake,
+      resultStatus: 'PENDING', pnl: 0, simulated: false, timestamp: new Date().toISOString()
     };
-
     try {
       localStorage.removeItem('baloncesto_history_cleared');
-      fetch('/api/bankroll/bet', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bet: { ...newEntry, stake } })
-      }).catch(() => {});
+      fetch('/api/bankroll/bet', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bet: { ...newEntry, stake } }) }).catch(() => {});
     } catch (e) {}
-
     setAuditLogs((prev) => [newEntry, ...prev]);
-
     if (activeUser) {
       saveUserBetToCloud(activeUser.email, newEntry);
-      saveUserSettingsToCloud(activeUser.email, {
-        currency,
-        theme,
-        initialBankroll,
-        isPaperTrading,
-        updatedAt: new Date().toISOString()
-      });
+      saveUserSettingsToCloud(activeUser.email, { currency, theme, initialBankroll, updatedAt: new Date().toISOString() });
       localStorage.setItem('baloncesto_last_sync', new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }));
     }
     showToast(`Apuesta registrada: ${bet.selection} (${formatStake(stake, currency)})`);
@@ -839,236 +425,99 @@ export default function App() {
   const handleToggleParlayLeg = (bet: BetRecommendation) => {
     setParlayBets((prev) => {
       const exists = prev.some((b) => b.id === bet.id);
-      if (exists) {
-        showToast(`Quitada del boleto: ${bet.selection}`);
-        return prev.filter((b) => b.id !== bet.id);
-      } else {
-        if (prev.length >= 6) {
-          showToast('Máximo 6 selecciones por combinada.');
-          return prev;
-        }
-        showToast(`Añadida al boleto inteligente: ${bet.selection}`);
-        setIsParlayOpen(true);
-        return [...prev, bet];
+      if (exists) { showToast(`Quitada del boleto: ${bet.selection}`); return prev.filter((b) => b.id !== bet.id); }
+      else {
+        if (prev.length >= 6) { showToast('Máximo 6 selecciones por combinada.'); return prev; }
+        showToast(`Añadida al boleto inteligente: ${bet.selection}`); setIsParlayOpen(true); return [...prev, bet];
       }
     });
   };
 
   const handlePlaceParlay = async (parlay: CorrelatedParlay, stake: number) => {
-    const matchLabel = `SGP Combinada (${parlay.legs.length} selecciones)`;
     const newEntry: BetAuditLog = {
-      id: `audit-parlay-${Date.now()}`,
-      gameId: parlay.id,
-      gameDate: new Date().toISOString().split('T')[0],
-      match: matchLabel,
-      marketType: 'TEAM_PROPS',
-      marketLabel: `Combinada SGP (${parlay.correlationType === 'POSITIVE_SYNERGY' ? 'Correlacionada' : 'Multievento'})`,
-      selection: parlay.legs.map((l) => l.selection).join(' & '),
-      bookOdds: parlay.combinedBookOdds,
-      modelProb: Number(((1 / parlay.correlatedTrueOdds) * 100).toFixed(1)),
-      impliedProb: Number(((1 / parlay.combinedBookOdds) * 100).toFixed(1)),
-      edge: parlay.parlayEvPct,
-      suggestedStake: stake,
-      actualStake: stake,
-      resultStatus: 'PENDING',
-      pnl: 0,
-      simulated: isPaperTrading,
-      timestamp: new Date().toISOString()
+      id: `audit-parlay-${Date.now()}`, gameId: parlay.id, gameDate: new Date().toISOString().split('T')[0], match: `SGP Combinada (${parlay.legs.length} selecciones)`,
+      marketType: 'TEAM_PROPS', marketLabel: `Combinada SGP`, selection: parlay.legs.map((l) => l.selection).join(' & '), bookOdds: parlay.combinedBookOdds,
+      modelProb: Number(((1 / parlay.correlatedTrueOdds) * 100).toFixed(1)), impliedProb: Number(((1 / parlay.combinedBookOdds) * 100).toFixed(1)), edge: parlay.parlayEvPct,
+      suggestedStake: stake, actualStake: stake, resultStatus: 'PENDING', pnl: 0, simulated: false, timestamp: new Date().toISOString()
     };
-
     try {
       localStorage.removeItem('baloncesto_history_cleared');
-      fetch('/api/bankroll/bet', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bet: { ...newEntry, stake } })
-      }).catch(() => {});
+      fetch('/api/bankroll/bet', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bet: { ...newEntry, stake } }) }).catch(() => {});
     } catch (e) {}
-
     setAuditLogs((prev) => [newEntry, ...prev]);
-
     if (activeUser) {
       saveUserBetToCloud(activeUser.email, newEntry);
-      saveUserSettingsToCloud(activeUser.email, {
-        currency,
-        theme,
-        initialBankroll,
-        isPaperTrading,
-        updatedAt: new Date().toISOString()
-      });
+      saveUserSettingsToCloud(activeUser.email, { currency, theme, initialBankroll, updatedAt: new Date().toISOString() });
     }
-    setParlayBets([]);
-    setIsParlayOpen(false);
-    showToast(`¡Combinada colocada! Cuota ${parlay.combinedBookOdds.toFixed(2)} (${formatStake(stake, currency)})`);
+    setParlayBets([]); setIsParlayOpen(false);
+    showToast(`¡Combinada colocada! Cuota ${parlay.combinedBookOdds.toFixed(2)}`);
   };
 
-  const handleSettleBet = async (
-    betId: string,
-    status: 'WIN' | 'LOSS' | 'PUSH',
-    score: string,
-    closingOdds?: number
-  ) => {
+  const handleSettleBet = async (betId: string, status: 'WIN' | 'LOSS' | 'PUSH', score: string, closingOdds?: number) => {
     let settledItem: BetAuditLog | null = null;
-
     setAuditLogs((prev) =>
       prev.map((log) => {
         if (log.id !== betId) return log;
-        let pnl = 0;
-        if (status === 'WIN') {
-          pnl = Number((log.actualStake * (log.bookOdds - 1)).toFixed(2));
-        } else if (status === 'LOSS') {
-          pnl = -log.actualStake;
-        }
+        let pnl = status === 'WIN' ? Number((log.actualStake * (log.bookOdds - 1)).toFixed(2)) : status === 'LOSS' ? -log.actualStake : 0;
         const close = closingOdds || Number((log.bookOdds - 0.05).toFixed(2));
         const clvPct = Number((((log.bookOdds / close) - 1) * 100).toFixed(2));
-        const updated: BetAuditLog = {
-          ...log,
-          resultStatus: status,
-          actualScore: score,
-          closingOdds: close,
-          clvPct,
-          pnl
-        };
-        settledItem = updated;
-        return updated;
+        const updated: BetAuditLog = { ...log, resultStatus: status, actualScore: score, closingOdds: close, clvPct, pnl };
+        settledItem = updated; return updated;
       })
     );
-
-    try {
-      fetch('/api/audit/settle', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ betId, resultStatus: status, actualScore: score, closingOdds })
-      }).catch(() => {});
-    } catch (e) {}
-
-    if (activeUser && settledItem) {
-      saveUserBetToCloud(activeUser.email, settledItem);
-    }
-    showToast(`Apuesta liquidada como ${status === 'WIN' ? 'ACIERTO' : 'FALLO'}. Métricas y Bankroll actualizados.`);
+    try { fetch('/api/audit/settle', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ betId, resultStatus: status, actualScore: score, closingOdds }) }).catch(() => {}); } catch (e) {}
+    if (activeUser && settledItem) saveUserBetToCloud(activeUser.email, settledItem);
+    showToast(`Apuesta liquidada como ${status === 'WIN' ? 'ACIERTO' : 'FALLO'}.`);
   };
 
-  // 👇 AQUÍ ESTÁ LA FUNCIÓN CORREGIDA DEL BANKROLL 👇
-  const handleUpdateBankroll = async (initial: number, paperTrading: boolean) => {
+  const handleUpdateBankroll = async (initial: number) => {
     const validInitial = Number(initial) >= 12.5 ? Number(initial) : 12.5;
     setInitialBankroll(validInitial);
-    setIsPaperTrading(paperTrading);
-    try {
-      localStorage.setItem('baloncesto_initial_bankroll', String(validInitial));
-      localStorage.setItem('baloncesto_paper_trading', String(paperTrading));
-    } catch (e) {}
-
-    try {
-      fetch('/api/bankroll/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ initial: validInitial, isPaperTrading: paperTrading })
-      }).catch(() => {});
-    } catch (e) {}
-
+    try { localStorage.setItem('baloncesto_initial_bankroll', String(validInitial)); } catch (e) {}
+    try { fetch('/api/bankroll/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ initial: validInitial }) }).catch(() => {}); } catch (e) {}
     if (activeUser) {
-      saveUserSettingsToCloud(activeUser.email, {
-        currency,
-        theme,
-        initialBankroll: validInitial,
-        isPaperTrading: paperTrading,
-        updatedAt: new Date().toISOString()
-      });
+      saveUserSettingsToCloud(activeUser.email, { currency, theme, initialBankroll: validInitial, updatedAt: new Date().toISOString() });
       localStorage.setItem('baloncesto_last_sync', new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }));
     }
-    showToast(`Bankroll actualizado a ${formatCurrency(validInitial, currency)}. Todos los stakes fueron recalculados.`);
+    showToast(`Bankroll actualizado a ${formatCurrency(validInitial, currency)}.`);
   };
 
   const handleResetBankroll = async () => {
     const targetResetAmount = currency === 'COP' ? 50000 : 1000;
     setInitialBankroll(targetResetAmount);
-    setIsPaperTrading(true);
-    
-    try {
-      localStorage.setItem('baloncesto_initial_bankroll', String(targetResetAmount));
-      localStorage.setItem('baloncesto_paper_trading', 'true');
-    } catch (e) {}
-
-    try {
-      fetch('/api/bankroll/reset', { method: 'POST' }).catch(() => {});
-    } catch (e) {}
-
+    try { localStorage.setItem('baloncesto_initial_bankroll', String(targetResetAmount)); } catch (e) {}
+    try { fetch('/api/bankroll/reset', { method: 'POST' }).catch(() => {}); } catch (e) {}
     if (activeUser) {
-      saveUserSettingsToCloud(activeUser.email, {
-        currency,
-        theme,
-        initialBankroll: targetResetAmount,
-        isPaperTrading: true,
-        updatedAt: new Date().toISOString()
-      });
+      saveUserSettingsToCloud(activeUser.email, { currency, theme, initialBankroll: targetResetAmount, updatedAt: new Date().toISOString() });
     }
     showToast(`Bankroll reiniciado a ${formatCurrency(targetResetAmount, currency)}.`);
   };
-  // 👆 FIN DE LA FUNCIÓN CORREGIDA 👆
 
   const handleSaveOddsApiKey = async (newKey: string) => {
     const cleanKey = (newKey || '').trim();
     setOddsApiKey(cleanKey);
-    try {
-      localStorage.setItem('baloncesto_odds_api_key', cleanKey);
-    } catch (e) {}
-
-    try {
-      await fetch('/api/odds-api/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ apiKey: cleanKey })
-      });
-    } catch (e) {}
-
-    if (activeUser) {
-      saveUserSettingsToCloud(activeUser.email, {
-        currency,
-        theme,
-        initialBankroll,
-        isPaperTrading,
-        oddsApiKey: cleanKey,
-        updatedAt: new Date().toISOString()
-      });
-    }
-
+    try { localStorage.setItem('baloncesto_odds_api_key', cleanKey); } catch (e) {}
+    try { await fetch('/api/odds-api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ apiKey: cleanKey }) }); } catch (e) {}
+    if (activeUser) saveUserSettingsToCloud(activeUser.email, { currency, theme, initialBankroll, oddsApiKey: cleanKey, updatedAt: new Date().toISOString() });
     await loadData(false, true);
-    showToast(
-      cleanKey
-        ? 'Clave de The Odds API guardada. Cuotas multicasa actualizadas.'
-        : 'Clave de The Odds API eliminada. Usando consenso de ESPN.'
-    );
+    showToast(cleanKey ? 'Clave de The Odds API guardada.' : 'Clave de The Odds API eliminada.');
   };
 
   const handleResetAuditHistory = async () => {
-    const finishedGameIds = games
-      .filter((g) => g.status === 'final' || (g.status as string) === 'post')
-      .map((g) => g.id);
+    const finishedGameIds = games.filter((g) => g.status === 'final' || (g.status as string) === 'post').map((g) => g.id);
     setAuditLogs([]);
     try {
       localStorage.setItem('baloncesto_audit_logs', JSON.stringify([]));
       localStorage.setItem('baloncesto_history_cleared', 'true');
       localStorage.setItem('baloncesto_ignored_game_ids', JSON.stringify(finishedGameIds));
     } catch (e) {}
-
     try {
       auditManager.resetAuditHistory();
-      fetch('/api/audit/reset', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ gameIds: finishedGameIds })
-      }).catch(() => {});
+      fetch('/api/audit/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gameIds: finishedGameIds }) }).catch(() => {});
     } catch (e) {}
-
     if (activeUser) {
       clearUserBetsInCloud(activeUser.email);
-      saveUserSettingsToCloud(activeUser.email, {
-        currency,
-        theme,
-        initialBankroll,
-        isPaperTrading: false,
-        updatedAt: new Date().toISOString()
-      });
+      saveUserSettingsToCloud(activeUser.email, { currency, theme, initialBankroll, updatedAt: new Date().toISOString() });
     }
     showToast('Historial de apuestas borrado permanentemente.');
   };
@@ -1078,384 +527,117 @@ export default function App() {
     try {
       localStorage.removeItem('baloncesto_history_cleared');
       const result = await evaluateAllBoardHybrid(games, recommendations, auditLogs);
-      if (result.newLogs) {
-        setAuditLogs(result.newLogs);
-      }
-      if (result.modelState) {
-        setBaseModelState(result.modelState);
-        if (activeUser) {
-          saveUserCalibrationToCloud(activeUser.email, result.modelState);
-        }
-      }
-      showToast(
-        `¡Se evaluaron ${result.settledCount} predicciones de todos los mercados! Top Mercados y Acierto actualizados.`
-      );
-    } catch (e) {
-      console.error('Error evaluando mercados:', e);
-      showToast('Error al evaluar los mercados de la jornada.');
-    } finally {
-      setIsEvaluatingBoard(false);
-    }
+      if (result.newLogs) setAuditLogs(result.newLogs);
+      if (result.modelState) { setBaseModelState(result.modelState); if (activeUser) saveUserCalibrationToCloud(activeUser.email, result.modelState); }
+      showToast(`¡Se evaluaron ${result.settledCount} predicciones! Top Mercados y Acierto actualizados.`);
+    } catch (e) { console.error('Error evaluando mercados:', e); showToast('Error al evaluar los mercados de la jornada.'); }
+    finally { setIsEvaluatingBoard(false); }
   };
 
   const filteredBets = useMemo(() => {
     return scaledRecommendations.filter((bet) => {
-      if (bet.status === 'final' || (bet.status as string) === 'post') {
-        return false;
-      }
-
-      if (showLiveOnly && bet.status !== 'in') {
-        return false;
-      }
-
-      if (selectedGameId && bet.gameId !== selectedGameId) {
-        return false;
-      }
-
-      if (filters.mode === 'VALUE') {
-        if (bet.edge < filters.minEdge) return false;
-        if (bet.evPct <= 0) return false;
-      } else {
-        if (bet.modelProb < filters.minProb) return false;
-      }
-
+      if (bet.status === 'final' || (bet.status as string) === 'post') return false;
+      if (showLiveOnly && bet.status !== 'in') return false;
+      if (selectedGameId && bet.gameId !== selectedGameId) return false;
+      if (filters.mode === 'VALUE') { if (bet.edge < filters.minEdge) return false; if (bet.evPct <= 0) return false; } else { if (bet.modelProb < filters.minProb) return false; }
       if (bet.bookOdds < filters.minOdds || bet.bookOdds > filters.maxOdds) return false;
-
-      if (
-        Array.isArray(filters.selectedMarkets) &&
-        filters.selectedMarkets.length > 0 &&
-        !filters.selectedMarkets.includes(bet.marketType)
-      ) {
-        return false;
-      }
-
+      if (Array.isArray(filters.selectedMarkets) && filters.selectedMarkets.length > 0 && !filters.selectedMarkets.includes(bet.marketType)) return false;
       const normalizedConf = bet.confidenceScore <= 10 ? bet.confidenceScore * 10 : bet.confidenceScore;
       const targetMinConf = filters.minConfidence <= 10 ? filters.minConfidence * 10 : filters.minConfidence;
       if (normalizedConf < targetMinConf) return false;
-
       if (filters.dateFilter && filters.dateFilter !== 'all' && filters.dateFilter !== 'week') {
         const timeInfo = getColombiaGameTimeInfo(bet.gameDate, bet.status, bet.gameId);
-        if (filters.dateFilter === 'today' && timeInfo.dateLabelCol !== 'Hoy') {
-          return false;
-        }
-        if (filters.dateFilter === 'tomorrow' && timeInfo.dateLabelCol !== 'Mañana' && timeInfo.hoursRemaining < 10) {
-          return false;
-        }
+        if (filters.dateFilter === 'today' && timeInfo.dateLabelCol !== 'Hoy') return false;
+        if (filters.dateFilter === 'tomorrow' && timeInfo.dateLabelCol !== 'Mañana' && timeInfo.hoursRemaining < 10) return false;
       }
-
       if (filters.onlyInjuryGames) {
         const injs = bet.injuries && bet.injuries.length > 0 ? bet.injuries : bet.factors?.keyInjuries || [];
-        const hasOutOrGtd = injs.some(
-          (i) => i.status === 'Out' || i.status === 'GTD' || i.status === 'Day-To-Day'
-        );
-        if (!hasOutOrGtd) return false;
+        if (!injs.some((i) => i.status === 'Out' || i.status === 'GTD' || i.status === 'Day-To-Day')) return false;
       }
-
-      if (filters.onlySharpMoney && !bet.sharpSignal?.isSharpAction) {
-        return false;
-      }
-
+      if (filters.onlySharpMoney && !bet.sharpSignal?.isSharpAction) return false;
       if (filters.preferredBookmaker && filters.preferredBookmaker !== 'ALL') {
         const prefKey = filters.preferredBookmaker.toLowerCase() as keyof NonNullable<BetRecommendation['bookmakers']>;
         const prefOdds = bet.bookmakers ? (bet.bookmakers[prefKey] as number | undefined) : undefined;
-        const isBestOrCompetitive =
-          bet.bookmakers?.bestBook === filters.preferredBookmaker ||
-          (typeof prefOdds === 'number' && prefOdds >= bet.bookOdds);
-        if (!isBestOrCompetitive) {
-          return false;
-        }
+        if (bet.bookmakers?.bestBook !== filters.preferredBookmaker && !(typeof prefOdds === 'number' && prefOdds >= bet.bookOdds)) return false;
       }
-
       if (filters.searchQuery && filters.searchQuery.trim()) {
         const q = filters.searchQuery.toLowerCase().trim();
-        const matchSelection = bet.selection.toLowerCase().includes(q);
-        const matchMarket = bet.marketLabel.toLowerCase().includes(q);
-        const matchHome = bet.homeTeam?.name?.toLowerCase().includes(q) || bet.homeTeam?.abbrev?.toLowerCase().includes(q);
-        const matchAway = bet.awayTeam?.name?.toLowerCase().includes(q) || bet.awayTeam?.abbrev?.toLowerCase().includes(q);
-        if (!matchSelection && !matchMarket && !matchHome && !matchAway) return false;
+        if (!bet.selection.toLowerCase().includes(q) && !bet.marketLabel.toLowerCase().includes(q) && !bet.homeTeam?.name?.toLowerCase().includes(q) && !bet.homeTeam?.abbrev?.toLowerCase().includes(q) && !bet.awayTeam?.name?.toLowerCase().includes(q) && !bet.awayTeam?.abbrev?.toLowerCase().includes(q)) return false;
       }
-
       return true;
     }).sort((a: any, b: any) => {
-      const field = filters.sortField;
-      const dir = filters.sortDirection === 'asc' ? 1 : -1;
-      if (a[field] < b[field]) return -1 * dir;
-      if (a[field] > b[field]) return 1 * dir;
-      return 0;
+      const field = filters.sortField; const dir = filters.sortDirection === 'asc' ? 1 : -1;
+      if (a[field] < b[field]) return -1 * dir; if (a[field] > b[field]) return 1 * dir; return 0;
     });
   }, [scaledRecommendations, filters, selectedGameId, showLiveOnly]);
 
   const filteredAuditLogs = useMemo(() => {
     return verifiedAuditLogs.filter((log) => {
       if (selectedGameId && log.gameId !== selectedGameId) return false;
-
-      if (filters.mode === 'VALUE') {
-        if (log.edge < filters.minEdge) return false;
-      } else {
-        if (log.modelProb < filters.minProb) return false;
-      }
-
+      if (filters.mode === 'VALUE') { if (log.edge < filters.minEdge) return false; } else { if (log.modelProb < filters.minProb) return false; }
       if (log.bookOdds < filters.minOdds || log.bookOdds > filters.maxOdds) return false;
-
-      if (
-        Array.isArray(filters.selectedMarkets) &&
-        filters.selectedMarkets.length > 0 &&
-        !filters.selectedMarkets.includes(log.marketType)
-      ) {
-        return false;
-      }
-
+      if (Array.isArray(filters.selectedMarkets) && filters.selectedMarkets.length > 0 && !filters.selectedMarkets.includes(log.marketType)) return false;
       if (filters.searchQuery && filters.searchQuery.trim()) {
         const q = filters.searchQuery.toLowerCase().trim();
-        const matchSel = log.selection.toLowerCase().includes(q);
-        const matchMkt = log.marketLabel.toLowerCase().includes(q);
-        const matchGame = log.match.toLowerCase().includes(q);
-        if (!matchSel && !matchMkt && !matchGame) return false;
+        if (!log.selection.toLowerCase().includes(q) && !log.marketLabel.toLowerCase().includes(q) && !log.match.toLowerCase().includes(q)) return false;
       }
-
       return true;
     });
   }, [verifiedAuditLogs, filters, selectedGameId]);
 
   const availableTeams = useMemo(() => {
     const set = new Set<string>();
-    for (const g of games) {
-      if (g.homeTeam?.abbrev) set.add(g.homeTeam.abbrev);
-      if (g.awayTeam?.abbrev) set.add(g.awayTeam.abbrev);
-    }
+    for (const g of games) { if (g.homeTeam?.abbrev) set.add(g.homeTeam.abbrev); if (g.awayTeam?.abbrev) set.add(g.awayTeam.abbrev); }
     return Array.from(set);
   }, [games]);
 
-  const liveGamesCount = useMemo(
-    () => games.filter((g) => g.status === 'in').length,
-    [games]
-  );
+  const liveGamesCount = useMemo(() => games.filter((g) => g.status === 'in').length, [games]);
 
   const handleChangeView = (view: 'MAIN' | 'TOP_5' | 'TOP_MARKETS' | 'HISTORY') => {
-    if (view === 'MAIN') {
-      setSelectedGameId(null);
-    }
+    if (view === 'MAIN') setSelectedGameId(null);
     setActiveView(view);
   };
 
   return (
-    <div className={`min-h-screen flex flex-col selection:bg-emerald-500 selection:text-zinc-950 transition-colors pb-6 ${
-      theme === 'dark' ? 'bg-[#090d16] text-zinc-100' : 'bg-[#f8fafc] text-slate-900'
-    }`}>
+    <div className={`min-h-screen flex flex-col selection:bg-emerald-500 selection:text-zinc-950 transition-colors pb-6 ${theme === 'dark' ? 'bg-[#090d16] text-zinc-100' : 'bg-[#f8fafc] text-slate-900'}`}>
       <Header
-        activeSource={activeSource}
-        isRefreshing={isRefreshing}
-        onRefresh={() => loadData(false, true)}
-        lastUpdated={lastUpdated}
-        bankroll={bankroll}
-        activeView={activeView}
-        onChangeView={handleChangeView}
-        gamesCount={games.length}
-        liveGamesCount={liveGamesCount}
-        picksCount={filteredBets.length}
-        auditLogsCount={filteredAuditLogs.length}
-        onOpenBacktest={() => setShowBacktestModal(true)}
-        onOpenSettings={() => {
-          setSettingsTab('general');
-          setShowSettingsModal(true);
-        }}
-        onOpenNotifications={() => {
-          setSettingsTab('notifications');
-          setShowSettingsModal(true);
-        }}
-        onOpenCloud={() => setShowCloudModal(true)}
-        cloudUser={activeUser}
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        currency={currency}
-        onToggleCurrency={toggleCurrency}
-        showLiveOnly={showLiveOnly}
-        onToggleLiveOnly={() => setShowLiveOnly((prev) => !prev)}
+        activeSource={activeSource} isRefreshing={isRefreshing} onRefresh={() => loadData(false, true)} lastUpdated={lastUpdated} bankroll={bankroll}
+        activeView={activeView} onChangeView={handleChangeView} gamesCount={games.length} liveGamesCount={liveGamesCount} picksCount={filteredBets.length}
+        auditLogsCount={filteredAuditLogs.length} onOpenBacktest={() => setShowBacktestModal(true)} onOpenSettings={() => { setSettingsTab('general'); setShowSettingsModal(true); }}
+        onOpenNotifications={() => { setSettingsTab('notifications'); setShowSettingsModal(true); }} onOpenCloud={() => setShowCloudModal(true)} cloudUser={activeUser}
+        theme={theme} onToggleTheme={toggleTheme} currency={currency} onToggleCurrency={toggleCurrency} showLiveOnly={showLiveOnly} onToggleLiveOnly={() => setShowLiveOnly((prev) => !prev)}
       />
 
       <main className="flex-1 mx-auto w-full max-w-7xl px-2.5 py-3 sm:px-6 sm:py-6 space-y-3 sm:space-y-6">
         {activeView === 'MAIN' && (
           <>
-            <FilterPanel
-              filters={filters}
-              onChange={setFilters}
-              onReset={handleResetFilters}
-              presets={presets}
-              onSavePreset={handleSavePreset}
-              onLoadPreset={handleLoadPreset}
-              onDeletePreset={handleDeletePreset}
-              matchingCount={filteredBets.length}
-              totalGamesCount={games.length}
-              availableTeams={availableTeams}
-              theme={theme}
-            />
-
-            <GamesCarousel
-              games={games}
-              recommendations={scaledRecommendations}
-              filteredBets={filteredBets}
-              filters={filters}
-              selectedGameId={selectedGameId}
-              onSelectGame={setSelectedGameId}
-              onAnalyzeGame={(bet) => setAnalyzingBet(bet)}
-              onResetFilters={handleResetFilters}
-              currency={currency}
-              theme={theme}
-              showLiveOnly={showLiveOnly}
-              onToggleLiveOnly={() => setShowLiveOnly((prev) => !prev)}
-              currentBankroll={bankroll?.currentBankroll || initialBankroll}
-            />
-
+            <FilterPanel filters={filters} onChange={setFilters} onReset={handleResetFilters} presets={presets} onSavePreset={handleSavePreset} onLoadPreset={handleLoadPreset} onDeletePreset={handleDeletePreset} matchingCount={filteredBets.length} totalGamesCount={games.length} availableTeams={availableTeams} theme={theme} />
+            <GamesCarousel games={games} recommendations={scaledRecommendations} filteredBets={filteredBets} filters={filters} selectedGameId={selectedGameId} onSelectGame={setSelectedGameId} onAnalyzeGame={(bet) => setAnalyzingBet(bet)} onResetFilters={handleResetFilters} currency={currency} theme={theme} showLiveOnly={showLiveOnly} onToggleLiveOnly={() => setShowLiveOnly((prev) => !prev)} currentBankroll={bankroll?.currentBankroll || initialBankroll} />
             <div className="space-y-3 pt-2">
               <div className="flex items-center justify-between text-xs text-zinc-400 px-1">
-                <span>
-                  Tabla Comparativa Global: <strong className={theme === 'dark' ? 'text-white' : 'text-slate-900 font-bold font-mono'}>{filteredBets.length}</strong> mercados filtrados
-                  {selectedGameId ? ' para el partido seleccionado' : ` en ${games.length} partidos`}
-                </span>
-                {filteredBets.length === 0 && (
-                  <button
-                    onClick={handleResetFilters}
-                    className="rounded bg-emerald-500/20 px-2.5 py-1 text-emerald-500 border border-emerald-500/30 hover:bg-emerald-500/30 font-semibold"
-                  >
-                    Restablecer Filtros
-                  </button>
-                )}
+                <span>Tabla Comparativa Global: <strong className={theme === 'dark' ? 'text-white' : 'text-slate-900 font-bold font-mono'}>{filteredBets.length}</strong> mercados filtrados {selectedGameId ? ' para el partido seleccionado' : ` en ${games.length} partidos`}</span>
+                {filteredBets.length === 0 && (<button onClick={handleResetFilters} className="rounded bg-emerald-500/20 px-2.5 py-1 text-emerald-500 border border-emerald-500/30 hover:bg-emerald-500/30 font-semibold">Restablecer Filtros</button>)}
               </div>
-
-              <BetsTable
-                bets={filteredBets}
-                filters={filters}
-                onSortChange={handleSortChange}
-                onAnalyzeBet={(bet) => setAnalyzingBet(bet)}
-                onPlaceBet={handlePlaceBet}
-                isPaperTrading={bankroll?.isPaperTrading ?? true}
-                onResetFilters={handleResetFilters}
-                theme={theme}
-                currency={currency}
-              />
+              <BetsTable bets={filteredBets} filters={filters} onSortChange={handleSortChange} onAnalyzeBet={(bet) => setAnalyzingBet(bet)} onPlaceBet={handlePlaceBet} isPaperTrading={false} onResetFilters={handleResetFilters} theme={theme} currency={currency} />
             </div>
           </>
         )}
 
-        {activeView === 'TOP_5' && (
-          <Top5SemaforoTab
-            recommendations={filteredBets}
-            onAnalyzeBet={(bet) => setAnalyzingBet(bet)}
-            onResetFilters={handleResetFilters}
-            theme={theme}
-            currency={currency}
-          />
-        )}
-
-        {activeView === 'TOP_MARKETS' && (
-          <TopMarketsTab
-            logs={filteredAuditLogs}
-            marketPerformance={marketPerformance}
-            games={games}
-            recommendations={filteredBets}
-            onEvaluateAllBoard={handleEvaluateAllBoard}
-            isEvaluating={isEvaluatingBoard}
-            onPlaceBet={handlePlaceBet}
-            onAnalyzeBet={(bet) => setAnalyzingBet(bet)}
-            theme={theme}
-            currency={currency}
-          />
-        )}
-
+        {activeView === 'TOP_5' && <Top5SemaforoTab recommendations={filteredBets} onAnalyzeBet={(bet) => setAnalyzingBet(bet)} onResetFilters={handleResetFilters} theme={theme} currency={currency} />}
+        {activeView === 'TOP_MARKETS' && <TopMarketsTab logs={filteredAuditLogs} marketPerformance={marketPerformance} games={games} recommendations={filteredBets} onEvaluateAllBoard={handleEvaluateAllBoard} isEvaluating={isEvaluatingBoard} onPlaceBet={handlePlaceBet} onAnalyzeBet={(bet) => setAnalyzingBet(bet)} theme={theme} currency={currency} />}
         {activeView === 'HISTORY' && (
           <div className="space-y-4 sm:space-y-6">
-            <TopStatsSummary
-              totalValueBets={filteredBets.filter((b) => b.isPositiveValue || (b.edge >= 1.5 && b.evPct > 0)).length}
-              projectedRoi={projectedRoi}
-              modelState={modelState}
-              bankroll={bankroll}
-              clvSummary={clvSummary}
-              onOpenAudit={() => {}}
-              theme={theme}
-              currency={currency}
-            />
-
-            <HistoricalAuditModal
-              logs={filteredAuditLogs}
-              marketPerformance={marketPerformance}
-              clvSummary={clvSummary}
-              onSettleBet={handleSettleBet}
-              onResetHistory={handleResetAuditHistory}
-              onEvaluateFinishedGames={handleEvaluateAllBoard}
-              isEvaluating={isEvaluatingBoard}
-              onResetFilters={handleResetFilters}
-              totalUnfilteredCount={auditLogs.length}
-              theme={theme}
-              currency={currency}
-            />
+            <TopStatsSummary totalValueBets={filteredBets.filter((b) => b.isPositiveValue || (b.edge >= 1.5 && b.evPct > 0)).length} projectedRoi={projectedRoi} modelState={modelState} bankroll={bankroll} clvSummary={clvSummary} onOpenAudit={() => {}} theme={theme} currency={currency} />
+            <HistoricalAuditModal logs={filteredAuditLogs} marketPerformance={marketPerformance} clvSummary={clvSummary} onSettleBet={handleSettleBet} onResetHistory={handleResetAuditHistory} onEvaluateFinishedGames={handleEvaluateAllBoard} isEvaluating={isEvaluatingBoard} onResetFilters={handleResetFilters} totalUnfilteredCount={auditLogs.length} theme={theme} currency={currency} />
           </div>
         )}
       </main>
 
-      {toastMessage && (
-        <div className={`fixed bottom-5 right-4 z-50 flex items-center space-x-2 rounded-xl border px-4 py-3 text-xs font-semibold shadow-2xl backdrop-blur-md ${
-          theme === 'dark'
-            ? 'border-emerald-500/40 bg-zinc-900/95 text-emerald-300'
-            : 'border-emerald-500/50 bg-white/95 text-emerald-800 shadow-emerald-500/10'
-        }`}>
-          <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
-          <span>{toastMessage}</span>
-        </div>
-      )}
-
-      {analyzingBet && (
-        <StatisticalBreakdownModal
-          bet={analyzingBet}
-          onClose={() => setAnalyzingBet(null)}
-          onPlaceBet={handlePlaceBet}
-          theme={theme}
-          currency={currency}
-        />
-      )}
-
-      {showBacktestModal && (
-        <BacktestModal
-          onClose={() => setShowBacktestModal(false)}
-          theme={theme}
-          currency={currency}
-        />
-      )}
-
-      {showSettingsModal && (
-        <SettingsAndAlertsModal
-          bankroll={bankroll}
-          onUpdateBankroll={handleUpdateBankroll}
-          onResetBankroll={handleResetBankroll}
-          onResetAuditHistory={handleResetAuditHistory}
-          oddsApiKey={oddsApiKey}
-          onSaveOddsApiKey={handleSaveOddsApiKey}
-          onClose={() => setShowSettingsModal(false)}
-          theme={theme}
-          currency={currency}
-          onChangeCurrency={handleChangeCurrency}
-          userId={activeUser?.email}
-          defaultTab={settingsTab}
-          onShowToast={showToast}
-        />
-      )}
-
-      {showCloudModal && (
-        <UptashCloudModal
-          currentUser={activeUser}
-          onUserChanged={setActiveUser}
-          onClose={() => setShowCloudModal(false)}
-          theme={theme}
-          currency={currency}
-          onChangeCurrency={handleChangeCurrency}
-          bankroll={bankroll}
-          onUpdateBankroll={handleUpdateBankroll}
-          modelState={modelState}
-          onUpdateModelState={setBaseModelState}
-          auditLogs={auditLogs}
-          onUpdateAuditLogs={setAuditLogs}
-          onShowToast={showToast}
-        />
-      )}
+      {toastMessage && (<div className={`fixed bottom-5 right-4 z-50 flex items-center space-x-2 rounded-xl border px-4 py-3 text-xs font-semibold shadow-2xl backdrop-blur-md ${theme === 'dark' ? 'border-emerald-500/40 bg-zinc-900/95 text-emerald-300' : 'border-emerald-500/50 bg-white/95 text-emerald-800 shadow-emerald-500/10'}`}><span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span><span>{toastMessage}</span></div>)}
+      {analyzingBet && <StatisticalBreakdownModal bet={analyzingBet} onClose={() => setAnalyzingBet(null)} onPlaceBet={handlePlaceBet} theme={theme} currency={currency} />}
+      {showBacktestModal && <BacktestModal onClose={() => setShowBacktestModal(false)} theme={theme} currency={currency} />}
+      {showSettingsModal && <SettingsAndAlertsModal bankroll={bankroll} onUpdateBankroll={handleUpdateBankroll} onResetBankroll={handleResetBankroll} onResetAuditHistory={handleResetAuditHistory} oddsApiKey={oddsApiKey} onSaveOddsApiKey={handleSaveOddsApiKey} onClose={() => setShowSettingsModal(false)} theme={theme} currency={currency} onChangeCurrency={handleChangeCurrency} userId={activeUser?.email} defaultTab={settingsTab} onShowToast={showToast} />}
+      {showCloudModal && <UptashCloudModal currentUser={activeUser} onUserChanged={setActiveUser} onClose={() => setShowCloudModal(false)} theme={theme} currency={currency} onChangeCurrency={handleChangeCurrency} bankroll={bankroll} onUpdateBankroll={handleUpdateBankroll} modelState={modelState} onUpdateModelState={setBaseModelState} auditLogs={auditLogs} onUpdateAuditLogs={setAuditLogs} onShowToast={showToast} />}
     </div>
   );
 }
