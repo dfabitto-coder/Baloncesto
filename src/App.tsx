@@ -1,474 +1,711 @@
-import { espnClient } from './espnClient.ts';
-import { generateAllMarketRecommendations } from './predictionEngine.ts';
-import { auditManager } from './auditAndBankroll.ts';
-import { BetRecommendation, FilterSettings } from '../src/types/index.ts';
-import { formatStake } from '../src/utils/currency.ts';
-import { getColombiaGameTimeInfo } from '../src/utils/colombiaTime.ts';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Header } from './components/Header.tsx';
+import { TopStatsSummary } from './components/TopStatsSummary.tsx';
+import { GamesCarousel } from './components/GamesCarousel.tsx';
+import { FilterPanel } from './components/FilterPanel.tsx';
+import { BetsTable } from './components/BetsTable.tsx';
+import { StatisticalBreakdownModal } from './components/StatisticalBreakdownModal.tsx';
+import { HistoricalAuditModal } from './components/HistoricalAuditModal.tsx';
+import { BacktestModal } from './components/BacktestModal.tsx';
+import { SettingsAndAlertsModal } from './components/SettingsAndAlertsModal.tsx';
+import { CorrelatedParlaySlip } from './components/CorrelatedParlaySlip.tsx';
+import { TopMarketsTab } from './components/TopMarketsTab.tsx';
+import { Top5SemaforoTab } from './components/Top5SemaforoTab.tsx';
+import type { BankrollState, BetAuditLog, BetRecommendation, CorrelatedParlay, FilterPreset, FilterSettings, GameSummary, ModelCalibrationState } from './types/index.ts';
+import { formatCurrency, formatStake } from './utils/currency.ts';
+import type { Currency } from './utils/currency.ts';
+import { getColombiaGameTimeInfo } from './utils/colombiaTime.ts';
+import { 
+  getUserSettingsFromCloud, 
+  getUserBetsFromCloud, 
+  getUserCalibrationFromCloud, 
+  saveUserSettingsToCloud, 
+  saveUserBetToCloud, 
+  saveUserCalibrationToCloud, 
+  clearUserBetsInCloud, 
+  getStoredUserSession,
+  getClientRedis // 👈 IMPORTANTE: Importamos esto para guardar directo en Upstash
+} from './lib/uptash.ts';
+import type { AppUser } from './lib/uptash.ts';
+import { UptashCloudModal } from './components/UptashCloudModal.tsx';
+import { computeDynamicMetrics, recalculateRecommendationsForBankroll, fetchOverviewHybrid, evaluateAllBoardHybrid, auditManager, autoLearningEngine } from './services/quantRuntime.ts';
 
-export interface TelegramAlertConfig {
-  enabled: boolean;
-  frequency: number;
-  times: string[];
-  timezone: string;
-  telegramChatId: string;
-  telegramBotToken: string;
-  minEdge: number;
-  filters?: Partial<FilterSettings>;
-  bankroll?: number; 
-  lastRunDateHour?: string;
-  updatedAt?: string;
-}
-
-export const DEFAULT_TELEGRAM_CONFIG: TelegramAlertConfig = {
-  enabled: true,
-  frequency: 3,
-  times: ['10:00', '16:00', '22:00'],
-  timezone: 'America/Bogota',
-  telegramChatId: '5768108940',
-  telegramBotToken: '8736180052:AAGqIjWCs2stWwZK3BO__Xv3wrOUZwLsbgI',
-  minEdge: 1.5,
-  bankroll: 1000,
-  updatedAt: new Date().toISOString()
+const DEFAULT_FILTERS: FilterSettings = {
+  mode: 'VALUE', minEdge: 1.5, minProb: 58.0, minOdds: 1.15, maxOdds: 5.50,
+  selectedMarkets: ['MONEYLINE', 'SPREAD', 'TOTAL', 'TEAM_TOTAL', 'QUARTERS_HALVES', 'PLAYER_PROPS', 'TEAM_PROPS'],
+  includedTeams: [], excludedTeams: [], minConfidence: 45, onlyInjuryGames: false, onlySharpMoney: false,
+  preferredBookmaker: 'ALL', dateFilter: 'all', searchQuery: '', sortField: 'edge', sortDirection: 'desc'
 };
 
-let activeTelegramConfig: TelegramAlertConfig = { ...DEFAULT_TELEGRAM_CONFIG };
-const dispatchedSlots = new Set<string>();
+const DEFAULT_PRESETS: FilterPreset[] = [
+  { id: 'preset-conservative', name: 'Conservador (+4% Edge, Principales)', mode: 'VALUE', settings: { minEdge: 4.0, minOdds: 1.30, maxOdds: 2.60, minConfidence: 65, selectedMarkets: ['MONEYLINE', 'SPREAD', 'TOTAL'] }, createdAt: '2026-10-21' },
+  { id: 'preset-high-prob', name: 'Alta Certeza (>65% Win Prob)', mode: 'HIGH_PROB', settings: { minProb: 65.0, minOdds: 1.20, maxOdds: 2.30, minConfidence: 60, selectedMarkets: ['MONEYLINE', 'PLAYER_PROPS', 'SPREAD'] }, createdAt: '2026-10-21' },
+  { id: 'preset-props', name: 'Player Props (+4% Edge)', mode: 'VALUE', settings: { minEdge: 4.0, minOdds: 1.50, maxOdds: 3.50, selectedMarkets: ['PLAYER_PROPS'] }, createdAt: '2026-10-21' }
+];
 
-export function getActiveTelegramConfig(): TelegramAlertConfig {
-  return activeTelegramConfig;
-}
+export default function App() {
+  const [games, setGames] = useState<GameSummary[]>([]);
+  const [recommendations, setRecommendations] = useState<BetRecommendation[]>([]);
+  const [activeSource, setActiveSource] = useState<'ESPN' | 'FALLBACK'>('ESPN');
+  const [lastUpdated, setLastUpdated] = useState<string>('');
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [baseModelState, setBaseModelState] = useState<ModelCalibrationState | null>(null);
 
-export function setActiveTelegramConfig(config: Partial<TelegramAlertConfig>): TelegramAlertConfig {
-  if (config.times) {
-    const newTimes = Array.isArray(config.times)
-      ? config.times.map((t) => t.trim()).filter(Boolean)
-      : String(config.times).split(',').map((t) => t.trim()).filter(Boolean);
-    const oldTimes = activeTelegramConfig.times || [];
-    if (newTimes.join(',') !== oldTimes.join(',')) {
-      dispatchedSlots.clear();
-    }
-    config.times = newTimes;
-  }
+  const [activeUser, setActiveUser] = useState<AppUser | null>(() => getStoredUserSession());
+  const [showCloudModal, setShowCloudModal] = useState(false);
 
-  activeTelegramConfig = {
-    ...activeTelegramConfig,
-    ...config,
-    updatedAt: new Date().toISOString()
-  };
-  return activeTelegramConfig;
-}
-
-export async function fetchNotificationConfigFromUptash(): Promise<Partial<TelegramAlertConfig> | null> {
-  try {
-    const { getNotificationConfigFromUptash } = await import('./uptashService.ts');
-    const cloudConfig = await getNotificationConfigFromUptash();
-    if (cloudConfig) {
-      const rawTimes = cloudConfig.times;
-      const parsedTimes = Array.isArray(rawTimes)
-        ? rawTimes
-        : typeof rawTimes === 'string'
-        ? rawTimes.split(',').map((t: string) => t.trim()).filter(Boolean)
-        : undefined;
-
-      return {
-        enabled: cloudConfig.enabled ?? true,
-        frequency: Number(cloudConfig.frequency) || parsedTimes?.length || 3,
-        times: parsedTimes,
-        timezone: cloudConfig.timezone || 'America/Bogota',
-        telegramChatId: cloudConfig.telegramChatId || DEFAULT_TELEGRAM_CONFIG.telegramChatId,
-        telegramBotToken: cloudConfig.telegramBotToken || DEFAULT_TELEGRAM_CONFIG.telegramBotToken,
-        minEdge: Number(cloudConfig.minEdge) || 1.5,
-        filters: cloudConfig.filters,
-        bankroll: Number(cloudConfig.bankroll) || 1000, 
-        updatedAt: cloudConfig.updatedAt
-      };
-    }
-  } catch (e) {
-    // Ignore and fallback
-  }
-  return null;
-}
-
-export async function sendTelegramMessage(
-  botToken: string,
-  chatId: string,
-  text: string
-): Promise<{ ok: boolean; messageId?: number; error?: string }> {
-  const token = (botToken || activeTelegramConfig.telegramBotToken || '').trim();
-  const chat = (chatId || activeTelegramConfig.telegramChatId || '').trim();
-
-  if (!token || !chat) {
-    return { ok: false, error: 'Telegram Bot Token o Chat ID no configurados' };
-  }
-
-  const url = `https://api.telegram.org/bot${token}/sendMessage`;
-
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: chat,
-        text,
-        parse_mode: 'HTML',
-        disable_web_page_preview: true
-      })
-    });
-
-    const data: any = await res.json();
-    if (data.ok) {
-      return { ok: true, messageId: data.result?.message_id };
-    }
-    return { ok: false, error: data.description || 'Error devuelto por Telegram API' };
-  } catch (err: any) {
-    return { ok: false, error: err.message || 'Fallo de conexión con Telegram API' };
-  }
-}
-
-export function formatPickForTelegram(
-  bet: BetRecommendation,
-  timezone = 'America/Bogota',
-  rank?: number,
-  quantScore?: number,
-  useOddsApi: boolean = false
-): string {
-  const timeInfo = getColombiaGameTimeInfo(
-    bet.gameDate,
-    bet.status,
-    bet.gameId,
-    bet.period,
-    bet.clock
-  );
-
-  const homeName = bet.homeTeam?.name || 'Local';
-  const awayName = bet.awayTeam?.name || 'Visitante';
-  const bestBook = bet.bookmakers?.bestBook || 'Consenso';
-  const bestOdds = bet.bookmakers?.bestOdds || bet.bookOdds;
-  const stakeUSD = formatStake(bet.suggestedStake, 'USD');
-  const stakeCOP = formatStake(bet.suggestedStake, 'COP');
-  const kellyPct = (bet.kellyFraction * 100).toFixed(2);
-
-  const sharpNote = bet.sharpSignal?.isSharpAction
-    ? '🔥 <i>Flujo Sharp detectado: dinero institucional respaldando esta cuota.</i>'
-    : '⚖️ <i>Volumen de mercado balanceado.</i>';
-
-  const paceProjected = bet.factors?.paceProjected || 99;
-  const restAdv = bet.factors?.fatigueAdvantagePts || 0;
-  const restNote = restAdv !== 0 ? `• Ventaja descanso/fatiga: ${restAdv > 0 ? `+${restAdv}` : restAdv} pts\n` : '';
-  const rankTitle = rank ? `🟢 <b>TOP #${rank} DEL DÍA — APUESTA RECOMENDADA NBA (+EV)</b>` : `🟢 <b>APUESTA RECOMENDADA NBA (+EV)</b>`;
-  const scoreLine = quantScore !== undefined ? `• Score Cuantitativo Top 5: <b>${quantScore}</b>\n` : '';
-  
-  const sourceLabel = useOddsApi ? 'The Odds API (Multicasa)' : 'ESPN (Consenso)';
-
-  return `${rankTitle}
-
-🏀 <b>Partido:</b> ${awayName} @ ${homeName}
-⏰ <b>🇨🇴 Hora Colombia:</b> ${timeInfo.dateLabelCol}, ${timeInfo.startTimeCol} (⏳ ${timeInfo.countdownText})
-🎯 <b>Mercado:</b> ${bet.marketLabel}
-📌 <b>Selección:</b> <code>${bet.selection}</code>
-
-📡 <b>Fuente de Cuotas:</b> ${sourceLabel}
-📊 <b>Cuota de Valor:</b> ${bestOdds.toFixed(2)} (${bestBook})
-📈 <b>Probabilidad Real Modelo:</b> ${bet.modelProb.toFixed(1)}% (Implícita Casa: ${bet.bookImpliedProb.toFixed(1)}%)
-💎 <b>Edge (+EV):</b> +${bet.edge.toFixed(2)}%
-
-💰 <b>Dimensionamiento Kelly (25% Fraccional, tope 3%):</b>
-• Stake sugerido: <b>${stakeCOP}</b> / <b>${stakeUSD}</b> (${kellyPct}% del Bankroll)
-
-🔍 <b>Factores Cuantitativos Clave:</b>
-${scoreLine}• Ritmo proyectado: ${paceProjected} posesiones/48m
-${restNote}• Confianza matemática: ${bet.confidenceScore || 75}/100
-${sharpNote}`;
-}
-
-export function selectTopPicksFromPool(
-  recommendations: BetRecommendation[],
-  limit = 2
-): Array<{ rank: number; bet: BetRecommendation; quantScore: number }> {
-  if (!recommendations || recommendations.length === 0) return [];
-
-  const scored = recommendations.map((bet) => {
-    const sharpBonus = bet.sharpSignal?.isSharpAction ? 4.0 : bet.sharpSignal?.isTrapLine ? -6.0 : 0;
-    const confNorm = (bet.confidenceScore || 75) * 0.25;
-    const quantScore = Number(
-      Math.min(
-        99.5,
-        Math.max(
-          25.0,
-          bet.modelProb * 0.55 +
-            bet.edge * 2.2 +
-            bet.evPct * 0.4 +
-            confNorm +
-            sharpBonus
-        )
-      ).toFixed(1)
-    );
-    return { bet, quantScore };
+  const [initialBankroll, setInitialBankroll] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('baloncesto_initial_bankroll');
+      if (saved && !isNaN(Number(saved)) && Number(saved) > 0) return Number(saved);
+    } catch (e) {}
+    return 1000;
   });
 
-  scored.sort((a, b) => b.quantScore - a.quantScore);
-  
-  const selectedFive: Array<{ bet: BetRecommendation; quantScore: number }> = [];
-  const usedKeys = new Set<string>();
+  const [oddsApiKey, setOddsApiKey] = useState<string>(() => {
+    try { return localStorage.getItem('baloncesto_odds_api_key') || ''; } catch (e) { return ''; }
+  });
 
-  for (const item of scored) {
-    const key = `${item.bet.gameId}-${item.bet.marketType}`;
-    if (!usedKeys.has(key)) {
-      usedKeys.add(key);
-      selectedFive.push(item);
-    }
-    if (selectedFive.length === 5) break;
-  }
+  const isLegacyDemoLog = (id: string) => /^audit-0(0[1-9]|1[0-2])$/.test(String(id || ''));
 
-  if (selectedFive.length < 5) {
-    for (const item of scored) {
-      if (!selectedFive.some((s) => s.bet.id === item.bet.id)) {
-        selectedFive.push(item);
-      }
-      if (selectedFive.length === 5) break;
-    }
-  }
+  const [auditLogs, setAuditLogs] = useState<BetAuditLog[]>(() => {
+    try {
+      const isCleared = localStorage.getItem('baloncesto_history_cleared') === 'true';
+      const cleanedPendingV3 = localStorage.getItem('baloncesto_cleanup_pending_v3') === 'done';
+      const saved = localStorage.getItem('baloncesto_audit_logs');
 
-  return selectedFive.slice(0, limit).map((item, idx) => ({
-    rank: idx + 1,
-    bet: item.bet,
-    quantScore: item.quantScore
-  }));
-}
+      if (!cleanedPendingV3) {
+        localStorage.setItem('baloncesto_cleanup_pending_v3', 'done');
+        localStorage.setItem('baloncesto_cleanup_260_v1', 'done');
+        auditManager.resetAuditHistory();
+        fetch('/api/audit/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gameIds: [] }) }).catch(() => {});
 
-export function isCurrentHourScheduled(
-  scheduledTimes: string[],
-  timeZone = 'America/Bogota'
-): {
-  isMatch: boolean;
-  matchedSlot?: string;
-  slotKey?: string;
-  currentLocalTime: string;
-  currentHour: string;
-} {
-  try {
-    const now = new Date();
-    const formatter = new Intl.DateTimeFormat('en-CA', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23'
-    });
-    const parts = formatter.formatToParts(now);
-    const yearStr = parts.find((p) => p.type === 'year')?.value || '2026';
-    const monthStr = parts.find((p) => p.type === 'month')?.value || '01';
-    const dayStr = parts.find((p) => p.type === 'day')?.value || '01';
-    const rawHour = parts.find((p) => p.type === 'hour')?.value || '00';
-    const hourStr = rawHour === '24' ? '00' : rawHour.padStart(2, '0');
-    const minuteStr = (parts.find((p) => p.type === 'minute')?.value || '00').padStart(2, '0');
-
-    const dateStr = `${yearStr}-${monthStr}-${dayStr}`;
-    const currentLocalTime = `${hourStr}:${minuteStr}`;
-    const currentHourOnly = `${hourStr}:00`;
-
-    for (const rawTime of scheduledTimes) {
-      const clean = (rawTime || '').trim();
-      if (!clean) continue;
-      const [tHourRaw, tMinRaw] = clean.split(':');
-      const tHour = (tHourRaw || '00').padStart(2, '0');
-      const tMin = (tMinRaw || '00').padStart(2, '0');
-      const normSlot = `${tHour}:${tMin}`;
-      const slotKey = `${dateStr}_${normSlot}`;
-
-      if (dispatchedSlots.has(slotKey)) {
-        continue;
+        if (saved !== null) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) {
+            const manualOnly = parsed.filter((l: BetAuditLog) => l && !String(l.id).startsWith('auto-') && !isLegacyDemoLog(l.id) && !String(l.actualScore || '').toLowerCase().includes('simulado'));
+            localStorage.setItem('baloncesto_audit_logs', JSON.stringify(manualOnly));
+            if (manualOnly.length === 0) localStorage.setItem('baloncesto_history_cleared', 'true');
+            return manualOnly;
+          }
+        }
+        localStorage.setItem('baloncesto_audit_logs', JSON.stringify([]));
+        localStorage.setItem('baloncesto_history_cleared', 'true');
+        return [];
       }
 
-      if (tHour === hourStr && Number(minuteStr) >= Number(tMin)) {
-        return {
-          isMatch: true,
-          matchedSlot: normSlot,
-          slotKey,
-          currentLocalTime,
-          currentHour: currentHourOnly
-        };
+      if (saved !== null) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed.filter((l: BetAuditLog) => l && !isLegacyDemoLog(l.id));
       }
-    }
+      if (isCleared) { auditManager.resetAuditHistory(); return []; }
+    } catch (e) {}
+    return [];
+  });
 
-    return { isMatch: false, currentLocalTime, currentHour: currentHourOnly };
-  } catch (e) {
-    return { isMatch: false, currentLocalTime: 'unknown', currentHour: 'unknown' };
-  }
-}
+  useEffect(() => {
+    try { localStorage.setItem('baloncesto_audit_logs', JSON.stringify(auditLogs)); } catch (e) {}
+  }, [auditLogs]);
 
-let isRunningTelegramCheck = false;
-
-export async function runAutomatedTelegramCheck(options?: {
-  force?: boolean;
-  slotKey?: string;
-  config?: Partial<TelegramAlertConfig>;
-  syncFromFirestore?: boolean;
-}): Promise<{
-  executed: boolean;
-  alreadyDispatched?: boolean;
-  reason?: string;
-  scheduledHours: string[];
-  currentLocalTime: string;
-  gamesEvaluated: number;
-  picksCount: number;
-  sentCount: number;
-  picksSent: string[];
-}> {
-  if (isRunningTelegramCheck) {
-    return {
-      executed: false, alreadyDispatched: true, reason: 'Verificación de Telegram ya en curso.',
-      scheduledHours: [], currentLocalTime: '', gamesEvaluated: 0, picksCount: 0, sentCount: 0, picksSent: []
-    };
-  }
-
-  isRunningTelegramCheck = true;
-  try {
-    if (options?.syncFromFirestore || (options as any)?.syncFromCloud) {
-      const cloudCfg = await fetchNotificationConfigFromUptash();
-      if (cloudCfg) {
-        const localUpdated = activeTelegramConfig.updatedAt ? new Date(activeTelegramConfig.updatedAt).getTime() : 0;
-        const cloudUpdated = cloudCfg.updatedAt ? new Date(cloudCfg.updatedAt).getTime() : Date.now();
-        if (cloudUpdated >= localUpdated || !options?.config) {
-          setActiveTelegramConfig(cloudCfg);
+  const verifiedAuditLogs = useMemo(() => {
+    const pendingGameIds = new Set<string>();
+    const pendingMatches = new Set<string>();
+    for (const g of games) {
+      const st = String(g?.status || 'pre');
+      if (st !== 'final' && st !== 'post') {
+        if (g.id) pendingGameIds.add(g.id);
+        const awayDisp = (g.awayTeam?.displayName || g.awayTeam?.name || g.awayTeam?.abbrev || '').toLowerCase().trim();
+        const homeDisp = (g.homeTeam?.displayName || g.homeTeam?.name || g.homeTeam?.abbrev || '').toLowerCase().trim();
+        if (awayDisp && homeDisp) {
+          pendingMatches.add(`${awayDisp} @ ${homeDisp}`);
+          pendingMatches.add(`${homeDisp} vs ${awayDisp}`);
+          pendingMatches.add(`${awayDisp} vs ${homeDisp}`);
         }
       }
     }
-
-    const cfg = { ...activeTelegramConfig, ...(options?.config || {}) };
-
-    if (!options?.force && cfg.enabled === false) {
-      return { executed: false, reason: 'Notificaciones desactivadas.', scheduledHours: [], currentLocalTime: '', gamesEvaluated: 0, picksCount: 0, sentCount: 0, picksSent: [] };
-    }
-
-    const timesList = (Array.isArray(cfg.times) ? cfg.times : String(cfg.times).split(','))
-      .map((t) => t.trim()).filter(Boolean);
-
-    const { isMatch, matchedSlot, slotKey, currentLocalTime } = isCurrentHourScheduled(
-      timesList, cfg.timezone || 'America/Bogota'
-    );
-
-    const effectiveSlotKey = options?.slotKey || slotKey;
-
-    if (effectiveSlotKey && dispatchedSlots.has(effectiveSlotKey)) {
-      return { executed: false, alreadyDispatched: true, reason: `Horario ya enviado.`, scheduledHours: timesList, currentLocalTime, gamesEvaluated: 0, picksCount: 0, sentCount: 0, picksSent: [] };
-    }
-
-    if (!options?.force && !isMatch) {
-      return { executed: false, reason: `La hora actual no coincide.`, scheduledHours: timesList, currentLocalTime, gamesEvaluated: 0, picksCount: 0, sentCount: 0, picksSent: [] };
-    }
-
-    if (effectiveSlotKey) dispatchedSlots.add(effectiveSlotKey);
-
-    const { data: scoreboard } = await espnClient.getScoreboard(undefined, false);
-    const injuriesMap = await espnClient.getInjuries();
-
-    const allInjuries: any[] = [];
-    for (const [teamAbbrev, injs] of Object.entries(injuriesMap)) {
-      for (const inj of injs) allInjuries.push({ ...inj, team: teamAbbrev });
-    }
-
-    const events = scoreboard.events || espnClient.generateFallbackScoreboard().events || [];
-    
-    const bankrollAmount = cfg.bankroll || 1000;
-    const bankroll = { currentBankroll: bankrollAmount, initialBankroll: bankrollAmount };
-
-    const allPreRecs: BetRecommendation[] = [];
-    const allActiveRecs: BetRecommendation[] = [];
-    let evaluatedGamesCount = 0;
-
-    for (const event of events) {
-      const rawState = event.status?.type?.state || 'pre';
-      const isCompleted = event.status?.type?.completed || rawState === 'post' || rawState === 'final';
-      if (isCompleted) continue;
-
-      const comp = event.competitions?.[0];
-      const homeComp = comp?.competitors?.find((c: any) => c.homeAway === 'home');
-      const awayComp = comp?.competitors?.find((c: any) => c.homeAway === 'away');
-      const homeAbbrev = homeComp?.team?.abbreviation || 'NBA';
-      const awayAbbrev = awayComp?.team?.abbreviation || 'NBA';
-
-      const matchInjuries = allInjuries.filter((i) => i.team === homeAbbrev || i.team === awayAbbrev);
-      const recs = generateAllMarketRecommendations(event, matchInjuries, bankroll.currentBankroll);
-      allActiveRecs.push(...recs);
-
-      if (rawState === 'pre') {
-        evaluatedGamesCount++;
-        allPreRecs.push(...recs);
-      }
-    }
-
-    const candidatePool = allActiveRecs.length > 0 ? allActiveRecs : allPreRecs;
-    if (evaluatedGamesCount === 0 && events.length > 0) {
-      evaluatedGamesCount = events.filter((e: any) => e.status?.type?.state !== 'post' && e.status?.type?.state !== 'final').length;
-    }
-
-    const activeFilters = cfg.filters;
-    const effectiveMinEdge = typeof activeFilters?.minEdge === 'number' ? activeFilters.minEdge : (cfg.minEdge || 1.5);
-
-    const filterFn = (b: BetRecommendation) => {
-      const timeInfo = getColombiaGameTimeInfo(b.gameDate, b.status, b.gameId);
-      if (timeInfo.dateLabelCol !== 'Hoy') return false;
-
-      if (activeFilters?.mode === 'HIGH_PROB') {
-        if (typeof activeFilters?.minProb === 'number' && b.modelProb < activeFilters.minProb) return false;
-      } else {
-        if (b.edge < effectiveMinEdge) return false;
-        if (b.evPct <= 0) return false;
-      }
-      if (typeof activeFilters?.minOdds === 'number' && b.bookOdds < activeFilters.minOdds) return false;
-      if (typeof activeFilters?.maxOdds === 'number' && b.bookOdds > activeFilters.maxOdds) return false;
-      if (Array.isArray(activeFilters?.selectedMarkets) && activeFilters.selectedMarkets.length > 0) {
-        if (!activeFilters.selectedMarkets.includes(b.marketType)) return false;
-      }
-      if (typeof activeFilters?.minConfidence === 'number') {
-        const normalizedConf = b.confidenceScore <= 10 ? b.confidenceScore * 10 : b.confidenceScore;
-        const targetMinConf = activeFilters.minConfidence <= 10 ? activeFilters.minConfidence * 10 : activeFilters.minConfidence;
-        if (normalizedConf < targetMinConf) return false;
-      }
-      if (activeFilters?.onlyInjuryGames) {
-        const injs = b.injuries && b.injuries.length > 0 ? b.injuries : b.factors?.keyInjuries || [];
-        const hasOutOrGtd = injs.some((i) => i.status === 'Out' || i.status === 'GTD' || i.status === 'Day-To-Day');
-        if (!hasOutOrGtd) return false;
-      }
-      if (activeFilters?.onlySharpMoney && !b.sharpSignal?.isSharpAction) return false;
-      if (activeFilters?.preferredBookmaker && activeFilters.preferredBookmaker !== 'ALL') {
-        const prefKey = activeFilters.preferredBookmaker.toLowerCase() as keyof NonNullable<BetRecommendation['bookmakers']>;
-        const prefOdds = b.bookmakers ? (b.bookmakers[prefKey] as number | undefined) : undefined;
-        const isBestOrCompetitive = b.bookmakers?.bestBook === activeFilters.preferredBookmaker || (typeof prefOdds === 'number' && prefOdds >= b.bookOdds);
-        if (!isBestOrCompetitive) return false;
+    return auditLogs.filter((log) => {
+      if (!log || isLegacyDemoLog(log.id)) return false;
+      if (String(log.actualScore || '').toLowerCase().includes('simulado')) return false;
+      if (log.resultStatus !== 'PENDING') {
+        if (pendingGameIds.has(log.gameId)) return false;
+        const normMatch = (log.match || '').toLowerCase().trim();
+        if (normMatch && pendingMatches.has(normMatch)) return false;
       }
       return true;
-    };
+    });
+  }, [auditLogs, games]);
 
-    const filteredPool = candidatePool.filter(filterFn);
-    const top1FromTop5 = selectTopPicksFromPool(filteredPool, 1);
+  const dynamicMetrics = useMemo(() => computeDynamicMetrics(verifiedAuditLogs, recommendations, initialBankroll, baseModelState), [verifiedAuditLogs, recommendations, initialBankroll, baseModelState]);
 
-    if (top1FromTop5.length === 0) {
-      await sendTelegramMessage(cfg.telegramBotToken, cfg.telegramChatId, `ℹ️ <b>NBA Quant Analytics (${matchedSlot || currentLocalTime})</b>\n\nNo se detectaron propuestas para los partidos de HOY que superen tus filtros actuales.`);
-      return { executed: true, reason: 'No hay propuestas.', scheduledHours: timesList, currentLocalTime, gamesEvaluated: evaluatedGamesCount, picksCount: 0, sentCount: 1, picksSent: [] };
-    }
+  const bankroll = dynamicMetrics.bankroll;
+  const marketPerformance = dynamicMetrics.marketPerformance;
+  const modelState = dynamicMetrics.modelState;
+  const clvSummary = dynamicMetrics.clvSummary;
+  const projectedRoi = dynamicMetrics.projectedRoi;
 
-    const picksSent: string[] = [];
-    let sentCount = 0;
+  const scaledRecommendations = useMemo(() => recalculateRecommendationsForBankroll(recommendations, bankroll?.currentBankroll || initialBankroll), [recommendations, bankroll?.currentBankroll, initialBankroll]);
 
-    const hasOddsApi = Boolean(process.env.ODDS_API_KEY && process.env.ODDS_API_KEY.trim().length > 5);
-
-    for (const item of top1FromTop5) {
-      const text = formatPickForTelegram(item.bet, cfg.timezone, item.rank, item.quantScore, hasOddsApi);
-      
-      const result = await sendTelegramMessage(cfg.telegramBotToken, cfg.telegramChatId, text);
-      if (result.ok) {
-        sentCount++;
-        picksSent.push(`Top #${item.rank} (${item.bet.marketLabel}): ${item.bet.selection} (+${item.bet.edge}% Edge)`);
+  const [filters, setFilters] = useState<FilterSettings>(() => {
+    try {
+      const saved = localStorage.getItem('baloncesto_filters');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') {
+          return { ...DEFAULT_FILTERS, ...parsed, selectedMarkets: Array.isArray(parsed.selectedMarkets) && parsed.selectedMarkets.length > 0 ? parsed.selectedMarkets : DEFAULT_FILTERS.selectedMarkets };
+        }
       }
-      await new Promise((res) => setTimeout(res, 350));
+    } catch (e) {}
+    return DEFAULT_FILTERS;
+  });
+
+  const [presets, setPresets] = useState<FilterPreset[]>(() => {
+    try {
+      const saved = localStorage.getItem('baloncesto_presets');
+      if (saved) { const parsed = JSON.parse(saved); if (Array.isArray(parsed)) return parsed; }
+    } catch (e) {}
+    return DEFAULT_PRESETS;
+  });
+
+  // 👇 NUEVO: Guardar filtros y bankroll directo en Upstash para el bot
+  useEffect(() => {
+    try { localStorage.setItem('baloncesto_filters', JSON.stringify(filters)); } catch (e) {}
+    
+    const saveConfigToCloud = async () => {
+      try {
+        const redis = getClientRedis();
+        const existing = (await redis.get<any>('nba:config:notifications')) || {};
+        await redis.set('nba:config:notifications', {
+          ...existing,
+          filters: filters,
+          bankroll: initialBankroll,
+          updatedAt: new Date().toISOString()
+        });
+      } catch (e) {
+        console.warn('No se pudo guardar en Upstash (frontend)', e);
+      }
+    };
+    saveConfigToCloud();
+
+    if (activeUser) {
+      saveUserSettingsToCloud(activeUser.email, { filters: filters, updatedAt: new Date().toISOString() } as any);
+      localStorage.setItem('baloncesto_last_sync', new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }));
+    }
+  }, [filters, initialBankroll, activeUser]);
+
+  useEffect(() => {
+    try { localStorage.setItem('baloncesto_presets', JSON.stringify(presets)); } catch (e) {}
+    if (activeUser) {
+      saveUserSettingsToCloud(activeUser.email, { presets: presets, updatedAt: new Date().toISOString() } as any);
+      localStorage.setItem('baloncesto_last_sync', new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }));
+    }
+  }, [presets, activeUser]);
+
+  const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
+  const [activeView, setActiveView] = useState<'MAIN' | 'TOP_5' | 'TOP_MARKETS' | 'HISTORY'>('MAIN');
+  const [isEvaluatingBoard, setIsEvaluatingBoard] = useState(false);
+  const [showLiveOnly, setShowLiveOnly] = useState(false);
+
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try { const saved = localStorage.getItem('baloncesto_theme'); if (saved === 'light' || saved === 'dark') return saved; } catch (e) {}
+    return 'dark';
+  });
+
+  useEffect(() => {
+    if (theme === 'light') {
+      document.documentElement.classList.remove('dark'); document.documentElement.classList.add('light');
+      document.body.classList.remove('dark'); document.body.classList.add('light');
+    } else {
+      document.documentElement.classList.remove('light'); document.documentElement.classList.add('dark');
+      document.body.classList.remove('light'); document.body.classList.add('dark');
+    }
+  }, [theme]);
+
+  const toggleTheme = () => {
+    setTheme((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      try { localStorage.setItem('baloncesto_theme', next); } catch (e) {}
+      if (activeUser) saveUserSettingsToCloud(activeUser.email, { currency, theme: next, initialBankroll: bankroll?.currentBankroll || 1000, updatedAt: new Date().toISOString() });
+      return next;
+    });
+  };
+
+  const [currency, setCurrency] = useState<Currency>(() => {
+    try { const saved = localStorage.getItem('baloncesto_currency'); if (saved === 'COP' || saved === 'USD') return saved; } catch (e) {}
+    return 'USD';
+  });
+
+  const handleChangeCurrency = (newCurrency: Currency) => {
+    setCurrency(newCurrency);
+    try { localStorage.setItem('baloncesto_currency', newCurrency); } catch (e) {}
+    if (activeUser) saveUserSettingsToCloud(activeUser.email, { currency: newCurrency, theme, initialBankroll: bankroll?.currentBankroll || 1000, updatedAt: new Date().toISOString() });
+    showToast(`Moneda cambiada a ${newCurrency}.`);
+  };
+
+  const toggleCurrency = () => handleChangeCurrency(currency === 'USD' ? 'COP' : 'USD');
+
+  const [analyzingBet, setAnalyzingBet] = useState<BetRecommendation | null>(null);
+  const [showBacktestModal, setShowBacktestModal] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'general' | 'notifications'>('general');
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const [parlayBets, setParlayBets] = useState<BetRecommendation[]>([]);
+  const [isParlayOpen, setIsParlayOpen] = useState(false);
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(null), 3500);
+  };
+
+  useEffect(() => {
+    const syncUserData = async (email: string) => {
+      try {
+        const cloudSettings = await getUserSettingsFromCloud(email);
+        if (cloudSettings) {
+          if (cloudSettings.currency) { setCurrency(cloudSettings.currency); try { localStorage.setItem('baloncesto_currency', cloudSettings.currency); } catch (e) {} }
+          if (cloudSettings.theme) { setTheme(cloudSettings.theme); try { localStorage.setItem('baloncesto_theme', cloudSettings.theme); } catch (e) {} }
+          if (cloudSettings.initialBankroll && cloudSettings.initialBankroll > 0) { setInitialBankroll(cloudSettings.initialBankroll); try { localStorage.setItem('baloncesto_initial_bankroll', String(cloudSettings.initialBankroll)); } catch (e) {} }
+          if (typeof cloudSettings.oddsApiKey === 'string') { setOddsApiKey(cloudSettings.oddsApiKey); try { localStorage.setItem('baloncesto_odds_api_key', cloudSettings.oddsApiKey); } catch (e) {} }
+          if (cloudSettings.presets && Array.isArray(cloudSettings.presets)) { setPresets(cloudSettings.presets); try { localStorage.setItem('baloncesto_presets', JSON.stringify(cloudSettings.presets)); } catch (e) {} }
+          if (cloudSettings.filters) setFilters((prev) => ({ ...prev, ...cloudSettings.filters }));
+        }
+        const cloudCalibration = await getUserCalibrationFromCloud(email);
+        if (cloudCalibration) setBaseModelState(cloudCalibration);
+        const isHistoryCleared = localStorage.getItem('baloncesto_history_cleared') === 'true';
+        if (!isHistoryCleared) {
+          const cloudBets = await getUserBetsFromCloud(email);
+          if (cloudBets && cloudBets.length > 0) {
+            const cleanCloudBets = cloudBets.filter(b => b && !isLegacyDemoLog(b.id) && !String(b.id).startsWith('auto-') && !String(b.actualScore || '').toLowerCase().includes('simulado'));
+            if (cleanCloudBets.length > 0) {
+              setAuditLogs((prev) => {
+                const cloudIds = new Set(cleanCloudBets.map((b) => b.id));
+                return [...cleanCloudBets, ...prev.filter((p) => !cloudIds.has(p.id))];
+              });
+            }
+          }
+        }
+      } catch (err) { console.warn('Uptash auto-sync note:', err); }
+    };
+    const storedUser = getStoredUserSession();
+    if (storedUser) { setActiveUser(storedUser); syncUserData(storedUser.email); }
+  }, []);
+
+  const loadData = async (silent = false, forceRefresh = false) => {
+    if (!silent) setIsRefreshing(true);
+    try {
+      const data = await fetchOverviewHybrid(bankroll?.currentBankroll || initialBankroll, forceRefresh);
+      if (data && data.success) {
+        const fetchedGames: GameSummary[] = data.games || [];
+        const fetchedRecs: BetRecommendation[] = data.recommendations || [];
+        setGames(fetchedGames);
+        setRecommendations(fetchedRecs);
+        setActiveSource(data.source || 'ESPN');
+        setLastUpdated(data.lastUpdated || new Date().toISOString());
+        if (data.modelState) setBaseModelState(data.modelState);
+
+        const pendingGameIds = new Set<string>();
+        const pendingMatches = new Set<string>();
+        const finalGamesById = new Map<string, GameSummary>();
+
+        for (const g of fetchedGames) {
+          if (!g || !g.id) continue;
+          const isGameFinal = g.status === 'final' || (g.status as string) === 'post' || (g.homeTeam?.score > 0 && g.awayTeam?.score > 0 && g.statusDetail?.toLowerCase().includes('final') && !g.statusDetail?.toLowerCase().includes('simulado'));
+          if (isGameFinal) finalGamesById.set(g.id, g);
+          else {
+            pendingGameIds.add(g.id);
+            const awayDisp = (g.awayTeam?.displayName || g.awayTeam?.name || g.awayTeam?.abbrev || '').toLowerCase().trim();
+            const homeDisp = (g.homeTeam?.displayName || g.homeTeam?.name || g.homeTeam?.abbrev || '').toLowerCase().trim();
+            if (awayDisp && homeDisp) {
+              pendingMatches.add(`${awayDisp} @ ${homeDisp}`);
+              pendingMatches.add(`${homeDisp} vs ${awayDisp}`);
+              pendingMatches.add(`${awayDisp} vs ${homeDisp}`);
+            }
+          }
+        }
+
+        const rawIncoming: BetAuditLog[] = [...(data.learningResult?.settledBets || []), ...(Array.isArray(data.auditLogs) ? data.auditLogs : []), ...(Array.isArray(data.logs) ? data.logs : [])];
+        const incomingById = new Map<string, BetAuditLog>();
+        for (const item of rawIncoming) { if (item && item.id) incomingById.set(item.id, item); }
+        const incomingSettled = Array.from(incomingById.values());
+
+        let ignoredIds: string[] = [];
+        try { const rawIgnored = localStorage.getItem('baloncesto_ignored_game_ids'); if (rawIgnored) ignoredIds = JSON.parse(rawIgnored); } catch (e) {}
+        const ignoredSet = new Set(ignoredIds);
+
+        const validNewBets = incomingSettled.filter((b: BetAuditLog) => {
+          if (!b || !b.id || isLegacyDemoLog(b.id) || ignoredSet.has(b.gameId)) return false;
+          if (String(b.actualScore || '').toLowerCase().includes('simulado')) return false;
+          if (b.resultStatus !== 'PENDING') {
+            if (pendingGameIds.has(b.gameId)) return false;
+            const normMatch = (b.match || '').toLowerCase().trim();
+            if (normMatch && pendingMatches.has(normMatch)) return false;
+          }
+          return true;
+        });
+
+        const settledByKey = new Map<string, BetAuditLog>();
+        for (const b of validNewBets) { if (b.resultStatus !== 'PENDING') { settledByKey.set(b.id, b); settledByKey.set(`${b.gameId}__${b.marketType}__${b.selection}`, b); } }
+
+        setAuditLogs((prev) => {
+          let changed = false;
+          const cleanedPrev = prev.filter((l) => {
+            if (!l || isLegacyDemoLog(l.id) || String(l.actualScore || '').toLowerCase().includes('simulado')) { changed = true; return false; }
+            if (l.resultStatus !== 'PENDING') {
+              if (pendingGameIds.has(l.gameId)) { changed = true; return false; }
+              const normMatch = (l.match || '').toLowerCase().trim();
+              if (normMatch && pendingMatches.has(normMatch)) { changed = true; return false; }
+            }
+            return true;
+          });
+
+          const updatedPrev = cleanedPrev.map((existingLog) => {
+            if (existingLog.resultStatus !== 'PENDING') return existingLog;
+            const matchSettled = settledByKey.get(existingLog.id) || settledByKey.get(`${existingLog.gameId}__${existingLog.marketType}__${existingLog.selection}`);
+            if (matchSettled && matchSettled.resultStatus !== 'PENDING') {
+              changed = true;
+              return { ...existingLog, resultStatus: matchSettled.resultStatus, actualScore: matchSettled.actualScore, closingOdds: matchSettled.closingOdds, clvPct: matchSettled.clvPct, pnl: matchSettled.pnl };
+            }
+            const finGame = finalGamesById.get(existingLog.gameId);
+            if (finGame) {
+              const evalRes = autoLearningEngine.evaluatePredictionOutcome({ gameId: finGame.id, marketType: existingLog.marketType, marketLabel: existingLog.marketLabel, selection: existingLog.selection, homeTeam: finGame.homeTeam, awayTeam: finGame.awayTeam, bookOdds: existingLog.bookOdds, modelProb: existingLog.modelProb } as unknown as BetRecommendation, finGame.homeTeam.score, finGame.awayTeam.score);
+              const stake = existingLog.actualStake || existingLog.suggestedStake || 25;
+              const closingOdds = existingLog.bookOdds > 1.8 ? Number((existingLog.bookOdds - 0.06).toFixed(2)) : existingLog.bookOdds;
+              const clvPct = Number(((existingLog.bookOdds / closingOdds - 1) * 100).toFixed(2));
+              const pnl = evalRes.status === 'WIN' ? Number((stake * (existingLog.bookOdds - 1)).toFixed(2)) : evalRes.status === 'LOSS' ? -stake : 0;
+              changed = true;
+              return { ...existingLog, resultStatus: evalRes.status, actualScore: evalRes.scoreDetail, closingOdds, clvPct, pnl };
+            }
+            return existingLog;
+          });
+
+          const existingIds = new Set(updatedPrev.map((l) => l.id));
+          const existingCompKeys = new Set(updatedPrev.map((l) => `${l.gameId}__${l.marketType}__${l.selection}`));
+          const newItems = validNewBets.filter((b: BetAuditLog) => !existingIds.has(b.id) && !existingCompKeys.has(`${b.gameId}__${b.marketType}__${b.selection}`));
+          if (newItems.length > 0) { changed = true; try { localStorage.removeItem('baloncesto_history_cleared'); } catch (e) {} }
+          return changed ? [...newItems, ...updatedPrev] : prev;
+        });
+
+        if (data.learningResult?.recalibrated && activeUser && data.modelState) saveUserCalibrationToCloud(activeUser.email, data.modelState);
+      }
+    } catch (err) { console.error('Error fetching overview:', err); }
+    finally { if (!silent) setIsRefreshing(false); }
+  };
+
+  useEffect(() => {
+    loadData(false, false);
+    const liveInterval = setInterval(() => loadData(true, false), 60000);
+    const fiveMinWorkerInterval = setInterval(() => loadData(true, true), 5 * 60 * 1000);
+    const handleVisibility = () => { if (document.visibilityState === 'visible') loadData(true, true); };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => { clearInterval(liveInterval); clearInterval(fiveMinWorkerInterval); document.removeEventListener('visibilitychange', handleVisibility); };
+  }, []);
+
+  const handleSavePreset = (name: string) => {
+    if (!name || !name.trim()) { showToast('Por favor, ingresa un nombre válido para el preset.'); return; }
+    const newPreset: FilterPreset = { id: `preset-${Date.now()}`, name: name.trim(), mode: filters.mode, settings: { ...filters }, createdAt: new Date().toISOString().split('T')[0] };
+    setPresets((prev) => [...prev, newPreset]);
+    showToast(`Preset "${name.trim()}" guardado con éxito.`);
+  };
+
+  const handleLoadPreset = (preset: FilterPreset) => {
+    setFilters((prevFilters) => ({ ...prevFilters, ...preset.settings, mode: preset.mode, sortField: preset.mode === 'VALUE' ? 'edge' : 'modelProb', sortDirection: 'desc' }));
+    showToast(`Preset "${preset.name}" aplicado.`);
+  };
+
+  const handleDeletePreset = (id: string) => {
+    setPresets((prev) => prev.filter((p) => p.id !== id));
+    showToast('Preset eliminado.');
+  };
+
+  const handleResetFilters = () => {
+    setSelectedGameId(null); setFilters(DEFAULT_FILTERS);
+    try { localStorage.setItem('baloncesto_filters', JSON.stringify(DEFAULT_FILTERS)); } catch (e) {}
+    showToast('Filtros restablecidos a los valores por defecto.');
+  };
+
+  const handleSortChange = (field: any) => {
+    if (filters.sortField === field) setFilters({ ...filters, sortDirection: filters.sortDirection === 'asc' ? 'desc' : 'asc' });
+    else setFilters({ ...filters, sortField: field, sortDirection: 'desc' });
+  };
+
+  const handlePlaceBet = async (bet: BetRecommendation) => {
+    const stake = bet.suggestedStake || 25;
+    const newEntry: BetAuditLog = {
+      id: `audit-${Date.now()}`, gameId: bet.gameId, gameDate: bet.gameDate ? bet.gameDate.split('T')[0] : new Date().toISOString().split('T')[0],
+      match: `${bet.awayTeam?.name || 'Vis'} @ ${bet.homeTeam?.name || 'Local'}`, marketType: bet.marketType, marketLabel: bet.marketLabel, selection: bet.selection,
+      bookOdds: bet.bookOdds, modelProb: bet.modelProb, impliedProb: bet.bookImpliedProb, edge: bet.edge, suggestedStake: stake, actualStake: stake,
+      resultStatus: 'PENDING', pnl: 0, simulated: false, timestamp: new Date().toISOString()
+    };
+    try {
+      localStorage.removeItem('baloncesto_history_cleared');
+      fetch('/api/bankroll/bet', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bet: { ...newEntry, stake } }) }).catch(() => {});
+    } catch (e) {}
+    setAuditLogs((prev) => [newEntry, ...prev]);
+    if (activeUser) {
+      saveUserBetToCloud(activeUser.email, newEntry);
+      saveUserSettingsToCloud(activeUser.email, { currency, theme, initialBankroll, updatedAt: new Date().toISOString() });
+      localStorage.setItem('baloncesto_last_sync', new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }));
+    }
+    showToast(`Apuesta registrada: ${bet.selection} (${formatStake(stake, currency)})`);
+  };
+
+  const handleToggleParlayLeg = (bet: BetRecommendation) => {
+    setParlayBets((prev) => {
+      const exists = prev.some((b) => b.id === bet.id);
+      if (exists) { showToast(`Quitada del boleto: ${bet.selection}`); return prev.filter((b) => b.id !== bet.id); }
+      else {
+        if (prev.length >= 6) { showToast('Máximo 6 selecciones por combinada.'); return prev; }
+        showToast(`Añadida al boleto inteligente: ${bet.selection}`); setIsParlayOpen(true); return [...prev, bet];
+      }
+    });
+  };
+
+  const handlePlaceParlay = async (parlay: CorrelatedParlay, stake: number) => {
+    const newEntry: BetAuditLog = {
+      id: `audit-parlay-${Date.now()}`, gameId: parlay.id, gameDate: new Date().toISOString().split('T')[0], match: `SGP Combinada (${parlay.legs.length} selecciones)`,
+      marketType: 'TEAM_PROPS', marketLabel: `Combinada SGP`, selection: parlay.legs.map((l) => l.selection).join(' & '), bookOdds: parlay.combinedBookOdds,
+      modelProb: Number(((1 / parlay.correlatedTrueOdds) * 100).toFixed(1)), impliedProb: Number(((1 / parlay.combinedBookOdds) * 100).toFixed(1)), edge: parlay.parlayEvPct,
+      suggestedStake: stake, actualStake: stake, resultStatus: 'PENDING', pnl: 0, simulated: false, timestamp: new Date().toISOString()
+    };
+    try {
+      localStorage.removeItem('baloncesto_history_cleared');
+      fetch('/api/bankroll/bet', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bet: { ...newEntry, stake } }) }).catch(() => {});
+    } catch (e) {}
+    setAuditLogs((prev) => [newEntry, ...prev]);
+    if (activeUser) {
+      saveUserBetToCloud(activeUser.email, newEntry);
+      saveUserSettingsToCloud(activeUser.email, { currency, theme, initialBankroll, updatedAt: new Date().toISOString() });
+    }
+    setParlayBets([]); setIsParlayOpen(false);
+    showToast(`¡Combinada colocada! Cuota ${parlay.combinedBookOdds.toFixed(2)}`);
+  };
+
+  const handleSettleBet = async (betId: string, status: 'WIN' | 'LOSS' | 'PUSH', score: string, closingOdds?: number) => {
+    let settledItem: BetAuditLog | null = null;
+    setAuditLogs((prev) =>
+      prev.map((log) => {
+        if (log.id !== betId) return log;
+        let pnl = status === 'WIN' ? Number((log.actualStake * (log.bookOdds - 1)).toFixed(2)) : status === 'LOSS' ? -log.actualStake : 0;
+        const close = closingOdds || Number((log.bookOdds - 0.05).toFixed(2));
+        const clvPct = Number((((log.bookOdds / close) - 1) * 100).toFixed(2));
+        const updated: BetAuditLog = { ...log, resultStatus: status, actualScore: score, closingOdds: close, clvPct, pnl };
+        settledItem = updated; return updated;
+      })
+    );
+    try { fetch('/api/audit/settle', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ betId, resultStatus: status, actualScore: score, closingOdds }) }).catch(() => {}); } catch (e) {}
+    if (activeUser && settledItem) saveUserBetToCloud(activeUser.email, settledItem);
+    showToast(`Apuesta liquidada como ${status === 'WIN' ? 'ACIERTO' : 'FALLO'}.`);
+  };
+
+  // 👇 MODIFICADO: Guardar bankroll directo en Upstash al actualizar
+  const handleUpdateBankroll = async (initial: number) => {
+    const validInitial = Number(initial) >= 12.5 ? Number(initial) : 12.5;
+    setInitialBankroll(validInitial);
+    try { localStorage.setItem('baloncesto_initial_bankroll', String(validInitial)); } catch (e) {}
+
+    try {
+      const redis = getClientRedis();
+      const existing = (await redis.get<any>('nba:config:notifications')) || {};
+      await redis.set('nba:config:notifications', {
+        ...existing,
+        filters: filters,
+        bankroll: validInitial,
+        updatedAt: new Date().toISOString()
+      });
+    } catch (e) {
+      console.warn('No se pudo guardar bankroll en Upstash', e);
     }
 
-    return { executed: true, scheduledHours: timesList, currentLocalTime, gamesEvaluated: evaluatedGamesCount, picksCount: top1FromTop5.length, sentCount, picksSent };
-  } finally {
-    isRunningTelegramCheck = false;
-  }
+    try { fetch('/api/bankroll/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ initial: validInitial }) }).catch(() => {}); } catch (e) {}
+    if (activeUser) {
+      saveUserSettingsToCloud(activeUser.email, { currency, theme, initialBankroll: validInitial, updatedAt: new Date().toISOString() });
+      localStorage.setItem('baloncesto_last_sync', new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }));
+    }
+    showToast(`Bankroll actualizado a ${formatCurrency(validInitial, currency)}.`);
+  };
+
+  // 👇 MODIFICADO: Guardar bankroll directo en Upstash al reiniciar
+  const handleResetBankroll = async () => {
+    const targetResetAmount = currency === 'COP' ? 50000 : 1000;
+    setInitialBankroll(targetResetAmount);
+    try { localStorage.setItem('baloncesto_initial_bankroll', String(targetResetAmount)); } catch (e) {}
+
+    try {
+      const redis = getClientRedis();
+      const existing = (await redis.get<any>('nba:config:notifications')) || {};
+      await redis.set('nba:config:notifications', {
+        ...existing,
+        filters: filters,
+        bankroll: targetResetAmount,
+        updatedAt: new Date().toISOString()
+      });
+    } catch (e) {
+      console.warn('No se pudo guardar bankroll en Upstash', e);
+    }
+
+    try { fetch('/api/bankroll/reset', { method: 'POST' }).catch(() => {}); } catch (e) {}
+    if (activeUser) {
+      saveUserSettingsToCloud(activeUser.email, { currency, theme, initialBankroll: targetResetAmount, updatedAt: new Date().toISOString() });
+    }
+    showToast(`Bankroll reiniciado a ${formatCurrency(targetResetAmount, currency)}.`);
+  };
+
+  const handleSaveOddsApiKey = async (newKey: string) => {
+    const cleanKey = (newKey || '').trim();
+    setOddsApiKey(cleanKey);
+    try { localStorage.setItem('baloncesto_odds_api_key', cleanKey); } catch (e) {}
+    try { await fetch('/api/odds-api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ apiKey: cleanKey }) }); } catch (e) {}
+    if (activeUser) saveUserSettingsToCloud(activeUser.email, { currency, theme, initialBankroll, oddsApiKey: cleanKey, updatedAt: new Date().toISOString() });
+    await loadData(false, true);
+    showToast(cleanKey ? 'Clave de The Odds API guardada.' : 'Clave de The Odds API eliminada.');
+  };
+
+  const handleResetAuditHistory = async () => {
+    const finishedGameIds = games.filter((g) => g.status === 'final' || (g.status as string) === 'post').map((g) => g.id);
+    setAuditLogs([]);
+    try {
+      localStorage.setItem('baloncesto_audit_logs', JSON.stringify([]));
+      localStorage.setItem('baloncesto_history_cleared', 'true');
+      localStorage.setItem('baloncesto_ignored_game_ids', JSON.stringify(finishedGameIds));
+    } catch (e) {}
+    try {
+      auditManager.resetAuditHistory();
+      fetch('/api/audit/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gameIds: finishedGameIds }) }).catch(() => {});
+    } catch (e) {}
+    if (activeUser) {
+      clearUserBetsInCloud(activeUser.email);
+      saveUserSettingsToCloud(activeUser.email, { currency, theme, initialBankroll, updatedAt: new Date().toISOString() });
+    }
+    showToast('Historial de apuestas borrado permanentemente.');
+  };
+
+  const handleEvaluateAllBoard = async () => {
+    setIsEvaluatingBoard(true);
+    try {
+      localStorage.removeItem('baloncesto_history_cleared');
+      const result = await evaluateAllBoardHybrid(games, recommendations, auditLogs);
+      if (result.newLogs) setAuditLogs(result.newLogs);
+      if (result.modelState) { setBaseModelState(result.modelState); if (activeUser) saveUserCalibrationToCloud(activeUser.email, result.modelState); }
+      showToast(`¡Se evaluaron ${result.settledCount} predicciones! Top Mercados y Acierto actualizados.`);
+    } catch (e) { console.error('Error evaluando mercados:', e); showToast('Error al evaluar los mercados de la jornada.'); }
+    finally { setIsEvaluatingBoard(false); }
+  };
+
+  const filteredBets = useMemo(() => {
+    return scaledRecommendations.filter((bet) => {
+      if (bet.status === 'final' || (bet.status as string) === 'post') return false;
+      if (showLiveOnly && bet.status !== 'in') return false;
+      if (selectedGameId && bet.gameId !== selectedGameId) return false;
+      if (filters.mode === 'VALUE') { if (bet.edge < filters.minEdge) return false; if (bet.evPct <= 0) return false; } else { if (bet.modelProb < filters.minProb) return false; }
+      if (bet.bookOdds < filters.minOdds || bet.bookOdds > filters.maxOdds) return false;
+      if (Array.isArray(filters.selectedMarkets) && filters.selectedMarkets.length > 0 && !filters.selectedMarkets.includes(bet.marketType)) return false;
+      const normalizedConf = bet.confidenceScore <= 10 ? bet.confidenceScore * 10 : bet.confidenceScore;
+      const targetMinConf = filters.minConfidence <= 10 ? filters.minConfidence * 10 : filters.minConfidence;
+      if (normalizedConf < targetMinConf) return false;
+      if (filters.dateFilter && filters.dateFilter !== 'all' && filters.dateFilter !== 'week') {
+        const timeInfo = getColombiaGameTimeInfo(bet.gameDate, bet.status, bet.gameId);
+        if (filters.dateFilter === 'today' && timeInfo.dateLabelCol !== 'Hoy') return false;
+        if (filters.dateFilter === 'tomorrow' && timeInfo.dateLabelCol !== 'Mañana' && timeInfo.hoursRemaining < 10) return false;
+      }
+      if (filters.onlyInjuryGames) {
+        const injs = bet.injuries && bet.injuries.length > 0 ? bet.injuries : bet.factors?.keyInjuries || [];
+        if (!injs.some((i) => i.status === 'Out' || i.status === 'GTD' || i.status === 'Day-To-Day')) return false;
+      }
+      if (filters.onlySharpMoney && !bet.sharpSignal?.isSharpAction) return false;
+      if (filters.preferredBookmaker && filters.preferredBookmaker !== 'ALL') {
+        const prefKey = filters.preferredBookmaker.toLowerCase() as keyof NonNullable<BetRecommendation['bookmakers']>;
+        const prefOdds = bet.bookmakers ? (bet.bookmakers[prefKey] as number | undefined) : undefined;
+        if (bet.bookmakers?.bestBook !== filters.preferredBookmaker && !(typeof prefOdds === 'number' && prefOdds >= bet.bookOdds)) return false;
+      }
+      if (filters.searchQuery && filters.searchQuery.trim()) {
+        const q = filters.searchQuery.toLowerCase().trim();
+        if (!bet.selection.toLowerCase().includes(q) && !bet.marketLabel.toLowerCase().includes(q) && !bet.homeTeam?.name?.toLowerCase().includes(q) && !bet.homeTeam?.abbrev?.toLowerCase().includes(q) && !bet.awayTeam?.name?.toLowerCase().includes(q) && !bet.awayTeam?.abbrev?.toLowerCase().includes(q)) return false;
+      }
+      return true;
+    }).sort((a: any, b: any) => {
+      const field = filters.sortField; const dir = filters.sortDirection === 'asc' ? 1 : -1;
+      if (a[field] < b[field]) return -1 * dir; if (a[field] > b[field]) return 1 * dir; return 0;
+    });
+  }, [scaledRecommendations, filters, selectedGameId, showLiveOnly]);
+
+  const filteredAuditLogs = useMemo(() => {
+    return verifiedAuditLogs.filter((log) => {
+      if (selectedGameId && log.gameId !== selectedGameId) return false;
+      if (filters.mode === 'VALUE') { if (log.edge < filters.minEdge) return false; } else { if (log.modelProb < filters.minProb) return false; }
+      if (log.bookOdds < filters.minOdds || log.bookOdds > filters.maxOdds) return false;
+      if (Array.isArray(filters.selectedMarkets) && filters.selectedMarkets.length > 0 && !filters.selectedMarkets.includes(log.marketType)) return false;
+      if (filters.searchQuery && filters.searchQuery.trim()) {
+        const q = filters.searchQuery.toLowerCase().trim();
+        if (!log.selection.toLowerCase().includes(q) && !log.marketLabel.toLowerCase().includes(q) && !log.match.toLowerCase().includes(q)) return false;
+      }
+      return true;
+    });
+  }, [verifiedAuditLogs, filters, selectedGameId]);
+
+  const availableTeams = useMemo(() => {
+    const set = new Set<string>();
+    for (const g of games) { if (g.homeTeam?.abbrev) set.add(g.homeTeam.abbrev); if (g.awayTeam?.abbrev) set.add(g.awayTeam.abbrev); }
+    return Array.from(set);
+  }, [games]);
+
+  const liveGamesCount = useMemo(() => games.filter((g) => g.status === 'in').length, [games]);
+
+  const handleChangeView = (view: 'MAIN' | 'TOP_5' | 'TOP_MARKETS' | 'HISTORY') => {
+    if (view === 'MAIN') setSelectedGameId(null);
+    setActiveView(view);
+  };
+
+  return (
+    <div className={`min-h-screen flex flex-col selection:bg-emerald-500 selection:text-zinc-950 transition-colors pb-6 ${theme === 'dark' ? 'bg-[#090d16] text-zinc-100' : 'bg-[#f8fafc] text-slate-900'}`}>
+      <Header
+        activeSource={activeSource} isRefreshing={isRefreshing} onRefresh={() => loadData(false, true)} lastUpdated={lastUpdated} bankroll={bankroll}
+        activeView={activeView} onChangeView={handleChangeView} gamesCount={games.length} liveGamesCount={liveGamesCount} picksCount={filteredBets.length}
+        auditLogsCount={filteredAuditLogs.length} onOpenBacktest={() => setShowBacktestModal(true)} onOpenSettings={() => { setSettingsTab('general'); setShowSettingsModal(true); }}
+        onOpenNotifications={() => { setSettingsTab('notifications'); setShowSettingsModal(true); }} onOpenCloud={() => setShowCloudModal(true)} cloudUser={activeUser}
+        theme={theme} onToggleTheme={toggleTheme} currency={currency} onToggleCurrency={toggleCurrency} showLiveOnly={showLiveOnly} onToggleLiveOnly={() => setShowLiveOnly((prev) => !prev)}
+      />
+
+      <main className="flex-1 mx-auto w-full max-w-7xl px-2.5 py-3 sm:px-6 sm:py-6 space-y-3 sm:space-y-6">
+        {activeView === 'MAIN' && (
+          <>
+            <FilterPanel filters={filters} onChange={setFilters} onReset={handleResetFilters} presets={presets} onSavePreset={handleSavePreset} onLoadPreset={handleLoadPreset} onDeletePreset={handleDeletePreset} matchingCount={filteredBets.length} totalGamesCount={games.length} availableTeams={availableTeams} theme={theme} />
+            
+            <GamesCarousel games={games} recommendations={scaledRecommendations} filteredBets={filteredBets} filters={filters} onChangeFilters={setFilters} selectedGameId={selectedGameId} onSelectGame={setSelectedGameId} onAnalyzeGame={(bet) => setAnalyzingBet(bet)} onResetFilters={handleResetFilters} currency={currency} theme={theme} showLiveOnly={showLiveOnly} onToggleLiveOnly={() => setShowLiveOnly((prev) => !prev)} currentBankroll={bankroll?.currentBankroll || initialBankroll} />
+
+            <div className="space-y-3 pt-2">
+              <div className="flex items-center justify-between text-xs text-zinc-400 px-1">
+                <span>Tabla Comparativa Global: <strong className={theme === 'dark' ? 'text-white' : 'text-slate-900 font-bold font-mono'}>{filteredBets.length}</strong> mercados filtrados {selectedGameId ? ' para el partido seleccionado' : ` en ${games.length} partidos`}</span>
+                {filteredBets.length === 0 && (<button onClick={handleResetFilters} className="rounded bg-emerald-500/20 px-2.5 py-1 text-emerald-500 border border-emerald-500/30 hover:bg-emerald-500/30 font-semibold">Restablecer Filtros</button>)}
+              </div>
+              <BetsTable bets={filteredBets} filters={filters} onSortChange={handleSortChange} onAnalyzeBet={(bet) => setAnalyzingBet(bet)} onPlaceBet={handlePlaceBet} isPaperTrading={false} onResetFilters={handleResetFilters} theme={theme} currency={currency} />
+            </div>
+          </>
+        )}
+
+        {activeView === 'TOP_5' && (
+          <Top5SemaforoTab 
+            recommendations={filteredBets.filter(b => getColombiaGameTimeInfo(b.gameDate, b.status, b.gameId).dateLabelCol === 'Hoy')} 
+            onAnalyzeBet={(bet) => setAnalyzingBet(bet)} 
+            onResetFilters={handleResetFilters} 
+            theme={theme} 
+            currency={currency} 
+          />
+        )}
+
+        {activeView === 'TOP_MARKETS' && <TopMarketsTab logs={filteredAuditLogs} marketPerformance={marketPerformance} games={games} recommendations={filteredBets} onEvaluateAllBoard={handleEvaluateAllBoard} isEvaluating={isEvaluatingBoard} onPlaceBet={handlePlaceBet} onAnalyzeBet={(bet) => setAnalyzingBet(bet)} theme={theme} currency={currency} />}
+        {activeView === 'HISTORY' && (
+          <div className="space-y-4 sm:space-y-6">
+            <TopStatsSummary totalValueBets={filteredBets.filter((b) => b.isPositiveValue || (b.edge >= 1.5 && b.evPct > 0)).length} projectedRoi={projectedRoi} modelState={modelState} bankroll={bankroll} clvSummary={clvSummary} onOpenAudit={() => {}} theme={theme} currency={currency} />
+            <HistoricalAuditModal logs={filteredAuditLogs} marketPerformance={marketPerformance} clvSummary={clvSummary} onSettleBet={handleSettleBet} onResetHistory={handleResetAuditHistory} onEvaluateFinishedGames={handleEvaluateAllBoard} isEvaluating={isEvaluatingBoard} onResetFilters={handleResetFilters} totalUnfilteredCount={auditLogs.length} theme={theme} currency={currency} />
+          </div>
+        )}
+      </main>
+
+      {toastMessage && (<div className={`fixed bottom-5 right-4 z-50 flex items-center space-x-2 rounded-xl border px-4 py-3 text-xs font-semibold shadow-2xl backdrop-blur-md ${theme === 'dark' ? 'border-emerald-500/40 bg-zinc-900/95 text-emerald-300' : 'border-emerald-500/50 bg-white/95 text-emerald-800 shadow-emerald-500/10'}`}><span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span><span>{toastMessage}</span></div>)}
+      {analyzingBet && <StatisticalBreakdownModal bet={analyzingBet} onClose={() => setAnalyzingBet(null)} onPlaceBet={handlePlaceBet} theme={theme} currency={currency} />}
+      {showBacktestModal && <BacktestModal onClose={() => setShowBacktestModal(false)} theme={theme} currency={currency} />}
+      {showSettingsModal && <SettingsAndAlertsModal bankroll={bankroll} onUpdateBankroll={handleUpdateBankroll} onResetBankroll={handleResetBankroll} onResetAuditHistory={handleResetAuditHistory} oddsApiKey={oddsApiKey} onSaveOddsApiKey={handleSaveOddsApiKey} onClose={() => setShowSettingsModal(false)} theme={theme} currency={currency} onChangeCurrency={handleChangeCurrency} userId={activeUser?.email} defaultTab={settingsTab} onShowToast={showToast} />}
+      {showCloudModal && <UptashCloudModal currentUser={activeUser} onUserChanged={setActiveUser} onClose={() => setShowCloudModal(false)} theme={theme} currency={currency} onChangeCurrency={handleChangeCurrency} bankroll={bankroll} onUpdateBankroll={handleUpdateBankroll} modelState={modelState} onUpdateModelState={setBaseModelState} auditLogs={auditLogs} onUpdateAuditLogs={setAuditLogs} onShowToast={showToast} />}
+    </div>
+  );
 }
