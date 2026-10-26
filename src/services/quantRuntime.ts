@@ -72,7 +72,6 @@ export function recalculateRecommendationsForBankroll(
   });
 }
 
-// 👇 AQUÍ ESTÁ EL CAMBIO: Quitamos isPaperTrading de los parámetros
 export function computeDynamicMetrics(
   logs: BetAuditLog[],
   recommendations: BetRecommendation[],
@@ -119,7 +118,7 @@ export function computeDynamicMetrics(
       currentBankroll < safeInitial
         ? Number((((safeInitial - currentBankroll) / safeInitial) * 100).toFixed(2))
         : 0,
-    isPaperTrading: false, // 👈 Forzado a false (Modo real)
+    isPaperTrading: false,
     paperDurationDays: 0
   };
 
@@ -245,6 +244,7 @@ export async function testOddsApiKeyHybrid(apiKey: string): Promise<{
   };
 }
 
+// 👇 NUEVA ESTRUCTURA DE CACHÉ GLOBAL
 let overviewCache: {
   data: any;
   timestamp: number;
@@ -265,9 +265,12 @@ export async function fetchOverviewHybrid(
     }
   }
 
-  const CACHE_MS = 5 * 60 * 1000; 
+  // 👇 1. CONFIGURAMOS EL CACHÉ A 15 MINUTOS
+  const CACHE_MINUTES = 15;
+  const CACHE_MS = CACHE_MINUTES * 60 * 1000; 
   const now = Date.now();
 
+  // 👇 2. REVISAMOS LA MEMORIA (SESIÓN ACTUAL)
   if (
     !forceRefresh &&
     overviewCache &&
@@ -275,6 +278,24 @@ export async function fetchOverviewHybrid(
     overviewCache.bankroll === currentBankrollAmount
   ) {
     return { ...overviewCache.data, cached: true };
+  }
+
+  // 👇 3. REVISAMOS EL NAVEGADOR (LOCALSTORAGE) PARA NO GASTAR CRÉDITOS AL RECARGAR
+  if (!forceRefresh && typeof window !== 'undefined') {
+    try {
+      const savedCacheStr = localStorage.getItem('baloncesto_overview_cache');
+      if (savedCacheStr) {
+        const savedCache = JSON.parse(savedCacheStr);
+        if (
+          savedCache &&
+          (now - savedCache.timestamp) < CACHE_MS &&
+          savedCache.bankroll === currentBankrollAmount
+        ) {
+          overviewCache = savedCache;
+          return { ...savedCache.data, cached: true };
+        }
+      }
+    } catch (e) {}
   }
 
   try {
@@ -288,6 +309,10 @@ export async function fetchOverviewHybrid(
       const data = await res.json();
       if (data && data.success && Array.isArray(data.games) && data.games.length > 0) {
         overviewCache = { data, timestamp: now, bankroll: currentBankrollAmount };
+        // Guardamos en el navegador
+        if (typeof window !== 'undefined') {
+          try { localStorage.setItem('baloncesto_overview_cache', JSON.stringify(overviewCache)); } catch (e) {}
+        }
         return data;
       }
     }
@@ -453,7 +478,13 @@ export async function fetchOverviewHybrid(
     logs: currentLogs
   };
 
+  // 👇 4. GUARDAMOS EL RESULTADO EN MEMORIA Y EN EL NAVEGADOR
   overviewCache = { data: finalResult, timestamp: now, bankroll: currentBankrollAmount };
+  if (typeof window !== 'undefined') {
+    try {
+      localStorage.setItem('baloncesto_overview_cache', JSON.stringify(overviewCache));
+    } catch (e) {}
+  }
 
   return finalResult;
 }
