@@ -364,7 +364,8 @@ export async function runAutomatedTelegramCheck(options?: {
     }
 
     const events = scoreboard.events || espnClient.generateFallbackScoreboard().events || [];
-    const bankroll = auditManager.getBankroll();
+    const bankrollAmount = (cfg as any)?.bankroll || 1000;
+    const bankroll = { currentBankroll: bankrollAmount, initialBankroll: bankrollAmount };
     const allPreRecs: BetRecommendation[] = [];
     const allActiveRecs: BetRecommendation[] = [];
     let evaluatedGamesCount = 0;
