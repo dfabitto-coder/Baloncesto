@@ -14,6 +14,7 @@ export interface TelegramAlertConfig {
   telegramBotToken: string;
   minEdge: number;
   filters?: Partial<FilterSettings>;
+  bankroll?: number; // 👈 NUEVO: Recibe el bankroll de la app
   lastRunDateHour?: string;
   updatedAt?: string;
 }
@@ -26,6 +27,7 @@ export const DEFAULT_TELEGRAM_CONFIG: TelegramAlertConfig = {
   telegramChatId: '5768108940',
   telegramBotToken: '8736180052:AAGqIjWCs2stWwZK3BO__Xv3wrOUZwLsbgI',
   minEdge: 1.5,
+  bankroll: 1000,
   updatedAt: new Date().toISOString()
 };
 
@@ -77,6 +79,7 @@ export async function fetchNotificationConfigFromUptash(): Promise<Partial<Teleg
         telegramBotToken: cloudConfig.telegramBotToken || DEFAULT_TELEGRAM_CONFIG.telegramBotToken,
         minEdge: Number(cloudConfig.minEdge) || 1.5,
         filters: cloudConfig.filters,
+        bankroll: Number(cloudConfig.bankroll) || 1000, // 👈 NUEVO: Extrae el bankroll de Upstash
         updatedAt: cloudConfig.updatedAt
       };
     }
@@ -364,8 +367,11 @@ export async function runAutomatedTelegramCheck(options?: {
     }
 
     const events = scoreboard.events || espnClient.generateFallbackScoreboard().events || [];
-    const bankrollAmount = (cfg as any)?.bankroll || 1000;
+    
+    // 👇 NUEVO: Usa el bankroll real de la app. Si no existe, asume 1000 USD.
+    const bankrollAmount = cfg.bankroll || 1000;
     const bankroll = { currentBankroll: bankrollAmount, initialBankroll: bankrollAmount };
+
     const allPreRecs: BetRecommendation[] = [];
     const allActiveRecs: BetRecommendation[] = [];
     let evaluatedGamesCount = 0;
@@ -438,7 +444,6 @@ export async function runAutomatedTelegramCheck(options?: {
 
     const filteredPool = candidatePool.filter(filterFn);
 
-    // 👇 CORREGIDO: Selecciona el Top 5 y corta solo el 1 👇
     const top1FromTop5 = selectTopPicksFromPool(filteredPool, 1);
 
     if (top1FromTop5.length === 0) {
@@ -449,7 +454,6 @@ export async function runAutomatedTelegramCheck(options?: {
     const picksSent: string[] = [];
     let sentCount = 0;
 
-    // 👇 CORREGIDO: Itera sobre top1FromTop5 👇
     for (const item of top1FromTop5) {
       const text = formatPickForTelegram(item.bet, cfg.timezone, item.rank, item.quantScore);
       const result = await sendTelegramMessage(cfg.telegramBotToken, cfg.telegramChatId, text);
@@ -460,7 +464,6 @@ export async function runAutomatedTelegramCheck(options?: {
       await new Promise((res) => setTimeout(res, 350));
     }
 
-    // 👇 CORREGIDO: Retorna top1FromTop5.length 👇
     return { executed: true, scheduledHours: timesList, currentLocalTime, gamesEvaluated: evaluatedGamesCount, picksCount: top1FromTop5.length, sentCount, picksSent };
   } finally {
     isRunningTelegramCheck = false;
