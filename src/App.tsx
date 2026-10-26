@@ -623,7 +623,18 @@ export default function App() {
           </>
         )}
 
-        {activeView === 'TOP_5' && <Top5SemaforoTab recommendations={filteredBets} onAnalyzeBet={(bet) => setAnalyzingBet(bet)} onResetFilters={handleResetFilters} theme={theme} currency={currency} />}
+        {/* 👇 AQUÍ ESTÁ EL CAMBIO: Filtramos solo los de HOY 👇 */}
+        {activeView === 'TOP_5' && (
+          <Top5SemaforoTab 
+            recommendations={filteredBets.filter(b => getColombiaGameTimeInfo(b.gameDate, b.status, b.gameId).dateLabelCol === 'Hoy')} 
+            onAnalyzeBet={(bet) => setAnalyzingBet(bet)} 
+            onResetFilters={handleResetFilters} 
+            theme={theme} 
+            currency={currency} 
+          />
+        )}
+        {/* 👆 FIN DEL CAMBIO 👆 */}
+
         {activeView === 'TOP_MARKETS' && <TopMarketsTab logs={filteredAuditLogs} marketPerformance={marketPerformance} games={games} recommendations={filteredBets} onEvaluateAllBoard={handleEvaluateAllBoard} isEvaluating={isEvaluatingBoard} onPlaceBet={handlePlaceBet} onAnalyzeBet={(bet) => setAnalyzingBet(bet)} theme={theme} currency={currency} />}
         {activeView === 'HISTORY' && (
           <div className="space-y-4 sm:space-y-6">
