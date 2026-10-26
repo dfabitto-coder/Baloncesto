@@ -21,6 +21,7 @@ interface GamesCarouselProps {
   recommendations: BetRecommendation[];
   filteredBets?: BetRecommendation[];
   filters?: FilterSettings;
+  onChangeFilters?: (newFilters: FilterSettings) => void; // 👈 NUEVO PROP
   selectedGameId: string | null;
   onSelectGame: (gameId: string | null) => void;
   onAnalyzeGame: (bet: BetRecommendation) => void;
@@ -40,6 +41,7 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
   recommendations,
   filteredBets,
   filters,
+  onChangeFilters, // 👈 RECIBIMOS EL PROP
   selectedGameId,
   onSelectGame,
   onAnalyzeGame,
@@ -89,7 +91,6 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
         awayTeam: { ...g.awayTeam, score: baseAwayPts }
       };
 
-      // Recalculate all market probabilities, live bookmaker odds, Edges (+EV), and Kelly stakes in real time
       const rawLiveRecs = recalculateLiveInPlayRecommendations(
         {
           id: liveGameObj.id,
@@ -118,8 +119,19 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
   const activeBetsList = filteredBets ?? recommendations;
   const isValueMode = !filters || filters.mode === 'VALUE';
   const liveGamesCount = games.filter((g) => g.status === 'in').length;
+  
+  // 👇 LÓGICA DEL BOTÓN "HOY" 👇
+  const isTodayFilter = filters?.dateFilter === 'today';
 
-  // Apply global filters to dynamically recalculated live recommendations
+  const handleToggleToday = () => {
+    if (onChangeFilters && filters) {
+      onChangeFilters({
+        ...filters,
+        dateFilter: isTodayFilter ? 'all' : 'today'
+      });
+    }
+  };
+
   const filterLiveRecommendations = (recs: BetRecommendation[]): BetRecommendation[] => {
     if (!filters) return recs;
     return recs
@@ -212,7 +224,26 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* 👇 NUEVO BOTÓN DE FILTRO "HOY" 👇 */}
+          {onChangeFilters && filters && (
+            <button
+              type="button"
+              onClick={handleToggleToday}
+              className={`inline-flex items-center space-x-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                isTodayFilter
+                  ? 'border-emerald-500 bg-emerald-600 text-white shadow-md shadow-emerald-600/20'
+                  : isDark
+                  ? 'border-zinc-700 bg-zinc-800/80 text-zinc-300 hover:bg-zinc-800'
+                  : 'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              <Calendar className="h-3.5 w-3.5" />
+              <span>{isTodayFilter ? 'Viendo: Solo Hoy' : 'Filtrar Solo Hoy'}</span>
+            </button>
+          )}
+          {/* 👆 FIN DEL NUEVO BOTÓN 👆 */}
+
           {/* Botón Vista En Directo */}
           {onToggleLiveOnly && (
             <button
@@ -233,7 +264,7 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
               <Radio className={`h-3.5 w-3.5 ${liveGamesCount > 0 ? 'animate-pulse text-rose-400' : ''}`} />
               <span>
                 {showLiveOnly
-                  ? '← Volver a Todos los Partidos'
+                  ? '← Volver a Todos'
                   : `En Directo (${liveGamesCount})`}
               </span>
             </button>
