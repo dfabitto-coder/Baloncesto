@@ -75,7 +75,13 @@ async function main() {
       Number(process.env.NOTIFICATION_MIN_EDGE) ||
       fileConfig.minEdge ||
       DEFAULT_TELEGRAM_CONFIG.minEdge,
-    filters: cloudConfig?.filters || fileConfig.filters || DEFAULT_TELEGRAM_CONFIG.filters, // <--- ESTA ES LA LÍNEA QUE FALTABA
+    filters: cloudConfig?.filters || fileConfig.filters || DEFAULT_TELEGRAM_CONFIG.filters,
+    // 👇 AQUÍ ESTÁ LA LÍNEA NUEVA QUE FALTABA
+    bankroll:
+      cloudConfig?.bankroll ||
+      Number(process.env.NOTIFICATION_BANKROLL) ||
+      fileConfig.bankroll ||
+      DEFAULT_TELEGRAM_CONFIG.bankroll,
     enabled:
       cloudConfig?.enabled !== undefined
         ? cloudConfig.enabled
