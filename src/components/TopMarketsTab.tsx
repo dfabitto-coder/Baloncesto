@@ -242,63 +242,69 @@ export const TopMarketsTab: React.FC<TopMarketsTabProps> = ({
                 </div>
               ) : (
                 <div className="space-y-2">
-                  {activeMarketData.logs.map((log) => (
-                    <div 
-                      key={log.id} 
-                      className={`p-3 rounded-lg border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                        isDark ? 'border-zinc-800/80 bg-zinc-950/50 hover:border-zinc-700' : 'border-slate-200 bg-slate-50 hover:border-slate-300'
-                      }`}
-                    >
-                      {/* Left Side (Info) */}
-                      <div className="min-w-0 flex-1 flex flex-col gap-1">
-                        {/* Match & Date */}
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
-                          <span className="truncate max-w-[180px] sm:max-w-[250px]">{log.match}</span>
-                          <span className="text-zinc-500 font-mono flex items-center gap-1">
-                            <Calendar className="h-3 w-3" /> {log.gameDate}
-                          </span>
+                  {activeMarketData.logs.map((log) => {
+                    // 👇 AQUÍ LIMPIAMOS EL TEXTO DEL RESULTADO 👇
+                    // Cortamos el string en " vs línea" para que solo muestre el marcador real.
+                    const cleanScore = log.actualScore ? log.actualScore.split(' vs línea')[0] : 'Finalizado';
+
+                    return (
+                      <div 
+                        key={log.id} 
+                        className={`p-3 rounded-lg border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                          isDark ? 'border-zinc-800/80 bg-zinc-950/50 hover:border-zinc-700' : 'border-slate-200 bg-slate-50 hover:border-slate-300'
+                        }`}
+                      >
+                        {/* Left Side (Info) */}
+                        <div className="min-w-0 flex-1 flex flex-col gap-1">
+                          {/* Match & Date */}
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                            <span className="truncate max-w-[180px] sm:max-w-[250px]">{log.match}</span>
+                            <span className="text-zinc-500 font-mono flex items-center gap-1">
+                              <Calendar className="h-3 w-3" /> {log.gameDate}
+                            </span>
+                          </div>
+
+                          {/* Result Tag */}
+                          <div>
+                            <span className="inline-block text-[10px] font-bold text-amber-500 bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/20">
+                              Resultado: {cleanScore}
+                            </span>
+                          </div>
+
+                          {/* Selection */}
+                          <p className={`text-sm font-bold truncate ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                            {log.selection}
+                          </p>
+
+                          {/* Odds & Market Label */}
+                          <div className="flex items-center space-x-2 mt-0.5">
+                            <span className="text-[11px] font-mono font-bold text-cyan-500 shrink-0">
+                              @{log.bookOdds.toFixed(2)}
+                            </span>
+                            <span className="text-[11px] font-mono text-zinc-400 truncate">
+                              {log.marketLabel}
+                            </span>
+                          </div>
                         </div>
 
-                        {/* Result Tag */}
-                        <div>
-                          <span className="inline-block text-[10px] font-bold text-amber-500 bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/20">
-                            Resultado: {log.actualScore || 'Finalizado'}
-                          </span>
-                        </div>
-
-                        {/* Selection */}
-                        <p className={`text-sm font-bold truncate ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                          {log.selection}
-                        </p>
-
-                        {/* Odds & Market Label */}
-                        <div className="flex items-center space-x-2 mt-0.5">
-                          <span className="text-[11px] font-mono font-bold text-cyan-500 shrink-0">
-                            @{log.bookOdds.toFixed(2)}
-                          </span>
-                          <span className="text-[11px] font-mono text-zinc-400 truncate">
-                            {log.marketLabel}
+                        {/* Right Side (Status & PnL) */}
+                        <div className="flex sm:flex-col items-center sm:items-end justify-between sm:justify-center shrink-0 border-t sm:border-t-0 sm:border-l border-zinc-800/50 pt-2 sm:pt-0 sm:pl-3">
+                          {log.resultStatus === 'WIN' ? (
+                            <span className="flex items-center space-x-1 text-emerald-500 font-bold text-xs bg-emerald-500/10 px-2 py-1 rounded-md border border-emerald-500/20">
+                              <CheckCircle2 className="h-3.5 w-3.5" /> <span>GANADA</span>
+                            </span>
+                          ) : (
+                            <span className="flex items-center space-x-1 text-rose-500 font-bold text-xs bg-rose-500/10 px-2 py-1 rounded-md border border-rose-500/20">
+                              <XCircle className="h-3.5 w-3.5" /> <span>PERDIDA</span>
+                            </span>
+                          )}
+                          <span className={`text-[11px] font-mono font-bold mt-1 ${log.pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            {log.pnl >= 0 ? '+' : ''}{formatCurrency(log.pnl || 0, currency)}
                           </span>
                         </div>
                       </div>
-
-                      {/* Right Side (Status & PnL) */}
-                      <div className="flex sm:flex-col items-center sm:items-end justify-between sm:justify-center shrink-0 border-t sm:border-t-0 sm:border-l border-zinc-800/50 pt-2 sm:pt-0 sm:pl-3">
-                        {log.resultStatus === 'WIN' ? (
-                          <span className="flex items-center space-x-1 text-emerald-500 font-bold text-xs bg-emerald-500/10 px-2 py-1 rounded-md border border-emerald-500/20">
-                            <CheckCircle2 className="h-3.5 w-3.5" /> <span>GANADA</span>
-                          </span>
-                        ) : (
-                          <span className="flex items-center space-x-1 text-rose-500 font-bold text-xs bg-rose-500/10 px-2 py-1 rounded-md border border-rose-500/20">
-                            <XCircle className="h-3.5 w-3.5" /> <span>PERDIDA</span>
-                          </span>
-                        )}
-                        <span className={`text-[11px] font-mono font-bold mt-1 ${log.pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                          {log.pnl >= 0 ? '+' : ''}{formatCurrency(log.pnl || 0, currency)}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
