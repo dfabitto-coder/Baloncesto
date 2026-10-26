@@ -50,16 +50,13 @@ export const TopMarketsTab: React.FC<TopMarketsTabProps> = ({
 }) => {
   const isDark = theme === 'dark';
   
-  // Estados para filtros y selección
   const [sortBy, setSortBy] = useState<'WIN_RATE' | 'PROFIT'>('WIN_RATE');
   const [selectedMarket, setSelectedMarket] = useState<MarketType | null>(null);
 
-  // 1. Obtener SOLO las apuestas ya finalizadas (Historial Real)
   const evaluatedLogs = useMemo(() => {
     return logs.filter((l) => l.resultStatus === 'WIN' || l.resultStatus === 'LOSS');
   }, [logs]);
 
-  // 2. Calcular estadísticas por cada mercado basándonos en el historial real
   const marketStats = useMemo(() => {
     const stats = ALL_MARKETS.map((mType) => {
       const mLogs = evaluatedLogs.filter((l) => l.marketType === mType);
@@ -84,10 +81,8 @@ export const TopMarketsTab: React.FC<TopMarketsTabProps> = ({
       };
     });
 
-    // Filtrar los que tienen 0 apuestas evaluadas para que no salgan en el Top
     const activeMarkets = stats.filter((s) => s.total > 0);
 
-    // Ordenar según la elección del usuario
     return activeMarkets.sort((a, b) => {
       if (sortBy === 'WIN_RATE') {
         return b.winRate - a.winRate;
@@ -97,7 +92,6 @@ export const TopMarketsTab: React.FC<TopMarketsTabProps> = ({
     });
   }, [evaluatedLogs, sortBy]);
 
-  // 3. Si no hay un mercado seleccionado, seleccionar el primero automáticamente
   const activeMarketData = useMemo(() => {
     if (selectedMarket) {
       return marketStats.find((m) => m.marketType === selectedMarket);
@@ -124,7 +118,6 @@ export const TopMarketsTab: React.FC<TopMarketsTabProps> = ({
             </div>
           </div>
 
-          {/* Botones de Ordenamiento */}
           <div className={`flex items-center space-x-1 p-1 rounded-xl border ${isDark ? 'border-zinc-800 bg-zinc-950' : 'border-slate-200 bg-slate-100'}`}>
             <button
               onClick={() => setSortBy('WIN_RATE')}
@@ -252,35 +245,45 @@ export const TopMarketsTab: React.FC<TopMarketsTabProps> = ({
                   {activeMarketData.logs.map((log) => (
                     <div 
                       key={log.id} 
-                      className={`p-3 rounded-lg border flex items-center justify-between gap-3 ${
+                      className={`p-3 rounded-lg border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
                         isDark ? 'border-zinc-800/80 bg-zinc-950/50 hover:border-zinc-700' : 'border-slate-200 bg-slate-50 hover:border-slate-300'
                       }`}
                     >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2 mb-1">
-                          <span className={`text-[10px] font-bold uppercase tracking-wider ${isDark ? 'text-zinc-500' : 'text-slate-500'}`}>
-                            {log.match}
-                          </span>
-                          <span className="text-[10px] font-mono text-zinc-500 flex items-center gap-1">
+                      {/* Left Side (Info) */}
+                      <div className="min-w-0 flex-1 flex flex-col gap-1">
+                        {/* Match & Date */}
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                          <span className="truncate max-w-[180px] sm:max-w-[250px]">{log.match}</span>
+                          <span className="text-zinc-500 font-mono flex items-center gap-1">
                             <Calendar className="h-3 w-3" /> {log.gameDate}
                           </span>
-                          {/* 👇 AQUÍ AGREGAMOS EL MARCADOR FINAL DEL PARTIDO 👇 */}
-                          <span className="text-[10px] font-bold text-amber-500 bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/20">
+                        </div>
+
+                        {/* Result Tag */}
+                        <div>
+                          <span className="inline-block text-[10px] font-bold text-amber-500 bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/20">
                             Resultado: {log.actualScore || 'Finalizado'}
                           </span>
                         </div>
-                        
+
+                        {/* Selection */}
                         <p className={`text-sm font-bold truncate ${isDark ? 'text-white' : 'text-slate-900'}`}>
                           {log.selection}
                         </p>
-                        
-                        <div className="flex items-center space-x-3 mt-1 text-[11px] font-mono">
-                          <span className="text-cyan-500 font-bold">@{log.bookOdds.toFixed(2)}</span>
-                          <span className="text-zinc-500">{log.marketLabel}</span>
+
+                        {/* Odds & Market Label */}
+                        <div className="flex items-center space-x-2 mt-0.5">
+                          <span className="text-[11px] font-mono font-bold text-cyan-500 shrink-0">
+                            @{log.bookOdds.toFixed(2)}
+                          </span>
+                          <span className="text-[11px] font-mono text-zinc-400 truncate">
+                            {log.marketLabel}
+                          </span>
                         </div>
                       </div>
 
-                      <div className="flex flex-col items-end shrink-0">
+                      {/* Right Side (Status & PnL) */}
+                      <div className="flex sm:flex-col items-center sm:items-end justify-between sm:justify-center shrink-0 border-t sm:border-t-0 sm:border-l border-zinc-800/50 pt-2 sm:pt-0 sm:pl-3">
                         {log.resultStatus === 'WIN' ? (
                           <span className="flex items-center space-x-1 text-emerald-500 font-bold text-xs bg-emerald-500/10 px-2 py-1 rounded-md border border-emerald-500/20">
                             <CheckCircle2 className="h-3.5 w-3.5" /> <span>GANADA</span>
