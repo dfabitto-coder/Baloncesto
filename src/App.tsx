@@ -24,7 +24,7 @@ import {
   saveUserCalibrationToCloud, 
   clearUserBetsInCloud, 
   getStoredUserSession,
-  getClientRedis // 👈 IMPORTANTE: Importamos esto para guardar directo en Upstash
+  getClientRedis
 } from './lib/uptash.ts';
 import type { AppUser } from './lib/uptash.ts';
 import { UptashCloudModal } from './components/UptashCloudModal.tsx';
@@ -166,7 +166,7 @@ export default function App() {
     return DEFAULT_PRESETS;
   });
 
-  // 👇 NUEVO: Guardar filtros y bankroll directo en Upstash para el bot
+  // Guardar filtros y bankroll directo en Upstash para el bot
   useEffect(() => {
     try { localStorage.setItem('baloncesto_filters', JSON.stringify(filters)); } catch (e) {}
     
@@ -391,13 +391,25 @@ export default function App() {
     finally { if (!silent) setIsRefreshing(false); }
   };
 
+  // 👇 AQUÍ ESTÁ LA CORRECCIÓN: EVITA EL GASTO DE API KEY
   useEffect(() => {
     loadData(false, false);
+    // Actualiza el reloj en pantalla cada minuto, pero SIN gastar la API Key
     const liveInterval = setInterval(() => loadData(true, false), 60000);
-    const fiveMinWorkerInterval = setInterval(() => loadData(true, true), 5 * 60 * 1000);
-    const handleVisibility = () => { if (document.visibilityState === 'visible') loadData(true, true); };
+    // Actualiza los datos reales cada 15 minutos (respeta el caché de quantRuntime)
+    const fifteenMinWorkerInterval = setInterval(() => loadData(true, false), 15 * 60 * 1000);
+    
+    const handleVisibility = () => { 
+      if (document.visibilityState === 'visible') {
+        loadData(true, false); 
+      }
+    };
     document.addEventListener('visibilitychange', handleVisibility);
-    return () => { clearInterval(liveInterval); clearInterval(fiveMinWorkerInterval); document.removeEventListener('visibilitychange', handleVisibility); };
+    return () => { 
+      clearInterval(liveInterval); 
+      clearInterval(fifteenMinWorkerInterval); 
+      document.removeEventListener('visibilitychange', handleVisibility); 
+    };
   }, []);
 
   const handleSavePreset = (name: string) => {
@@ -497,7 +509,6 @@ export default function App() {
     showToast(`Apuesta liquidada como ${status === 'WIN' ? 'ACIERTO' : 'FALLO'}.`);
   };
 
-  // 👇 MODIFICADO: Guardar bankroll directo en Upstash al actualizar
   const handleUpdateBankroll = async (initial: number) => {
     const validInitial = Number(initial) >= 12.5 ? Number(initial) : 12.5;
     setInitialBankroll(validInitial);
@@ -524,7 +535,6 @@ export default function App() {
     showToast(`Bankroll actualizado a ${formatCurrency(validInitial, currency)}.`);
   };
 
-  // 👇 MODIFICADO: Guardar bankroll directo en Upstash al reiniciar
   const handleResetBankroll = async () => {
     const targetResetAmount = currency === 'COP' ? 50000 : 1000;
     setInitialBankroll(targetResetAmount);
