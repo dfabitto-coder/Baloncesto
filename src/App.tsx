@@ -612,7 +612,11 @@ export default function App() {
         {activeView === 'MAIN' && (
           <>
             <FilterPanel filters={filters} onChange={setFilters} onReset={handleResetFilters} presets={presets} onSavePreset={handleSavePreset} onLoadPreset={handleLoadPreset} onDeletePreset={handleDeletePreset} matchingCount={filteredBets.length} totalGamesCount={games.length} availableTeams={availableTeams} theme={theme} />
-            <GamesCarousel games={games} recommendations={scaledRecommendations} filteredBets={filteredBets} filters={filters} selectedGameId={selectedGameId} onSelectGame={setSelectedGameId} onAnalyzeGame={(bet) => setAnalyzingBet(bet)} onResetFilters={handleResetFilters} currency={currency} theme={theme} showLiveOnly={showLiveOnly} onToggleLiveOnly={() => setShowLiveOnly((prev) => !prev)} currentBankroll={bankroll?.currentBankroll || initialBankroll} />
+            
+            {/* 👇 AQUÍ AGREGAMOS onChangeFilters={setFilters} 👇 */}
+            <GamesCarousel games={games} recommendations={scaledRecommendations} filteredBets={filteredBets} filters={filters} onChangeFilters={setFilters} selectedGameId={selectedGameId} onSelectGame={setSelectedGameId} onAnalyzeGame={(bet) => setAnalyzingBet(bet)} onResetFilters={handleResetFilters} currency={currency} theme={theme} showLiveOnly={showLiveOnly} onToggleLiveOnly={() => setShowLiveOnly((prev) => !prev)} currentBankroll={bankroll?.currentBankroll || initialBankroll} />
+            {/* 👆 FIN DEL CAMBIO 👆 */}
+
             <div className="space-y-3 pt-2">
               <div className="flex items-center justify-between text-xs text-zinc-400 px-1">
                 <span>Tabla Comparativa Global: <strong className={theme === 'dark' ? 'text-white' : 'text-slate-900 font-bold font-mono'}>{filteredBets.length}</strong> mercados filtrados {selectedGameId ? ' para el partido seleccionado' : ` en ${games.length} partidos`}</span>
@@ -623,7 +627,6 @@ export default function App() {
           </>
         )}
 
-        {/* 👇 AQUÍ ESTÁ EL CAMBIO: Filtramos solo los de HOY 👇 */}
         {activeView === 'TOP_5' && (
           <Top5SemaforoTab 
             recommendations={filteredBets.filter(b => getColombiaGameTimeInfo(b.gameDate, b.status, b.gameId).dateLabelCol === 'Hoy')} 
@@ -633,7 +636,6 @@ export default function App() {
             currency={currency} 
           />
         )}
-        {/* 👆 FIN DEL CAMBIO 👆 */}
 
         {activeView === 'TOP_MARKETS' && <TopMarketsTab logs={filteredAuditLogs} marketPerformance={marketPerformance} games={games} recommendations={filteredBets} onEvaluateAllBoard={handleEvaluateAllBoard} isEvaluating={isEvaluatingBoard} onPlaceBet={handlePlaceBet} onAnalyzeBet={(bet) => setAnalyzingBet(bet)} theme={theme} currency={currency} />}
         {activeView === 'HISTORY' && (
