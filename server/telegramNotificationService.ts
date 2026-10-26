@@ -14,7 +14,7 @@ export interface TelegramAlertConfig {
   telegramBotToken: string;
   minEdge: number;
   filters?: Partial<FilterSettings>;
-  bankroll?: number; // 👈 NUEVO: Recibe el bankroll de la app
+  bankroll?: number; 
   lastRunDateHour?: string;
   updatedAt?: string;
 }
@@ -79,7 +79,7 @@ export async function fetchNotificationConfigFromUptash(): Promise<Partial<Teleg
         telegramBotToken: cloudConfig.telegramBotToken || DEFAULT_TELEGRAM_CONFIG.telegramBotToken,
         minEdge: Number(cloudConfig.minEdge) || 1.5,
         filters: cloudConfig.filters,
-        bankroll: Number(cloudConfig.bankroll) || 1000, // 👈 NUEVO: Extrae el bankroll de Upstash
+        bankroll: Number(cloudConfig.bankroll) || 1000, 
         updatedAt: cloudConfig.updatedAt
       };
     }
@@ -125,11 +125,13 @@ export async function sendTelegramMessage(
   }
 }
 
+// 👇 AGREGA EL PARÁMETRO useOddsApi AQUÍ
 export function formatPickForTelegram(
   bet: BetRecommendation,
   timezone = 'America/Bogota',
   rank?: number,
-  quantScore?: number
+  quantScore?: number,
+  useOddsApi: boolean = false
 ): string {
   const timeInfo = getColombiaGameTimeInfo(
     bet.gameDate,
@@ -156,6 +158,9 @@ export function formatPickForTelegram(
   const restNote = restAdv !== 0 ? `• Ventaja descanso/fatiga: ${restAdv > 0 ? `+${restAdv}` : restAdv} pts\n` : '';
   const rankTitle = rank ? `🟢 <b>TOP #${rank} DEL DÍA — APUESTA RECOMENDADA NBA (+EV)</b>` : `🟢 <b>APUESTA RECOMENDADA NBA (+EV)</b>`;
   const scoreLine = quantScore !== undefined ? `• Score Cuantitativo Top 5: <b>${quantScore}</b>\n` : '';
+  
+  // 👇 ETIQUETA DE LA FUENTE DE CUOTAS
+  const sourceLabel = useOddsApi ? 'The Odds API (Multicasa)' : 'ESPN (Consenso)';
 
   return `${rankTitle}
 
@@ -164,6 +169,7 @@ export function formatPickForTelegram(
 🎯 <b>Mercado:</b> ${bet.marketLabel}
 📌 <b>Selección:</b> <code>${bet.selection}</code>
 
+📡 <b>Fuente de Cuotas:</b> ${sourceLabel}
 📊 <b>Cuota de Valor:</b> ${bestOdds.toFixed(2)} (${bestBook})
 📈 <b>Probabilidad Real Modelo:</b> ${bet.modelProb.toFixed(1)}% (Implícita Casa: ${bet.bookImpliedProb.toFixed(1)}%)
 💎 <b>Edge (+EV):</b> +${bet.edge.toFixed(2)}%
@@ -368,7 +374,6 @@ export async function runAutomatedTelegramCheck(options?: {
 
     const events = scoreboard.events || espnClient.generateFallbackScoreboard().events || [];
     
-    // 👇 NUEVO: Usa el bankroll real de la app. Si no existe, asume 1000 USD.
     const bankrollAmount = cfg.bankroll || 1000;
     const bankroll = { currentBankroll: bankrollAmount, initialBankroll: bankrollAmount };
 
@@ -406,10 +411,8 @@ export async function runAutomatedTelegramCheck(options?: {
     const effectiveMinEdge = typeof activeFilters?.minEdge === 'number' ? activeFilters.minEdge : (cfg.minEdge || 1.5);
 
     const filterFn = (b: BetRecommendation) => {
-      // 👇 REGLA ESTRICTA: SOLO PARTIDOS DE HOY 👇
       const timeInfo = getColombiaGameTimeInfo(b.gameDate, b.status, b.gameId);
       if (timeInfo.dateLabelCol !== 'Hoy') return false;
-      // 👆 FIN DE LA REGLA 👆
 
       if (activeFilters?.mode === 'HIGH_PROB') {
         if (typeof activeFilters?.minProb === 'number' && b.modelProb < activeFilters.minProb) return false;
@@ -443,7 +446,6 @@ export async function runAutomatedTelegramCheck(options?: {
     };
 
     const filteredPool = candidatePool.filter(filterFn);
-
     const top1FromTop5 = selectTopPicksFromPool(filteredPool, 1);
 
     if (top1FromTop5.length === 0) {
@@ -454,8 +456,13 @@ export async function runAutomatedTelegramCheck(options?: {
     const picksSent: string[] = [];
     let sentCount = 0;
 
+    // 👇 AQUÍ VERIFICAMOS LA LLAVE DE ODDS API
+    const hasOddsApi = Boolean(process.env.ODDS_API_KEY && process.env.ODDS_API_KEY.trim().length > 5);
+
     for (const item of top1FromTop5) {
-      const text = formatPickForTelegram(item.bet, cfg.timezone, item.rank, item.quantScore);
+      // 👇 Y SE LA PASAMOS A formatPickForTelegram
+      const text = formatPickForTelegram(item.bet, cfg.timezone, item.rank, item.quantScore, hasOddsApi);
+      
       const result = await sendTelegramMessage(cfg.telegramBotToken, cfg.telegramChatId, text);
       if (result.ok) {
         sentCount++;
