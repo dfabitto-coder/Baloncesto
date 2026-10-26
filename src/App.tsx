@@ -158,12 +158,19 @@ export default function App() {
 
   useEffect(() => {
     try { localStorage.setItem('baloncesto_filters', JSON.stringify(filters)); } catch (e) {}
-    fetch('/api/notifications/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ filters }) }).catch(() => {});
+    
+    // 👇 NUEVO: Enviamos los filtros y el bankroll inicial a Upstash para el bot
+    fetch('/api/notifications/config', { 
+      method: 'POST', 
+      headers: { 'Content-Type': 'application/json' }, 
+      body: JSON.stringify({ filters, bankroll: initialBankroll }) 
+    }).catch(() => {});
+
     if (activeUser) {
       saveUserSettingsToCloud(activeUser.email, { filters: filters, updatedAt: new Date().toISOString() } as any);
       localStorage.setItem('baloncesto_last_sync', new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }));
     }
-  }, [filters, activeUser]);
+  }, [filters, initialBankroll, activeUser]);
 
   useEffect(() => {
     try { localStorage.setItem('baloncesto_presets', JSON.stringify(presets)); } catch (e) {}
@@ -474,6 +481,16 @@ export default function App() {
     const validInitial = Number(initial) >= 12.5 ? Number(initial) : 12.5;
     setInitialBankroll(validInitial);
     try { localStorage.setItem('baloncesto_initial_bankroll', String(validInitial)); } catch (e) {}
+
+    // 👇 NUEVO: Guardar en Upstash (notificaciones) para que el bot lo use
+    try { 
+      fetch('/api/notifications/config', { 
+        method: 'POST', 
+        headers: { 'Content-Type': 'application/json' }, 
+        body: JSON.stringify({ filters, bankroll: validInitial }) 
+      }).catch(() => {}); 
+    } catch (e) {}
+
     try { fetch('/api/bankroll/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ initial: validInitial }) }).catch(() => {}); } catch (e) {}
     if (activeUser) {
       saveUserSettingsToCloud(activeUser.email, { currency, theme, initialBankroll: validInitial, updatedAt: new Date().toISOString() });
@@ -486,6 +503,16 @@ export default function App() {
     const targetResetAmount = currency === 'COP' ? 50000 : 1000;
     setInitialBankroll(targetResetAmount);
     try { localStorage.setItem('baloncesto_initial_bankroll', String(targetResetAmount)); } catch (e) {}
+
+    // 👇 NUEVO: Guardar en Upstash (notificaciones) para que el bot lo use
+    try { 
+      fetch('/api/notifications/config', { 
+        method: 'POST', 
+        headers: { 'Content-Type': 'application/json' }, 
+        body: JSON.stringify({ filters, bankroll: targetResetAmount }) 
+      }).catch(() => {}); 
+    } catch (e) {}
+
     try { fetch('/api/bankroll/reset', { method: 'POST' }).catch(() => {}); } catch (e) {}
     if (activeUser) {
       saveUserSettingsToCloud(activeUser.email, { currency, theme, initialBankroll: targetResetAmount, updatedAt: new Date().toISOString() });
@@ -613,9 +640,7 @@ export default function App() {
           <>
             <FilterPanel filters={filters} onChange={setFilters} onReset={handleResetFilters} presets={presets} onSavePreset={handleSavePreset} onLoadPreset={handleLoadPreset} onDeletePreset={handleDeletePreset} matchingCount={filteredBets.length} totalGamesCount={games.length} availableTeams={availableTeams} theme={theme} />
             
-            {/* 👇 AQUÍ AGREGAMOS onChangeFilters={setFilters} 👇 */}
             <GamesCarousel games={games} recommendations={scaledRecommendations} filteredBets={filteredBets} filters={filters} onChangeFilters={setFilters} selectedGameId={selectedGameId} onSelectGame={setSelectedGameId} onAnalyzeGame={(bet) => setAnalyzingBet(bet)} onResetFilters={handleResetFilters} currency={currency} theme={theme} showLiveOnly={showLiveOnly} onToggleLiveOnly={() => setShowLiveOnly((prev) => !prev)} currentBankroll={bankroll?.currentBankroll || initialBankroll} />
-            {/* 👆 FIN DEL CAMBIO 👆 */}
 
             <div className="space-y-3 pt-2">
               <div className="flex items-center justify-between text-xs text-zinc-400 px-1">
