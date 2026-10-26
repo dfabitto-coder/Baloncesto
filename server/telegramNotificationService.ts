@@ -13,7 +13,7 @@ export interface TelegramAlertConfig {
   telegramChatId: string;
   telegramBotToken: string;
   minEdge: number;
-  filters?: Partial<FilterSettings>; // <-- AQUÍ ESTÁN TUS FILTROS GLOBALES
+  filters?: Partial<FilterSettings>;
   lastRunDateHour?: string;
   updatedAt?: string;
 }
@@ -76,7 +76,7 @@ export async function fetchNotificationConfigFromUptash(): Promise<Partial<Teleg
         telegramChatId: cloudConfig.telegramChatId || DEFAULT_TELEGRAM_CONFIG.telegramChatId,
         telegramBotToken: cloudConfig.telegramBotToken || DEFAULT_TELEGRAM_CONFIG.telegramBotToken,
         minEdge: Number(cloudConfig.minEdge) || 1.5,
-        filters: cloudConfig.filters, // <--- ESTA LÍNEA FALTABA: Trae tus filtros de cuotas, sharp, etc.
+        filters: cloudConfig.filters,
         updatedAt: cloudConfig.updatedAt
       };
     }
@@ -199,7 +199,7 @@ export function selectTopPicksFromPool(
     return { bet, quantScore };
   });
 
-  scored.sort((a, b) => b.quantScore - a.quantScore); // <--- Esta es la correcta para el Top 5
+  scored.sort((a, b) => b.quantScore - a.quantScore);
   
   const selectedFive: Array<{ bet: BetRecommendation; quantScore: number }> = [];
   const usedKeys = new Set<string>();
@@ -395,11 +395,15 @@ export async function runAutomatedTelegramCheck(options?: {
       evaluatedGamesCount = events.filter((e: any) => e.status?.type?.state !== 'post' && e.status?.type?.state !== 'final').length;
     }
 
-    // AQUI SE APLICAN LOS FILTROS EXACTOS DE LA APP
     const activeFilters = cfg.filters;
     const effectiveMinEdge = typeof activeFilters?.minEdge === 'number' ? activeFilters.minEdge : (cfg.minEdge || 1.5);
 
     const filterFn = (b: BetRecommendation) => {
+      // 👇 REGLA ESTRICTA: SOLO PARTIDOS DE HOY 👇
+      const timeInfo = getColombiaGameTimeInfo(b.gameDate, b.status, b.gameId);
+      if (timeInfo.dateLabelCol !== 'Hoy') return false;
+      // 👆 FIN DE LA REGLA 👆
+
       if (activeFilters?.mode === 'HIGH_PROB') {
         if (typeof activeFilters?.minProb === 'number' && b.modelProb < activeFilters.minProb) return false;
       } else {
@@ -433,17 +437,18 @@ export async function runAutomatedTelegramCheck(options?: {
 
     const filteredPool = candidatePool.filter(filterFn);
 
-    // Selecciona el Top 5 y corta solo los 2 primeros
+    // 👇 CORREGIDO: Selecciona el Top 5 y corta solo el 1 👇
     const top1FromTop5 = selectTopPicksFromPool(filteredPool, 1);
 
     if (top1FromTop5.length === 0) {
-      await sendTelegramMessage(cfg.telegramBotToken, cfg.telegramChatId, `ℹ️ <b>NBA Quant Analytics (${matchedSlot || currentLocalTime})</b>\n\nNo se detectaron propuestas en el Top 5 que superen tus filtros actuales.`);
+      await sendTelegramMessage(cfg.telegramBotToken, cfg.telegramChatId, `ℹ️ <b>NBA Quant Analytics (${matchedSlot || currentLocalTime})</b>\n\nNo se detectaron propuestas para los partidos de HOY que superen tus filtros actuales.`);
       return { executed: true, reason: 'No hay propuestas.', scheduledHours: timesList, currentLocalTime, gamesEvaluated: evaluatedGamesCount, picksCount: 0, sentCount: 1, picksSent: [] };
     }
 
     const picksSent: string[] = [];
     let sentCount = 0;
 
+    // 👇 CORREGIDO: Itera sobre top1FromTop5 👇
     for (const item of top1FromTop5) {
       const text = formatPickForTelegram(item.bet, cfg.timezone, item.rank, item.quantScore);
       const result = await sendTelegramMessage(cfg.telegramBotToken, cfg.telegramChatId, text);
@@ -454,7 +459,8 @@ export async function runAutomatedTelegramCheck(options?: {
       await new Promise((res) => setTimeout(res, 350));
     }
 
-    return { executed: true, scheduledHours: timesList, currentLocalTime, gamesEvaluated: evaluatedGamesCount, picksCount: top2FromTop5.length, sentCount, picksSent };
+    // 👇 CORREGIDO: Retorna top1FromTop5.length 👇
+    return { executed: true, scheduledHours: timesList, currentLocalTime, gamesEvaluated: evaluatedGamesCount, picksCount: top1FromTop5.length, sentCount, picksSent };
   } finally {
     isRunningTelegramCheck = false;
   }
