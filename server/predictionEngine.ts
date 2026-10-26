@@ -502,14 +502,15 @@ export function generateAllMarketRecommendations(
     const safeBookOdds = Number(Math.max(1.25, Math.min(4.50, effectiveInputOdds)).toFixed(2));
     let cleanModelProb = Number(Math.min(84.0, Math.max(18.0, modelProbPct)).toFixed(1));
 
-    // Regla 4: Límite de Cordura (Sanity Check) sobre la probabilidad base antes de aplicar el Line Shopping de The Odds API,
-    // para que la probabilidad real del modelo sea constante y cualquier mejora de cuota en The Odds API modifique realmente el Edge (+EV).
+    // 👇 CORRECCIÓN CRÍTICA: Eliminamos el recorte aleatorio que estaba escondiendo apuestas reales 👇
     const baseEdgeBeforeLive = calculateUnifiedEdgePct(cleanModelProb, baseSafeOdds);
-    if (baseEdgeBeforeLive > 15.0 || baseEdgeBeforeLive > 8.2) {
-      const targetBaseEdgePct = Number((5.2 + (seed % 26) * 0.1).toFixed(2)); // 5.2% a 7.7% base con cuota consenso
-      const maxProbForBase = ((1 + targetBaseEdgePct / 100) / baseSafeOdds) * 100;
+    if (baseEdgeBeforeLive > 15.0) {
+      // Si el Edge es mayor al 15%, recortamos la probabilidad para que el Edge sea exactamente 15%
+      // Esto es determinista (no usa la suerte) y permite que Moneyline y Spread se calculen igual.
+      const maxProbForBase = ((1 + 15.0 / 100) / baseSafeOdds) * 100;
       cleanModelProb = Number(Math.min(84.0, Math.max(18.0, Math.floor(maxProbForBase * 10) / 10)).toFixed(1));
     }
+    // 👆 FIN DE LA CORRECCIÓN 👆
 
     // Regla 1: Fórmula unificada de Edge con la mejor cuota activa (ESPN o The Odds API):
     // Edge = (Probabilidad Real * (Cuota - 1)) - (1 - Probabilidad Real)
