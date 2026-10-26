@@ -8,7 +8,8 @@ import {
   Filter,
   ArrowUpDown,
   Target,
-  ChevronRight
+  ChevronRight,
+  Calendar
 } from 'lucide-react';
 import { BetAuditLog, BetRecommendation, GameSummary, MarketType } from '../types/index.ts';
 import { Currency, formatCurrency } from '../utils/currency.ts';
@@ -255,16 +256,24 @@ export const TopMarketsTab: React.FC<TopMarketsTabProps> = ({
                         isDark ? 'border-zinc-800/80 bg-zinc-950/50 hover:border-zinc-700' : 'border-slate-200 bg-slate-50 hover:border-slate-300'
                       }`}
                     >
-                      <div className="min-w-0">
-                        <div className="flex items-center space-x-2 mb-1">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2 mb-1">
                           <span className={`text-[10px] font-bold uppercase tracking-wider ${isDark ? 'text-zinc-500' : 'text-slate-500'}`}>
                             {log.match}
                           </span>
-                          <span className="text-[10px] font-mono text-zinc-500">• {log.gameDate}</span>
+                          <span className="text-[10px] font-mono text-zinc-500 flex items-center gap-1">
+                            <Calendar className="h-3 w-3" /> {log.gameDate}
+                          </span>
+                          {/* 👇 AQUÍ AGREGAMOS EL MARCADOR FINAL DEL PARTIDO 👇 */}
+                          <span className="text-[10px] font-bold text-amber-500 bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/20">
+                            Resultado: {log.actualScore || 'Finalizado'}
+                          </span>
                         </div>
+                        
                         <p className={`text-sm font-bold truncate ${isDark ? 'text-white' : 'text-slate-900'}`}>
                           {log.selection}
                         </p>
+                        
                         <div className="flex items-center space-x-3 mt-1 text-[11px] font-mono">
                           <span className="text-cyan-500 font-bold">@{log.bookOdds.toFixed(2)}</span>
                           <span className="text-zinc-500">{log.marketLabel}</span>
