@@ -434,9 +434,9 @@ export async function runAutomatedTelegramCheck(options?: {
     const filteredPool = candidatePool.filter(filterFn);
 
     // Selecciona el Top 5 y corta solo los 2 primeros
-    const top2FromTop5 = selectTopPicksFromPool(filteredPool, 2);
+    const top1FromTop5 = selectTopPicksFromPool(filteredPool, 1);
 
-    if (top2FromTop5.length === 0) {
+    if (top1FromTop5.length === 0) {
       await sendTelegramMessage(cfg.telegramBotToken, cfg.telegramChatId, `ℹ️ <b>NBA Quant Analytics (${matchedSlot || currentLocalTime})</b>\n\nNo se detectaron propuestas en el Top 5 que superen tus filtros actuales.`);
       return { executed: true, reason: 'No hay propuestas.', scheduledHours: timesList, currentLocalTime, gamesEvaluated: evaluatedGamesCount, picksCount: 0, sentCount: 1, picksSent: [] };
     }
@@ -444,7 +444,7 @@ export async function runAutomatedTelegramCheck(options?: {
     const picksSent: string[] = [];
     let sentCount = 0;
 
-    for (const item of top2FromTop5) {
+    for (const item of top1FromTop5) {
       const text = formatPickForTelegram(item.bet, cfg.timezone, item.rank, item.quantScore);
       const result = await sendTelegramMessage(cfg.telegramBotToken, cfg.telegramChatId, text);
       if (result.ok) {
