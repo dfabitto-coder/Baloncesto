@@ -125,7 +125,6 @@ export async function sendTelegramMessage(
   }
 }
 
-// 👇 AGREGA EL PARÁMETRO useOddsApi AQUÍ
 export function formatPickForTelegram(
   bet: BetRecommendation,
   timezone = 'America/Bogota',
@@ -159,7 +158,6 @@ export function formatPickForTelegram(
   const rankTitle = rank ? `🟢 <b>TOP #${rank} DEL DÍA — APUESTA RECOMENDADA NBA (+EV)</b>` : `🟢 <b>APUESTA RECOMENDADA NBA (+EV)</b>`;
   const scoreLine = quantScore !== undefined ? `• Score Cuantitativo Top 5: <b>${quantScore}</b>\n` : '';
   
-  // 👇 ETIQUETA DE LA FUENTE DE CUOTAS
   const sourceLabel = useOddsApi ? 'The Odds API (Multicasa)' : 'ESPN (Consenso)';
 
   return `${rankTitle}
@@ -374,6 +372,7 @@ export async function runAutomatedTelegramCheck(options?: {
 
     const events = scoreboard.events || espnClient.generateFallbackScoreboard().events || [];
     
+    // 👇 LEE EL BANKROLL DE LA CONFIGURACIÓN
     const bankrollAmount = cfg.bankroll || 1000;
     const bankroll = { currentBankroll: bankrollAmount, initialBankroll: bankrollAmount };
 
@@ -456,11 +455,9 @@ export async function runAutomatedTelegramCheck(options?: {
     const picksSent: string[] = [];
     let sentCount = 0;
 
-    // 👇 AQUÍ VERIFICAMOS LA LLAVE DE ODDS API
     const hasOddsApi = Boolean(process.env.ODDS_API_KEY && process.env.ODDS_API_KEY.trim().length > 5);
 
     for (const item of top1FromTop5) {
-      // 👇 Y SE LA PASAMOS A formatPickForTelegram
       const text = formatPickForTelegram(item.bet, cfg.timezone, item.rank, item.quantScore, hasOddsApi);
       
       const result = await sendTelegramMessage(cfg.telegramBotToken, cfg.telegramChatId, text);
