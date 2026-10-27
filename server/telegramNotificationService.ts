@@ -21,8 +21,8 @@ export interface TelegramAlertConfig {
 
 export const DEFAULT_TELEGRAM_CONFIG: TelegramAlertConfig = {
   enabled: true,
-  frequency: 3,
-  times: ['10:00', '16:00', '22:00'],
+  frequency: 1, // 👈 MODIFICADO: Coincide con tu captura
+  times: ['16:00'], // 👈 MODIFICADO: 04:00 PM (Tu horario real)
   timezone: 'America/Bogota',
   telegramChatId: '5768108940',
   telegramBotToken: '8736180052:AAGqIjWCs2stWwZK3BO__Xv3wrOUZwLsbgI',
@@ -72,7 +72,7 @@ export async function fetchNotificationConfigFromUptash(): Promise<Partial<Teleg
 
       return {
         enabled: cloudConfig.enabled ?? true,
-        frequency: Number(cloudConfig.frequency) || parsedTimes?.length || 3,
+        frequency: Number(cloudConfig.frequency) || parsedTimes?.length || 1,
         times: parsedTimes,
         timezone: cloudConfig.timezone || 'America/Bogota',
         telegramChatId: cloudConfig.telegramChatId || DEFAULT_TELEGRAM_CONFIG.telegramChatId,
@@ -384,7 +384,7 @@ export async function runAutomatedTelegramCheck(options?: {
       const isCompleted = event.status?.type?.completed || rawState === 'post' || rawState === 'final';
       if (isCompleted) continue;
 
-      // 👇 NUEVA REGLA DE TIEMPO: Ignorar partidos que ya están avanzados (Q3, Q4, OT) en vivo
+      // 👇 REGLA DE TIEMPO: Ignorar partidos en vivo (Q3 en adelante)
       const period = event.status?.period || 0;
       if (rawState === 'in' && period >= 3) {
         continue; 
@@ -418,7 +418,7 @@ export async function runAutomatedTelegramCheck(options?: {
       const timeInfo = getColombiaGameTimeInfo(b.gameDate, b.status, b.gameId, b.period, b.clock);
       if (timeInfo.dateLabelCol !== 'Hoy') return false;
 
-      // 👇 DOBLE SEGURIDAD: Si por alguna razón pasó un partido en vivo del 3er cuarto en adelante, lo bloqueamos
+      // 👇 DOBLE SEGURIDAD: Bloqueo de partidos en vivo del 3er cuarto en adelante
       if (b.status === 'in' && b.period && b.period >= 3) {
         return false;
       }
