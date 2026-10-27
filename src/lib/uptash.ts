@@ -563,3 +563,24 @@ export function saveEmailToList(email: string) {
     }
   } catch (e) {}
 }
+export async function saveNotificationConfigToUptash(updates: any): Promise<boolean> {
+  try {
+    const redis = getClientRedis();
+    // 1. Obtenemos lo que ya hay en Upstash
+    const existing = (await redis.get<any>('nba:config:notifications')) || {};
+    
+    // 2. Mezclamos lo existente con lo nuevo (filtros, bankroll, etc.)
+    const merged = {
+      ...existing,
+      ...updates,
+      updatedAt: new Date().toISOString()
+    };
+    
+    // 3. Guardamos en Upstash
+    await redis.set('nba:config:notifications', merged);
+    return true;
+  } catch (error) {
+    console.error('❌ Error crítico guardando en Upstash:', error);
+    return false;
+  }
+}
