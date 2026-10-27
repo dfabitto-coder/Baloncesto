@@ -76,7 +76,7 @@ async function main() {
       fileConfig.minEdge ||
       DEFAULT_TELEGRAM_CONFIG.minEdge,
     filters: cloudConfig?.filters || fileConfig.filters || DEFAULT_TELEGRAM_CONFIG.filters,
-    bankroll: 12.5, // FORZADO DIRECTO
+    bankroll: cloudConfig?.bankroll || 12.5,
     enabled:
       cloudConfig?.enabled !== undefined
         ? cloudConfig.enabled
