@@ -27,7 +27,7 @@ export const DEFAULT_TELEGRAM_CONFIG: TelegramAlertConfig = {
   telegramChatId: '5768108940',
   telegramBotToken: '8736180052:AAGqIjWCs2stWwZK3BO__Xv3wrOUZwLsbgI',
   minEdge: 1.5,
-  bankroll: 1000,
+  bankroll: 12.5,
   updatedAt: new Date().toISOString()
 };
 
@@ -79,7 +79,7 @@ export async function fetchNotificationConfigFromUptash(): Promise<Partial<Teleg
         telegramBotToken: cloudConfig.telegramBotToken || DEFAULT_TELEGRAM_CONFIG.telegramBotToken,
         minEdge: Number(cloudConfig.minEdge) || 1.5,
         filters: cloudConfig.filters,
-        bankroll: Number(cloudConfig.bankroll) || 1000, 
+        bankroll: Number(cloudConfig.bankroll) || 12.5, 
         updatedAt: cloudConfig.updatedAt
       };
     }
@@ -372,8 +372,7 @@ export async function runAutomatedTelegramCheck(options?: {
 
     const events = scoreboard.events || espnClient.generateFallbackScoreboard().events || [];
     
-    // 👇 LEE EL BANKROLL DE LA CONFIGURACIÓN
-    const bankrollAmount = || 12.5;
+    const bankrollAmount = cfg.bankroll || 12.5;
     const bankroll = { currentBankroll: bankrollAmount, initialBankroll: bankrollAmount };
 
     const allPreRecs: BetRecommendation[] = [];
