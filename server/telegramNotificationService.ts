@@ -384,6 +384,12 @@ export async function runAutomatedTelegramCheck(options?: {
       const isCompleted = event.status?.type?.completed || rawState === 'post' || rawState === 'final';
       if (isCompleted) continue;
 
+      // 👇 NUEVA REGLA DE TIEMPO: Ignorar partidos que ya están avanzados (Q3, Q4, OT) en vivo
+      const period = event.status?.period || 0;
+      if (rawState === 'in' && period >= 3) {
+        continue; 
+      }
+
       const comp = event.competitions?.[0];
       const homeComp = comp?.competitors?.find((c: any) => c.homeAway === 'home');
       const awayComp = comp?.competitors?.find((c: any) => c.homeAway === 'away');
@@ -409,8 +415,13 @@ export async function runAutomatedTelegramCheck(options?: {
     const effectiveMinEdge = typeof activeFilters?.minEdge === 'number' ? activeFilters.minEdge : (cfg.minEdge || 1.5);
 
     const filterFn = (b: BetRecommendation) => {
-      const timeInfo = getColombiaGameTimeInfo(b.gameDate, b.status, b.gameId);
+      const timeInfo = getColombiaGameTimeInfo(b.gameDate, b.status, b.gameId, b.period, b.clock);
       if (timeInfo.dateLabelCol !== 'Hoy') return false;
+
+      // 👇 DOBLE SEGURIDAD: Si por alguna razón pasó un partido en vivo del 3er cuarto en adelante, lo bloqueamos
+      if (b.status === 'in' && b.period && b.period >= 3) {
+        return false;
+      }
 
       if (activeFilters?.mode === 'HIGH_PROB') {
         if (typeof activeFilters?.minProb === 'number' && b.modelProb < activeFilters.minProb) return false;
