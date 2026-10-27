@@ -282,7 +282,10 @@ export function isCurrentHourScheduled(
         continue;
       }
 
-      if (tHour === hourStr && Number(minuteStr) >= Number(tMin)) {
+      const currentMin = Number(minuteStr);
+      const targetMin = Number(tMin);
+
+      if (tHour === hourStr && currentMin >= targetMin && currentMin <= (targetMin + 10)) {
         return {
           isMatch: true,
           matchedSlot: normSlot,
