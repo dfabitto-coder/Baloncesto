@@ -24,7 +24,8 @@ import {
   saveUserCalibrationToCloud, 
   clearUserBetsInCloud, 
   getStoredUserSession,
-  getClientRedis
+  getClientRedis,
+  saveNotificationConfigToUptash
 } from './lib/uptash.ts';
 import type { AppUser } from './lib/uptash.ts';
 import { UptashCloudModal } from './components/UptashCloudModal.tsx';
