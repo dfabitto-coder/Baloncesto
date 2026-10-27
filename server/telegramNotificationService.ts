@@ -373,7 +373,7 @@ export async function runAutomatedTelegramCheck(options?: {
     const events = scoreboard.events || espnClient.generateFallbackScoreboard().events || [];
     
     // 👇 LEE EL BANKROLL DE LA CONFIGURACIÓN
-    const bankrollAmount = cfg.bankroll || 12.5;
+    const bankrollAmount = || 12.5;
     const bankroll = { currentBankroll: bankrollAmount, initialBankroll: bankrollAmount };
 
     const allPreRecs: BetRecommendation[] = [];
