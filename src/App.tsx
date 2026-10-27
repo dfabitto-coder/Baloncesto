@@ -24,7 +24,6 @@ import {
   saveUserCalibrationToCloud, 
   clearUserBetsInCloud, 
   getStoredUserSession,
-  getClientRedis,
   saveNotificationConfigToUptash
 } from './lib/uptash.ts';
 import type { AppUser } from './lib/uptash.ts';
@@ -167,25 +166,18 @@ export default function App() {
     return DEFAULT_PRESETS;
   });
 
-  // Guardar filtros y bankroll directo en Upstash para el bot
+  // 👇 GUARDAR FILTROS Y BANKROLL DIRECTO EN UPSTASH (LIMPIO)
   useEffect(() => {
     try { localStorage.setItem('baloncesto_filters', JSON.stringify(filters)); } catch (e) {}
     
-    const saveConfigToCloud = async () => {
-      try {
-        const redis = getClientRedis();
-        const existing = (await redis.get<any>('nba:config:notifications')) || {};
-        await redis.set('nba:config:notifications', {
-          ...existing,
-          filters: filters,
-          bankroll: initialBankroll,
-          updatedAt: new Date().toISOString()
-        });
-      } catch (e) {
-        console.warn('No se pudo guardar en Upstash (frontend)', e);
-      }
+    const syncConfig = async () => {
+      await saveNotificationConfigToUptash({
+        filters: filters,
+        bankroll: initialBankroll,
+        minEdge: filters.minEdge
+      });
     };
-    saveConfigToCloud();
+    syncConfig();
 
     if (activeUser) {
       saveUserSettingsToCloud(activeUser.email, { filters: filters, updatedAt: new Date().toISOString() } as any);
@@ -392,12 +384,10 @@ export default function App() {
     finally { if (!silent) setIsRefreshing(false); }
   };
 
-  // 👇 AQUÍ ESTÁ LA CORRECCIÓN: EVITA EL GASTO DE API KEY
+  // 👇 EVITA EL GASTO DE API KEY (Actualización cada 15 minutos)
   useEffect(() => {
     loadData(false, false);
-    // Actualiza el reloj en pantalla cada minuto, pero SIN gastar la API Key
     const liveInterval = setInterval(() => loadData(true, false), 60000);
-    // Actualiza los datos reales cada 15 minutos (respeta el caché de quantRuntime)
     const fifteenMinWorkerInterval = setInterval(() => loadData(true, false), 15 * 60 * 1000);
     
     const handleVisibility = () => { 
@@ -510,23 +500,16 @@ export default function App() {
     showToast(`Apuesta liquidada como ${status === 'WIN' ? 'ACIERTO' : 'FALLO'}.`);
   };
 
+  // 👇 ACTUALIZAR BANKROLL USANDO LA FUNCIÓN LIMPIA
   const handleUpdateBankroll = async (initial: number) => {
     const validInitial = Number(initial) >= 12.5 ? Number(initial) : 12.5;
     setInitialBankroll(validInitial);
     try { localStorage.setItem('baloncesto_initial_bankroll', String(validInitial)); } catch (e) {}
 
-    try {
-      const redis = getClientRedis();
-      const existing = (await redis.get<any>('nba:config:notifications')) || {};
-      await redis.set('nba:config:notifications', {
-        ...existing,
-        filters: filters,
-        bankroll: validInitial,
-        updatedAt: new Date().toISOString()
-      });
-    } catch (e) {
-      console.warn('No se pudo guardar bankroll en Upstash', e);
-    }
+    await saveNotificationConfigToUptash({
+      filters: filters,
+      bankroll: validInitial
+    });
 
     try { fetch('/api/bankroll/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ initial: validInitial }) }).catch(() => {}); } catch (e) {}
     if (activeUser) {
@@ -536,23 +519,16 @@ export default function App() {
     showToast(`Bankroll actualizado a ${formatCurrency(validInitial, currency)}.`);
   };
 
+  // 👇 REINICIAR BANKROLL USANDO LA FUNCIÓN LIMPIA
   const handleResetBankroll = async () => {
     const targetResetAmount = currency === 'COP' ? 50000 : 1000;
     setInitialBankroll(targetResetAmount);
     try { localStorage.setItem('baloncesto_initial_bankroll', String(targetResetAmount)); } catch (e) {}
 
-    try {
-      const redis = getClientRedis();
-      const existing = (await redis.get<any>('nba:config:notifications')) || {};
-      await redis.set('nba:config:notifications', {
-        ...existing,
-        filters: filters,
-        bankroll: targetResetAmount,
-        updatedAt: new Date().toISOString()
-      });
-    } catch (e) {
-      console.warn('No se pudo guardar bankroll en Upstash', e);
-    }
+    await saveNotificationConfigToUptash({
+      filters: filters,
+      bankroll: targetResetAmount
+    });
 
     try { fetch('/api/bankroll/reset', { method: 'POST' }).catch(() => {}); } catch (e) {}
     if (activeUser) {
