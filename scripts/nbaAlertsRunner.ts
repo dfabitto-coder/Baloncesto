@@ -39,8 +39,12 @@ async function main() {
     cloudConfig = await fetchNotificationConfigFromUptash();
     if (cloudConfig && cloudConfig.times) {
       console.log(`☁️ Horarios sincronizados desde Upstash: ${cloudConfig.times.join(', ')} (${cloudConfig.timezone || 'America/Bogota'})`);
+    } else {
+      console.log('⚠️ ADVERTENCIA: No se pudo leer la configuración de Upstash o está vacía. Usando configuración por defecto.');
     }
-  } catch (e) {}
+  } catch (e) {
+    console.log('⚠️ ERROR: Fallo al conectar con Upstash. Usando configuración por defecto.');
+  }
 
   const envTimes = process.env.NOTIFICATION_TIMES
     ? process.env.NOTIFICATION_TIMES.split(',').map((t) => t.trim())
