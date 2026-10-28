@@ -136,8 +136,19 @@ export function computeDynamicMetrics(
     );
     const bets = mLogs.length;
     const wins = mLogs.filter((l) => l.resultStatus === 'WIN').length;
-    const profit = Number(mLogs.reduce((acc, l) => acc + (l.pnl || 0), 0).toFixed(2));
-    const staked = mLogs.reduce((acc, l) => acc + (l.actualStake || 0), 0);
+    
+    // 👇 AQUÍ ESTABA EL ÚLTIMO ERROR: Ahora calcula el profit real por mercado
+    let realProfit = 0;
+    let staked = 0;
+    mLogs.forEach(l => {
+        const stake = Number(l.actualStake) || 0;
+        const odds = Number(l.bookOdds) || 1;
+        staked += stake;
+        if (l.resultStatus === 'WIN') realProfit += stake * (odds - 1);
+        if (l.resultStatus === 'LOSS') realProfit -= stake;
+    });
+
+    const profit = Number(realProfit.toFixed(2));
 
     marketPerformance[m] = {
       bets,
