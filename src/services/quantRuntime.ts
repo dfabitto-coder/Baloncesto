@@ -465,6 +465,13 @@ export async function fetchOverviewHybrid(
   const learningResult = autoLearningEngine.processFinishedGames(gamesList, settlementRecs, extraFinishedGames);
   const currentLogs = auditManager.getAuditLogs();
 
+  const dynamicMetrics = computeDynamicMetrics(
+    currentLogs, 
+    allRecommendations, 
+    currentBankrollAmount, 
+    calibrationEngine.getState()
+  );
+
   const finalResult = {
     success: true,
     source: effectiveSource,
@@ -473,15 +480,14 @@ export async function fetchOverviewHybrid(
     games: gamesList,
     recommendations: allRecommendations,
     modelState: calibrationEngine.getState(),
-    bankroll: auditManager.getBankroll(),
-    marketPerformance: auditManager.getMarketPerformance(),
-    clvSummary: auditManager.getClvSummary(),
+    bankroll: dynamicMetrics.bankroll, // 👈 AHORA USA EL CÁLCULO REAL
+    marketPerformance: dynamicMetrics.marketPerformance,
+    clvSummary: dynamicMetrics.clvSummary,
     learningResult,
     auditLogs: currentLogs,
     logs: currentLogs
   };
 
-  // 👇 4. GUARDAMOS EL RESULTADO EN MEMORIA Y EN EL NAVEGADOR
   overviewCache = { data: finalResult, timestamp: now, bankroll: currentBankrollAmount };
   if (typeof window !== 'undefined') {
     try {
