@@ -64,8 +64,23 @@ export const TopMarketsTab: React.FC<TopMarketsTabProps> = ({
       const wins = mLogs.filter((l) => l.resultStatus === 'WIN').length;
       const losses = total - wins;
       const winRate = total > 0 ? Number(((wins / total) * 100).toFixed(1)) : 0;
-      const profit = Number(mLogs.reduce((acc, l) => acc + (l.pnl || 0), 0).toFixed(2));
-      const totalStaked = mLogs.reduce((acc, l) => acc + (l.actualStake || 0), 0);
+      
+      // 👇 NUEVO CÁLCULO MATEMÁTICO A PRUEBA DE FALLOS (Ignora el PnL corrupto de la BD)
+      let profit = 0;
+      let totalStaked = 0;
+      
+      mLogs.forEach(l => {
+        const stake = l.actualStake || 0;
+        totalStaked += stake;
+        
+        if (l.resultStatus === 'WIN') {
+          profit += stake * (l.bookOdds - 1);
+        } else if (l.resultStatus === 'LOSS') {
+          profit -= stake;
+        }
+      });
+
+      profit = Number(profit.toFixed(2));
       const roi = totalStaked > 0 ? Number(((profit / totalStaked) * 100).toFixed(1)) : 0;
 
       return {
@@ -247,6 +262,13 @@ export const TopMarketsTab: React.FC<TopMarketsTabProps> = ({
                     // Cortamos el string en " vs línea" para que solo muestre el marcador real.
                     const cleanScore = log.actualScore ? log.actualScore.split(' vs línea')[0] : 'Finalizado';
 
+                    // 👇 RECALCULAMOS EL PNL INDIVIDUAL PARA QUE SE MUESTRE BIEN EN PANTALLA
+                    const computedPnl = log.resultStatus === 'WIN' 
+                      ? (log.actualStake * (log.bookOdds - 1)) 
+                      : log.resultStatus === 'LOSS' 
+                        ? -log.actualStake 
+                        : 0;
+
                     return (
                       <div 
                         key={log.id} 
@@ -298,8 +320,8 @@ export const TopMarketsTab: React.FC<TopMarketsTabProps> = ({
                               <XCircle className="h-3.5 w-3.5" /> <span>PERDIDA</span>
                             </span>
                           )}
-                          <span className={`text-[11px] font-mono font-bold mt-1 ${log.pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                            {log.pnl >= 0 ? '+' : ''}{formatCurrency(log.pnl || 0, currency)}
+                          <span className={`text-[11px] font-mono font-bold mt-1 ${computedPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            {computedPnl >= 0 ? '+' : ''}{formatCurrency(computedPnl, currency)}
                           </span>
                         </div>
                       </div>
