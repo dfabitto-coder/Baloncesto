@@ -5,10 +5,7 @@ import {
   XCircle,
   TrendingUp,
   Award,
-  Filter,
-  ArrowUpDown,
   Target,
-  ChevronRight,
   Calendar
 } from 'lucide-react';
 import { BetAuditLog, BetRecommendation, GameSummary, MarketType } from '../types/index.ts';
@@ -41,7 +38,6 @@ const ALL_MARKETS: MarketType[] = ['PLAYER_PROPS', 'MONEYLINE', 'SPREAD', 'TEAM_
 
 export const TopMarketsTab: React.FC<TopMarketsTabProps> = ({
   logs,
-  marketPerformance,
   games,
   recommendations,
   onAnalyzeBet,
@@ -54,7 +50,7 @@ export const TopMarketsTab: React.FC<TopMarketsTabProps> = ({
   const [selectedMarket, setSelectedMarket] = useState<MarketType | null>(null);
 
   const evaluatedLogs = useMemo(() => {
-    return logs.filter((l) => l.resultStatus === 'WIN' || l.resultStatus === 'LOSS');
+    return (logs || []).filter((l) => l && (l.resultStatus === 'WIN' || l.resultStatus === 'LOSS'));
   }, [logs]);
 
   const marketStats = useMemo(() => {
@@ -65,16 +61,17 @@ export const TopMarketsTab: React.FC<TopMarketsTabProps> = ({
       const losses = total - wins;
       const winRate = total > 0 ? Number(((wins / total) * 100).toFixed(1)) : 0;
       
-      // 👇 NUEVO CÁLCULO MATEMÁTICO A PRUEBA DE FALLOS (Ignora el PnL corrupto de la BD)
+      // CÁLCULO BLINDADO CON VALORES POR DEFECTO (|| 0)
       let profit = 0;
       let totalStaked = 0;
       
       mLogs.forEach(l => {
-        const stake = l.actualStake || 0;
+        const stake = Number(l.actualStake) || 0;
+        const odds = Number(l.bookOdds) || 1;
         totalStaked += stake;
         
         if (l.resultStatus === 'WIN') {
-          profit += stake * (l.bookOdds - 1);
+          profit += stake * (odds - 1);
         } else if (l.resultStatus === 'LOSS') {
           profit -= stake;
         }
@@ -258,15 +255,15 @@ export const TopMarketsTab: React.FC<TopMarketsTabProps> = ({
               ) : (
                 <div className="space-y-2">
                   {activeMarketData.logs.map((log) => {
-                    // 👇 AQUÍ LIMPIAMOS EL TEXTO DEL RESULTADO 👇
-                    // Cortamos el string en " vs línea" para que solo muestre el marcador real.
                     const cleanScore = log.actualScore ? log.actualScore.split(' vs línea')[0] : 'Finalizado';
 
-                    // 👇 RECALCULAMOS EL PNL INDIVIDUAL PARA QUE SE MUESTRE BIEN EN PANTALLA
+                    // CÁLCULO BLINDADO INDIVIDUAL
+                    const stake = Number(log.actualStake) || 0;
+                    const odds = Number(log.bookOdds) || 1;
                     const computedPnl = log.resultStatus === 'WIN' 
-                      ? (log.actualStake * (log.bookOdds - 1)) 
+                      ? (stake * (odds - 1)) 
                       : log.resultStatus === 'LOSS' 
-                        ? -log.actualStake 
+                        ? -stake 
                         : 0;
 
                     return (
@@ -278,7 +275,6 @@ export const TopMarketsTab: React.FC<TopMarketsTabProps> = ({
                       >
                         {/* Left Side (Info) */}
                         <div className="min-w-0 flex-1 flex flex-col gap-1">
-                          {/* Match & Date */}
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
                             <span className="truncate max-w-[180px] sm:max-w-[250px]">{log.match}</span>
                             <span className="text-zinc-500 font-mono flex items-center gap-1">
@@ -286,22 +282,19 @@ export const TopMarketsTab: React.FC<TopMarketsTabProps> = ({
                             </span>
                           </div>
 
-                          {/* Result Tag */}
                           <div>
                             <span className="inline-block text-[10px] font-bold text-amber-500 bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/20">
                               Resultado: {cleanScore}
                             </span>
                           </div>
 
-                          {/* Selection */}
                           <p className={`text-sm font-bold truncate ${isDark ? 'text-white' : 'text-slate-900'}`}>
                             {log.selection}
                           </p>
 
-                          {/* Odds & Market Label */}
                           <div className="flex items-center space-x-2 mt-0.5">
                             <span className="text-[11px] font-mono font-bold text-cyan-500 shrink-0">
-                              @{log.bookOdds.toFixed(2)}
+                              @{odds.toFixed(2)}
                             </span>
                             <span className="text-[11px] font-mono text-zinc-400 truncate">
                               {log.marketLabel}
