@@ -86,12 +86,15 @@ export function computeDynamicMetrics(
   let losingBets = 0;
 
   for (const log of logs) {
-    totalWagered += log.actualStake || 0;
+    const stake = Number(log.actualStake) || 0;
+    const odds = Number(log.bookOdds) || 1;
+    totalWagered += stake;
+    
     if (log.resultStatus === 'WIN') {
-      settledPnL += log.pnl || 0;
+      settledPnL += (stake * (odds - 1)); // Calcula la ganancia real
       winningBets += 1;
     } else if (log.resultStatus === 'LOSS') {
-      settledPnL += log.pnl || 0;
+      settledPnL -= stake; // Resta la pérdida real
       losingBets += 1;
     }
   }
