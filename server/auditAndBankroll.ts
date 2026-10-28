@@ -29,12 +29,10 @@ class AuditAndBankrollManager {
 
   public setBankrollConfig(initial: number, isPaperTrading?: boolean): BankrollState {
     this.bankroll.initialBankroll = initial;
-    if (this.bankroll.currentBankroll < initial * 0.5) {
-      this.bankroll.currentBankroll = initial;
-    }
     if (isPaperTrading !== undefined) {
       this.bankroll.isPaperTrading = isPaperTrading;
     }
+    // Al llamar a recalculateStats, forzamos a que el bankroll se calcule desde cero con el nuevo valor inicial
     this.recalculateStats();
     return this.getBankroll();
   }
@@ -120,11 +118,9 @@ class AuditAndBankrollManager {
 
     if (resultStatus === 'WIN') {
       bet.pnl = Number((bet.actualStake * (bet.bookOdds - 1)).toFixed(2));
-      this.bankroll.currentBankroll += bet.pnl;
       this.bankroll.winningBets += 1;
     } else if (resultStatus === 'LOSS') {
       bet.pnl = -bet.actualStake;
-      this.bankroll.currentBankroll -= bet.actualStake;
       this.bankroll.losingBets += 1;
     } else {
       bet.pnl = 0;
@@ -135,8 +131,40 @@ class AuditAndBankrollManager {
   }
 
   private recalculateStats() {
+    // 1. Empezamos desde el bankroll inicial (ej. los 50.000 que pusiste en ajustes)
+    let current = this.bankroll.initialBankroll;
+    let wagered = 0;
+    let wins = 0;
+    let losses = 0;
+
+    // 2. Recorremos TODOS los logs y recalculamos desde cero (ignorando el pnl corrupto viejo)
+    for (const log of this.auditLogs) {
+      if (log.resultStatus === 'WIN' || log.resultStatus === 'LOSS') {
+        const stake = Number(log.actualStake) || 0;
+        const odds = Number(log.bookOdds) || 1;
+        wagered += stake;
+
+        if (log.resultStatus === 'WIN') {
+          log.pnl = Number((stake * (odds - 1)).toFixed(2)); // Corregimos la ganancia
+          current += log.pnl;
+          wins++;
+        } else if (log.resultStatus === 'LOSS') {
+          log.pnl = -stake; // Corregimos la pérdida
+          current -= stake;
+          losses++;
+        }
+      }
+    }
+
+    // 3. Actualizamos los valores reales
+    this.bankroll.currentBankroll = Number(current.toFixed(2));
+    this.bankroll.totalWagered = Number(wagered.toFixed(2));
+    this.bankroll.winningBets = wins;
+    this.bankroll.losingBets = losses;
+    this.bankroll.totalBetsPlaced = this.auditLogs.length;
+
     this.bankroll.netProfit = Number((this.bankroll.currentBankroll - this.bankroll.initialBankroll).toFixed(2));
-    this.bankroll.peakBankroll = Math.max(this.bankroll.peakBankroll, this.bankroll.currentBankroll);
+    this.bankroll.peakBankroll = Math.max(this.bankroll.initialBankroll, this.bankroll.currentBankroll);
 
     const drawdown = this.bankroll.peakBankroll > 0
       ? ((this.bankroll.peakBankroll - this.bankroll.currentBankroll) / this.bankroll.peakBankroll) * 100
@@ -155,9 +183,16 @@ class AuditAndBankrollManager {
       if (!summary[log.marketType]) {
         summary[log.marketType] = { bets: 0, wins: 0, winRate: 0, profit: 0, roi: 0, wagered: 0 };
       }
+      
+      const stake = Number(log.actualStake) || 0;
+      const odds = Number(log.bookOdds) || 1;
+      let realPnl = 0;
+      if (log.resultStatus === 'WIN') realPnl = stake * (odds - 1);
+      if (log.resultStatus === 'LOSS') realPnl = -stake;
+
       summary[log.marketType].bets++;
-      summary[log.marketType].wagered += log.actualStake;
-      summary[log.marketType].profit += log.pnl;
+      summary[log.marketType].wagered += stake;
+      summary[log.marketType].profit += realPnl;
       if (log.resultStatus === 'WIN') summary[log.marketType].wins++;
     }
 
