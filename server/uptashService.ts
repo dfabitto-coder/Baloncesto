@@ -31,9 +31,6 @@ export function parseUptashInput(rawUrl: string, rawToken = ''): { url: string; 
   let url = (rawUrl || '').trim();
   let token = (rawToken || '').trim();
 
-  // If user pasted a redis-cli command or redis connection URI:
-  // e.g. "redis-cli --tls -u redis://default:TOKEN@HOST:6379"
-  // or "redis://default:TOKEN@HOST:6379" or "rediss://..."
   const redisUriMatch = url.match(/rediss?:\/\/(?:([^:]+):)?([^@]+)@([^:/]+)(?::\d+)?/i);
   if (redisUriMatch) {
     const extractedToken = redisUriMatch[2];
@@ -43,11 +40,9 @@ export function parseUptashInput(rawUrl: string, rawToken = ''): { url: string; 
       token = extractedToken;
     }
   } else {
-    // If user pasted a hostname without protocol: e.g. "modern-doberman-236675.upstash.io"
     if (url.includes('upstash.io') && !url.startsWith('http://') && !url.startsWith('https://')) {
       url = `https://${url}`;
     }
-    // Clean trailing slashes or ports if pasted
     if (url.startsWith('http://')) {
       url = url.replace('http://', 'https://');
     }
@@ -57,7 +52,6 @@ export function parseUptashInput(rawUrl: string, rawToken = ''): { url: string; 
 }
 
 export function getActiveUptashConfig(): UptashConfig {
-  // 1. Check environment variables first
   const envUrl = process.env.UPSTASH_REDIS_REST_URL || process.env.UPSTASH_URL || '';
   const envToken = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.UPSTASH_TOKEN || '';
 
@@ -66,7 +60,6 @@ export function getActiveUptashConfig(): UptashConfig {
     return { url: parsed.url, token: parsed.token, updatedAt: 'env' };
   }
 
-  // 2. Check local config file
   try {
     if (fs.existsSync(CONFIG_FILE_PATH)) {
       const raw = fs.readFileSync(CONFIG_FILE_PATH, 'utf-8');
@@ -80,9 +73,7 @@ export function getActiveUptashConfig(): UptashConfig {
         };
       }
     }
-  } catch (e) {
-    // ignore
-  }
+  } catch (e) {}
 
   return { url: '', token: '' };
 }
@@ -101,7 +92,6 @@ export function saveUptashConfig(url: string, token: string): UptashConfig {
     console.warn('[Uptash] Error saving uptash-config.json:', err);
   }
 
-  // Invalidate cached client
   cachedRedisClient = null;
   lastConfigUrl = '';
   lastConfigToken = '';
@@ -158,10 +148,6 @@ export async function pingUptash(): Promise<{ ok: boolean; latencyMs?: number; e
   }
 }
 
-// -------------------------------------------------------------
-// User Data Storage & Migration (Multi-Email Support)
-// -------------------------------------------------------------
-
 function sanitizeEmailKey(email: string): string {
   return email.trim().toLowerCase().replace(/[^a-zA-Z0-9]/g, '_');
 }
@@ -190,7 +176,6 @@ export async function saveUserDataToUptash(email: string, data: Partial<UserEmai
   const key = `nba:user:${sanitizeEmailKey(cleanEmail)}`;
 
   try {
-    // Get existing data to merge
     const existing = (await client.get<UserEmailData>(key)) || { email: cleanEmail };
     const merged: UserEmailData = {
       ...existing,
@@ -200,8 +185,6 @@ export async function saveUserDataToUptash(email: string, data: Partial<UserEmai
     };
 
     await client.set(key, merged);
-
-    // Also register in users list
     await client.sadd('nba:users:list', cleanEmail);
 
     return true;
@@ -219,14 +202,9 @@ export async function getAllUsersFromUptash(): Promise<string[]> {
     const members = await client.smembers('nba:users:list');
     return Array.isArray(members) ? members : [];
   } catch (err) {
-    console.warn('[Uptash] Error listing users:', err);
     return [];
   }
 }
-
-// -------------------------------------------------------------
-// Notification Schedule Storage
-// -------------------------------------------------------------
 
 export async function getNotificationConfigFromUptash(): Promise<any | null> {
   const client = getRedisClient();
@@ -251,14 +229,59 @@ export async function saveNotificationConfigToUptash(config: any): Promise<boole
     });
     return true;
   } catch (err) {
-    console.warn('[Uptash] Error saving notification config:', err);
     return false;
   }
 }
 
 // -------------------------------------------------------------
-// Bulk Migration from Firebase/Local to Uptash
+// 👇 NUEVAS FUNCIONES PARA GUARDAR APUESTAS DEL BOT
 // -------------------------------------------------------------
+
+export async function savePendingBetsToUptash(bets: any[]): Promise<boolean> {
+  const client = getRedisClient();
+  if (!client) return false;
+
+  try {
+    // Traemos las que ya existen para no sobreescribir
+    const existing = await client.get<any[]>('nba:pending_bets') || [];
+    
+    // Filtramos las que ya están guardadas por ID para no duplicar
+    const existingIds = new Set(existing.map((b: any) => b.id));
+    const newBets = bets.filter((b: any) => !existingIds.has(b.id));
+
+    if (newBets.length === 0) return true;
+
+    const merged = [...existing, ...newBets];
+    await client.set('nba:pending_bets', merged);
+    return true;
+  } catch (err) {
+    console.warn('[Uptash] Error saving pending bets:', err);
+    return false;
+  }
+}
+
+export async function getPendingBetsFromUptash(): Promise<any[]> {
+  const client = getRedisClient();
+  if (!client) return [];
+
+  try {
+    const data = await client.get<any[]>('nba:pending_bets');
+    return Array.isArray(data) ? data : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+export async function clearPendingBetsFromUptash(): Promise<boolean> {
+  const client = getRedisClient();
+  if (!client) return false;
+  try {
+    await client.del('nba:pending_bets');
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
 
 export async function migrateAccountsToUptash(accounts: UserEmailData[]): Promise<{
   success: boolean;
