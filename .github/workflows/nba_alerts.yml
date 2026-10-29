@@ -3,7 +3,6 @@ permissions:
 name: NBA (Hourly Cloud Cron)
 
 on:
-
   workflow_dispatch:
     inputs:
       force:
@@ -36,6 +35,9 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID || '5768108940' }}
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY || '296c751e1fc6db445203f964692e1ec7' }}
           NOTIFICATION_TIMEZONE: ${{ secrets.NOTIFICATION_TIMEZONE || 'America/Bogota' }}
+          # 👇 ESTAS SON LAS DOS LÍNEAS NUEVAS QUE FALTABAN 👇
+          UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+          UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
         run: |
           if [ "${{ github.event.inputs.force }}" = "true" ]; then
             echo "⚡ Modo manual: forzando verificación inmediata..."
