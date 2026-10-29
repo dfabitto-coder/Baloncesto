@@ -24,7 +24,9 @@ import {
   saveUserCalibrationToCloud, 
   clearUserBetsInCloud, 
   getStoredUserSession,
-  saveNotificationConfigToUptash
+  saveNotificationConfigToUptash,
+  getPendingBetsFromUptash,      // 👈 NUEVO
+  clearPendingBetsFromUptash     // 👈 NUEVO
 } from './lib/uptash.ts';
 import type { AppUser } from './lib/uptash.ts';
 import { UptashCloudModal } from './components/UptashCloudModal.tsx';
@@ -166,7 +168,6 @@ export default function App() {
     return DEFAULT_PRESETS;
   });
 
-  // 👇 GUARDAR FILTROS Y BANKROLL DIRECTO EN UPSTASH (LIMPIO)
   useEffect(() => {
     try { localStorage.setItem('baloncesto_filters', JSON.stringify(filters)); } catch (e) {}
     
@@ -286,6 +287,14 @@ export default function App() {
   const loadData = async (silent = false, forceRefresh = false) => {
     if (!silent) setIsRefreshing(true);
     try {
+      // 👇 NUEVO: Jalamos los partidos guardados por el bot desde Upstash
+      let cloudPendingBets: BetAuditLog[] = [];
+      try {
+        cloudPendingBets = await getPendingBetsFromUptash();
+      } catch (e) {
+        console.warn('No se pudieron obtener las apuestas pendientes de Upstash', e);
+      }
+
       const data = await fetchOverviewHybrid(bankroll?.currentBankroll || initialBankroll, forceRefresh);
       if (data && data.success) {
         const fetchedGames: GameSummary[] = data.games || [];
@@ -316,7 +325,14 @@ export default function App() {
           }
         }
 
-        const rawIncoming: BetAuditLog[] = [...(data.learningResult?.settledBets || []), ...(Array.isArray(data.auditLogs) ? data.auditLogs : []), ...(Array.isArray(data.logs) ? data.logs : [])];
+        // 👇 NUEVO: Unimos los datos del servidor con los partidos del bot en Upstash
+        const rawIncoming: BetAuditLog[] = [
+          ...(data.learningResult?.settledBets || []), 
+          ...(Array.isArray(data.auditLogs) ? data.auditLogs : []), 
+          ...(Array.isArray(data.logs) ? data.logs : []),
+          ...cloudPendingBets // <-- Agregamos los del bot aquí
+        ];
+        
         const incomingById = new Map<string, BetAuditLog>();
         for (const item of rawIncoming) { if (item && item.id) incomingById.set(item.id, item); }
         const incomingSettled = Array.from(incomingById.values());
@@ -378,20 +394,24 @@ export default function App() {
           return changed ? [...newItems, ...updatedPrev] : prev;
         });
 
+        // 👇 NUEVO: Si habíamos traído pendientes de Upstash, los limpiamos una vez guardados en local
+        if (cloudPendingBets.length > 0) {
+          await clearPendingBetsFromUptash();
+        }
+
         if (data.learningResult?.recalibrated && activeUser && data.modelState) saveUserCalibrationToCloud(activeUser.email, data.modelState);
       }
     } catch (err) { console.error('Error fetching overview:', err); }
     finally { if (!silent) setIsRefreshing(false); }
   };
 
-  // 👇 EVITA EL GASTO DE API KEY (Actualización cada 15 minutos)
   useEffect(() => {
     loadData(false, false);
     const liveInterval = setInterval(() => loadData(true, false), 60000);
     const fifteenMinWorkerInterval = setInterval(() => loadData(true, false), 15 * 60 * 1000);
     
     const handleVisibility = () => { 
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible') { 
         loadData(true, false); 
       }
     };
@@ -500,7 +520,6 @@ export default function App() {
     showToast(`Apuesta liquidada como ${status === 'WIN' ? 'ACIERTO' : 'FALLO'}.`);
   };
 
-  // 👇 ACTUALIZAR BANKROLL USANDO LA FUNCIÓN LIMPIA
   const handleUpdateBankroll = async (initial: number) => {
     const validInitial = Number(initial) >= 12.5 ? Number(initial) : 12.5;
     setInitialBankroll(validInitial);
@@ -519,7 +538,6 @@ export default function App() {
     showToast(`Bankroll actualizado a ${formatCurrency(validInitial, currency)}.`);
   };
 
-  // 👇 REINICIAR BANKROLL USANDO LA FUNCIÓN LIMPIA
   const handleResetBankroll = async () => {
     const targetResetAmount = currency === 'COP' ? 50000 : 1000;
     setInitialBankroll(targetResetAmount);
