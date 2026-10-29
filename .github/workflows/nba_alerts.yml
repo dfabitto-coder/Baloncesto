@@ -29,13 +29,22 @@ jobs:
       - name: Instalar dependencias
         run: npm install --legacy-peer-deps
 
+      # 👇 AQUÍ EMPIEZA LA PRUEBA DE DIAGNÓSTICO 👇
+      - name: Diagnóstico de Upstash
+        env:
+          URL_TEST: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+          TOKEN_TEST: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+        run: |
+          if [ -z "$URL_TEST" ]; then echo "❌ LA URL ESTA VACIA"; else echo "✅ URL CARGADA CORRECTAMENTE"; fi
+          if [ -z "$TOKEN_TEST" ]; then echo "❌ EL TOKEN ESTA VACIO"; else echo "✅ TOKEN CARGADO CORRECTAMENTE"; fi
+      # 👆 AQUÍ TERMINA LA PRUEBA DE DIAGNÓSTICO 👆
+
       - name: Ejecutar Filtro Inteligente y Enviar Picks a Telegram
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN || '8736180052:AAGqIjWCs2stWwZK3BO__Xv3wrOUZwLsbgI' }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID || '5768108940' }}
           ODDS_API_KEY: ${{ secrets.ODDS_API_KEY || '296c751e1fc6db445203f964692e1ec7' }}
           NOTIFICATION_TIMEZONE: ${{ secrets.NOTIFICATION_TIMEZONE || 'America/Bogota' }}
-          # 👇 ESTAS SON LAS DOS LÍNEAS NUEVAS QUE FALTABAN 👇
           UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
           UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
         run: |
