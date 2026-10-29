@@ -461,7 +461,7 @@ export async function runAutomatedTelegramCheck(options?: {
     // 👇 NUEVO: GUARDAMOS TODOS LOS PARTIDOS FILTRADOS EN UPSTASH, NO SOLO EL TOP 1
     if (filteredPool.length > 0) {
       const betsToSave: BetAuditLog[] = filteredPool.map(bet => ({
-        id: `${bet.gameId}-${bet.marketType}`, // ID único para evitar duplicados
+        id: `${bet.gameId}-${bet.marketType}-${bet.selection.replace(/\s+/g, '_')}`,
         gameId: bet.gameId,
         gameDate: bet.gameDate,
         match: `${bet.awayTeam?.name || 'Away'} @ ${bet.homeTeam?.name || 'Home'}`,
