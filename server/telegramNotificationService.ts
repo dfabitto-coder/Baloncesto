@@ -1,9 +1,10 @@
 import { espnClient } from './espnClient.ts';
 import { generateAllMarketRecommendations } from './predictionEngine.ts';
 import { auditManager } from './auditAndBankroll.ts';
-import { BetRecommendation, FilterSettings } from '../src/types/index.ts';
+import { BetRecommendation, FilterSettings, BetAuditLog } from '../src/types/index.ts';
 import { formatStake } from '../src/utils/currency.ts';
 import { getColombiaGameTimeInfo } from '../src/utils/colombiaTime.ts';
+import { savePendingBetsToUptash } from './uptashService.ts'; // 👈 NUEVA IMPORTACIÓN
 
 export interface TelegramAlertConfig {
   enabled: boolean;
@@ -21,8 +22,8 @@ export interface TelegramAlertConfig {
 
 export const DEFAULT_TELEGRAM_CONFIG: TelegramAlertConfig = {
   enabled: true,
-  frequency: 1, // 👈 MODIFICADO: Coincide con tu captura
-  times: ['16:00'], // 👈 MODIFICADO: 04:00 PM (Tu horario real)
+  frequency: 1,
+  times: ['16:00'], 
   timezone: 'America/Bogota',
   telegramChatId: '5768108940',
   telegramBotToken: '8736180052:AAGqIjWCs2stWwZK3BO__Xv3wrOUZwLsbgI',
@@ -387,7 +388,6 @@ export async function runAutomatedTelegramCheck(options?: {
       const isCompleted = event.status?.type?.completed || rawState === 'post' || rawState === 'final';
       if (isCompleted) continue;
 
-      // 👇 REGLA DE TIEMPO: Ignorar partidos en vivo (Q3 en adelante)
       const period = event.status?.period || 0;
       if (rawState === 'in' && period >= 3) {
         continue; 
@@ -421,7 +421,6 @@ export async function runAutomatedTelegramCheck(options?: {
       const timeInfo = getColombiaGameTimeInfo(b.gameDate, b.status, b.gameId, b.period, b.clock);
       if (timeInfo.dateLabelCol !== 'Hoy') return false;
 
-      // 👇 DOBLE SEGURIDAD: Bloqueo de partidos en vivo del 3er cuarto en adelante
       if (b.status === 'in' && b.period && b.period >= 3) {
         return false;
       }
@@ -471,6 +470,32 @@ export async function runAutomatedTelegramCheck(options?: {
     const hasOddsApi = Boolean(process.env.ODDS_API_KEY && process.env.ODDS_API_KEY.trim().length > 5);
 
     for (const item of top1FromTop5) {
+      // 👇 GUARDAMOS LA APUESTA EN UPSTASH ANTES DE ENVIARLA A TELEGRAM
+      const pendingBetLog: BetAuditLog = {
+        id: `bot-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+        gameId: item.bet.gameId,
+        gameDate: item.bet.gameDate,
+        match: `${item.bet.awayTeam?.name || 'Away'} @ ${item.bet.homeTeam?.name || 'Home'}`,
+        marketType: item.bet.marketType,
+        marketLabel: item.bet.marketLabel,
+        selection: item.bet.selection,
+        bookOdds: item.bet.bookOdds,
+        modelProb: item.bet.modelProb,
+        impliedProb: item.bet.bookImpliedProb || 50, 
+        edge: item.bet.edge,
+        suggestedStake: item.bet.suggestedStake,
+        actualStake: item.bet.suggestedStake, // Usamos el stake sugerido para el paper trading
+        resultStatus: 'PENDING',
+        closingOdds: item.bet.bookOdds,
+        clvPct: 0,
+        pnl: 0,
+        simulated: true,
+        timestamp: new Date().toISOString()
+      };
+
+      await savePendingBetsToUptash([pendingBetLog]);
+      // 👆 FIN DEL GUARDADO
+
       const text = formatPickForTelegram(item.bet, cfg.timezone, item.rank, item.quantScore, hasOddsApi);
       
       const result = await sendTelegramMessage(cfg.telegramBotToken, cfg.telegramChatId, text);
