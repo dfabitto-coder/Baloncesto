@@ -25,8 +25,8 @@ import {
   clearUserBetsInCloud, 
   getStoredUserSession,
   saveNotificationConfigToUptash,
-  getPendingBetsFromUptash,      // 👈 NUEVO
-  clearPendingBetsFromUptash     // 👈 NUEVO
+  getPendingBetsFromUptash
+  // clearPendingBetsFromUptash  👈 ELIMINADO PARA QUE LA APP NO BORRE LA NUBE
 } from './lib/uptash.ts';
 import type { AppUser } from './lib/uptash.ts';
 import { UptashCloudModal } from './components/UptashCloudModal.tsx';
@@ -287,7 +287,6 @@ export default function App() {
   const loadData = async (silent = false, forceRefresh = false) => {
     if (!silent) setIsRefreshing(true);
     try {
-      // 👇 NUEVO: Jalamos los partidos guardados por el bot desde Upstash
       let cloudPendingBets: BetAuditLog[] = [];
       try {
         cloudPendingBets = await getPendingBetsFromUptash();
@@ -325,12 +324,11 @@ export default function App() {
           }
         }
 
-        // 👇 NUEVO: Unimos los datos del servidor con los partidos del bot en Upstash
         const rawIncoming: BetAuditLog[] = [
           ...(data.learningResult?.settledBets || []), 
           ...(Array.isArray(data.auditLogs) ? data.auditLogs : []), 
           ...(Array.isArray(data.logs) ? data.logs : []),
-          ...cloudPendingBets // <-- Agregamos los del bot aquí
+          ...cloudPendingBets // Agregamos los del bot aquí
         ];
         
         const incomingById = new Map<string, BetAuditLog>();
@@ -394,10 +392,11 @@ export default function App() {
           return changed ? [...newItems, ...updatedPrev] : prev;
         });
 
-        // 👇 NUEVO: Si habíamos traído pendientes de Upstash, los limpiamos una vez guardados en local
-        if (cloudPendingBets.length > 0) {
-          await clearPendingBetsFromUptash();
-        }
+        // 🚨 AQUÍ ESTABA EL ERROR. LO HEMOS COMENTADO.
+        // La App ya NO borra las apuestas de Upstash. Dejamos que el Bot las evalúe y las sobrescriba.
+        // if (cloudPendingBets.length > 0) {
+        //   await clearPendingBetsFromUptash();
+        // }
 
         if (data.learningResult?.recalibrated && activeUser && data.modelState) saveUserCalibrationToCloud(activeUser.email, data.modelState);
       }
