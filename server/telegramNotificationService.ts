@@ -4,7 +4,7 @@ import { auditManager } from './auditAndBankroll.ts';
 import { BetRecommendation, FilterSettings, BetAuditLog } from '../src/types/index.ts';
 import { formatStake } from '../src/utils/currency.ts';
 import { getColombiaGameTimeInfo } from '../src/utils/colombiaTime.ts';
-import { savePendingBetsToUptash } from './uptashService.ts'; // 👈 NUEVA IMPORTACIÓN
+import { savePendingBetsToUptash } from './uptashService.ts';
 
 export interface TelegramAlertConfig {
   enabled: boolean;
@@ -457,6 +457,35 @@ export async function runAutomatedTelegramCheck(options?: {
     };
 
     const filteredPool = candidatePool.filter(filterFn);
+
+    // 👇 NUEVO: GUARDAMOS TODOS LOS PARTIDOS FILTRADOS EN UPSTASH, NO SOLO EL TOP 1
+    if (filteredPool.length > 0) {
+      const betsToSave: BetAuditLog[] = filteredPool.map(bet => ({
+        id: `${bet.gameId}-${bet.marketType}`, // ID único para evitar duplicados
+        gameId: bet.gameId,
+        gameDate: bet.gameDate,
+        match: `${bet.awayTeam?.name || 'Away'} @ ${bet.homeTeam?.name || 'Home'}`,
+        marketType: bet.marketType,
+        marketLabel: bet.marketLabel,
+        selection: bet.selection,
+        bookOdds: bet.bookOdds,
+        modelProb: bet.modelProb,
+        impliedProb: bet.bookImpliedProb || 50, 
+        edge: bet.edge,
+        suggestedStake: bet.suggestedStake,
+        actualStake: bet.suggestedStake, 
+        resultStatus: 'PENDING',
+        closingOdds: bet.bookOdds,
+        clvPct: 0,
+        pnl: 0,
+        simulated: true,
+        timestamp: new Date().toISOString()
+      }));
+
+      await savePendingBetsToUptash(betsToSave);
+    }
+    // 👆 FIN DEL GUARDADO MASIVO
+
     const top1FromTop5 = selectTopPicksFromPool(filteredPool, 1);
 
     if (top1FromTop5.length === 0) {
@@ -470,32 +499,6 @@ export async function runAutomatedTelegramCheck(options?: {
     const hasOddsApi = Boolean(process.env.ODDS_API_KEY && process.env.ODDS_API_KEY.trim().length > 5);
 
     for (const item of top1FromTop5) {
-      // 👇 GUARDAMOS LA APUESTA EN UPSTASH ANTES DE ENVIARLA A TELEGRAM
-      const pendingBetLog: BetAuditLog = {
-        id: `bot-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
-        gameId: item.bet.gameId,
-        gameDate: item.bet.gameDate,
-        match: `${item.bet.awayTeam?.name || 'Away'} @ ${item.bet.homeTeam?.name || 'Home'}`,
-        marketType: item.bet.marketType,
-        marketLabel: item.bet.marketLabel,
-        selection: item.bet.selection,
-        bookOdds: item.bet.bookOdds,
-        modelProb: item.bet.modelProb,
-        impliedProb: item.bet.bookImpliedProb || 50, 
-        edge: item.bet.edge,
-        suggestedStake: item.bet.suggestedStake,
-        actualStake: item.bet.suggestedStake, // Usamos el stake sugerido para el paper trading
-        resultStatus: 'PENDING',
-        closingOdds: item.bet.bookOdds,
-        clvPct: 0,
-        pnl: 0,
-        simulated: true,
-        timestamp: new Date().toISOString()
-      };
-
-      await savePendingBetsToUptash([pendingBetLog]);
-      // 👆 FIN DEL GUARDADO
-
       const text = formatPickForTelegram(item.bet, cfg.timezone, item.rank, item.quantScore, hasOddsApi);
       
       const result = await sendTelegramMessage(cfg.telegramBotToken, cfg.telegramChatId, text);
