@@ -584,3 +584,26 @@ export async function saveNotificationConfigToUptash(updates: any): Promise<bool
     return false;
   }
 }
+// Agrega esto al final de tu archivo src/lib/uptash.ts
+
+export async function getPendingBetsFromUptash(): Promise<any[]> {
+  try {
+    // Usa tu endpoint o configuración de Upstash para leer
+    // Si usas un backend proxy, ajusta la URL aquí:
+    const res = await fetch('/api/uptash/pending', { method: 'GET' });
+    if (res.ok) {
+      const data = await res.json();
+      return Array.isArray(data) ? data : [];
+    }
+  } catch (e) {}
+  return [];
+}
+
+export async function clearPendingBetsFromUptash(): Promise<boolean> {
+  try {
+    const res = await fetch('/api/uptash/pending', { method: 'DELETE' });
+    return res.ok;
+  } catch (e) {
+    return false;
+  }
+}
