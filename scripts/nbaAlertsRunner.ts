@@ -11,9 +11,93 @@ import {
   fetchNotificationConfigFromUptash
 } from '../server/telegramNotificationService.ts';
 import { espnClient } from '../server/espnClient.ts';
+import { autoLearningEngine } from '../server/autoLearningEngine.ts';
+import { getPendingBetsFromUptash, overwritePendingBetsToUptash } from '../server/uptashService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+// 👇 NUEVA FUNCIÓN DE AUTO-LIQUIDACIÓN
+async function autoSettlePendingBets() {
+  console.log('🔄 Revisando apuestas pendientes en la nube para auto-liquidación...');
+  try {
+    const pendingBets = await getPendingBetsFromUptash();
+    if (!pendingBets || pendingBets.length === 0) {
+      console.log('✅ No hay apuestas pendientes en Upstash.');
+      return;
+    }
+
+    const { data: scoreboard } = await espnClient.getScoreboard(undefined, true);
+    const recentEvents = await espnClient.getRecentFinishedEvents();
+    const allEvents = [...(scoreboard.events || []), ...(recentEvents || [])];
+
+    let settledCount = 0;
+    const updatedBets = [];
+
+    for (const bet of pendingBets) {
+      // Si ya está liquidada o no es un partido finalizado, la dejamos como está
+      if (bet.resultStatus !== 'PENDING') {
+        updatedBets.push(bet);
+        continue;
+      }
+
+      const gameEvent = allEvents.find((e: any) => e.id === bet.gameId);
+      if (!gameEvent) {
+        updatedBets.push(bet);
+        continue;
+      }
+
+      const isFinal = gameEvent.status?.type?.state === 'post' || gameEvent.status?.type?.completed;
+      if (!isFinal) {
+        updatedBets.push(bet);
+        continue;
+      }
+
+      const homeComp = gameEvent.competitions?.[0]?.competitors?.find((c: any) => c.homeAway === 'home');
+      const awayComp = gameEvent.competitions?.[0]?.competitors?.find((c: any) => c.homeAway === 'away');
+      const homeScore = Number(homeComp?.score || 0);
+      const awayScore = Number(awayComp?.score || 0);
+
+      // Si el marcador es 0-0, el partido no ha empezado realmente o se suspendió
+      if (homeScore === 0 && awayScore === 0) {
+        updatedBets.push(bet);
+        continue;
+      }
+
+      // Creamos un objeto de recomendación falso para que el motor evalúe
+      const mockRec: any = {
+        ...bet,
+        homeTeam: { abbrev: homeComp?.team?.abbreviation, name: homeComp?.team?.name },
+        awayTeam: { abbrev: awayComp?.team?.abbreviation, name: awayComp?.team?.name },
+      };
+
+      const evalResult = autoLearningEngine.evaluatePredictionOutcome(mockRec, homeScore, awayScore);
+      
+      bet.resultStatus = evalResult.status;
+      bet.actualScore = evalResult.scoreDetail;
+      
+      const stake = bet.actualStake || bet.suggestedStake || 0;
+      bet.pnl = evalResult.status === 'WIN' ? Number((stake * (bet.bookOdds - 1)).toFixed(2)) : evalResult.status === 'LOSS' ? -stake : 0;
+      
+      // Opcional: Actualizamos clvPct y closingOdds si el bot no lo hizo
+      bet.closingOdds = bet.closingOdds || bet.bookOdds;
+      bet.clvPct = bet.clvPct || 0;
+
+      updatedBets.push(bet);
+      settledCount++;
+      console.log(`✅ Liquidada: [${bet.marketType}] ${bet.selection} ➔ ${evalResult.status} (${evalResult.scoreDetail})`);
+    }
+
+    if (settledCount > 0) {
+      await overwritePendingBetsToUptash(updatedBets);
+      console.log(`💾 ${settledCount} apuestas liquidadas y actualizadas en Upstash.`);
+    } else {
+      console.log('⏳ Ninguna apuesta pendiente ha finalizado todavía.');
+    }
+  } catch (error) {
+    console.error('❌ Error en auto-liquidación:', error);
+  }
+}
 
 async function main() {
   const args = process.argv.slice(2);
@@ -116,6 +200,9 @@ async function main() {
     console.log('⏸️ Las notificaciones automáticas están desactivadas en la configuración.');
     process.exit(0);
   }
+
+  // 👇 EJECUTAMOS LA AUTO-LIQUIDACIÓN ANTES DE BUSCAR NUEVOS PARTIDOS
+  await autoSettlePendingBets();
 
   const result = await runAutomatedTelegramCheck({
     force: isForce,
