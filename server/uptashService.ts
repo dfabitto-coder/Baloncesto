@@ -338,3 +338,15 @@ export async function migrateAccountsToUptash(accounts: UserEmailData[]): Promis
     };
   }
 }
+export async function overwritePendingBetsToUptash(bets: any[]): Promise<boolean> {
+  const client = getRedisClient();
+  if (!client) return false;
+
+  try {
+    await client.set('nba:pending_bets', bets);
+    return true;
+  } catch (err) {
+    console.warn('[Uptash] Error overwriting pending bets:', err);
+    return false;
+  }
+}
