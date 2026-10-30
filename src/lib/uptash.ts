@@ -107,7 +107,7 @@ export function getStoredUserSession(): AppUser | null {
     // ignore
   }
   
-  // 👇 FIX: Si no hay sesión guardada, devolvemos null (NO inventamos un usuario)
+  // FIX: Si no hay sesión guardada, devolvemos null (NO inventamos un usuario)
   return null;
 }
 
@@ -134,7 +134,7 @@ export function getKnownEmails(): string[] {
       if (Array.isArray(parsed) && parsed.length > 0) return parsed;
     }
   } catch (e) {}
-  // 👇 FIX: Si no hay correos guardados, devolvemos un array vacío
+  // FIX: Si no hay correos guardados, devolvemos un array vacío
   return [];
 }
 
@@ -558,22 +558,28 @@ export async function saveNotificationConfigToUptash(updates: any): Promise<bool
   }
 }
 
+// -------------------------------------------------------------
+// 👇 FUNCIONES CORREGIDAS: Conexión directa a Redis (sin pasar por Vercel)
+// -------------------------------------------------------------
+
 export async function getPendingBetsFromUptash(): Promise<any[]> {
   try {
-    const res = await fetch('/api/uptash/pending', { method: 'GET' });
-    if (res.ok) {
-      const data = await res.json();
-      return Array.isArray(data) ? data : [];
-    }
-  } catch (e) {}
-  return [];
+    const redis = getClientRedis();
+    const data = await redis.get<any[]>('nba:pending_bets');
+    return Array.isArray(data) ? data : [];
+  } catch (error) {
+    console.error('Error al leer pendientes directamente de Upstash:', error);
+    return [];
+  }
 }
 
 export async function clearPendingBetsFromUptash(): Promise<boolean> {
   try {
-    const res = await fetch('/api/uptash/pending', { method: 'DELETE' });
-    return res.ok;
-  } catch (e) {
+    const redis = getClientRedis();
+    await redis.del('nba:pending_bets');
+    return true;
+  } catch (error) {
+    console.error('Error al borrar pendientes de Upstash:', error);
     return false;
   }
 }
