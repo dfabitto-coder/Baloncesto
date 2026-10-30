@@ -1,10 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Database, X, LogOut, Mail, User, CheckCircle2 } from 'lucide-react';
-import type { AppUser } from '../lib/uptash.ts';
-import type { Currency } from '../utils/currency.ts';
-import type { BankrollState, BetAuditLog, ModelCalibrationState } from '../types/index.ts';
-
-// 👇 CORRECCIÓN CRÍTICA: Usar import type para evitar dependencias circulares (pantalla negra)
+import { loginWithEmail } from '../lib/uptash.ts'; // 👈 IMPORTAMOS LA FUNCIÓN MÁGICA
 import type { AppUser } from '../lib/uptash.ts';
 import type { Currency } from '../utils/currency.ts';
 import type { BankrollState, BetAuditLog, ModelCalibrationState } from '../types/index.ts';
@@ -77,32 +73,31 @@ export const UptashCloudModal: React.FC<UptashCloudModalProps> = ({
     }
   }, [currentUser]);
 
-  const handleLogin = (e: React.FormEvent) => {
+  // 👇 FIX: Ahora es async y usa loginWithEmail para guardar en localStorage
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!emailInput.trim() || !emailInput.includes('@')) {
       onShowToast('Por favor ingresa un correo válido.');
       return;
     }
     
-    const cleanEmail = emailInput.trim().toLowerCase();
-    const newUser: AppUser = { 
-      uid: cleanEmail,
-      email: cleanEmail, 
-      displayName: cleanEmail.split('@')[0],
-      photoURL: null,
-      isCustomEmail: true
-    };
-    
-    onUserChanged(newUser);
-    saveEmailToList(newUser.email);
-    setSavedEmails(getStoredSavedEmails());
-    setEmailInput('');
-    
-    const now = new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' });
-    setLastSyncTime(now);
-    localStorage.setItem('baloncesto_last_sync', now);
-    
-    onShowToast('Sesión iniciada correctamente.');
+    try {
+      // Esta función guarda la sesión en el localStorage automáticamente
+      const newUser = await loginWithEmail(emailInput); 
+      
+      onUserChanged(newUser);
+      saveEmailToList(newUser.email);
+      setSavedEmails(getStoredSavedEmails());
+      setEmailInput('');
+      
+      const now = new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' });
+      setLastSyncTime(now);
+      localStorage.setItem('baloncesto_last_sync', now);
+      
+      onShowToast('Sesión iniciada correctamente.');
+    } catch (error) {
+      onShowToast('Error al iniciar sesión. Intenta de nuevo.');
+    }
   };
 
   const handleLogout = () => {
@@ -237,21 +232,18 @@ export const UptashCloudModal: React.FC<UptashCloudModalProps> = ({
                         }`}>Activo</span>
                       ) : (
                         <button 
-                          onClick={() => {
-                            const user: AppUser = { 
-                              uid: email,
-                              email: email, 
-                              displayName: email.split('@')[0],
-                              photoURL: null,
-                              isCustomEmail: true
-                            };
-                            onUserChanged(user);
-                            
-                            const now = new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' });
-                            setLastSyncTime(now);
-                            localStorage.setItem('baloncesto_last_sync', now);
+                          onClick={async () => {
+                            try {
+                              // 👇 FIX: También usamos loginWithEmail al cambiar de cuenta
+                              const user = await loginWithEmail(email);
+                              onUserChanged(user);
+                              
+                              const now = new Date().toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' });
+                              setLastSyncTime(now);
+                              localStorage.setItem('baloncesto_last_sync', now);
 
-                            onShowToast(`Sesión cambiada a ${email}`);
+                              onShowToast(`Sesión cambiada a ${email}`);
+                            } catch (e) {}
                           }}
                           className={`text-[11px] font-semibold hover:underline ${isDark ? 'text-zinc-400' : 'text-slate-600'}`}
                         >
