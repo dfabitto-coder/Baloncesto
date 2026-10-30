@@ -486,7 +486,7 @@ export async function runAutomatedTelegramCheck(options?: {
     }
     // 👆 FIN DEL GUARDADO MASIVO
 
-    const top1FromTop5 = selectTopPicksFromPool(filteredPool, 1);
+    const top1FromTop5 = selectTopPicksFromPool(filteredPool, 2);
 
     if (top1FromTop5.length === 0) {
       await sendTelegramMessage(cfg.telegramBotToken, cfg.telegramChatId, `ℹ️ <b>NBA Quant Analytics (${matchedSlot || currentLocalTime})</b>\n\nNo se detectaron propuestas para los partidos de HOY que superen tus filtros actuales.`);
