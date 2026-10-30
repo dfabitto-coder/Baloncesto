@@ -696,11 +696,11 @@ export default function App() {
           />
         )}
 
-        {activeView === 'TOP_MARKETS' && <TopMarketsTab logs={filteredAuditLogs} marketPerformance={marketPerformance} games={games} recommendations={filteredBets} onEvaluateAllBoard={handleEvaluateAllBoard} isEvaluating={isEvaluatingBoard} onPlaceBet={handlePlaceBet} onAnalyzeBet={(bet) => setAnalyzingBet(bet)} theme={theme} currency={currency} />}
+        {activeView === 'TOP_MARKETS' && <TopMarketsTab logs={verifiedAuditLogs} marketPerformance={marketPerformance} games={games} recommendations={filteredBets} onEvaluateAllBoard={handleEvaluateAllBoard} isEvaluating={isEvaluatingBoard} onPlaceBet={handlePlaceBet} onAnalyzeBet={(bet) => setAnalyzingBet(bet)} theme={theme} currency={currency} />}
         {activeView === 'HISTORY' && (
           <div className="space-y-4 sm:space-y-6">
             <TopStatsSummary totalValueBets={filteredBets.filter((b) => b.isPositiveValue || (b.edge >= 1.5 && b.evPct > 0)).length} projectedRoi={projectedRoi} modelState={modelState} bankroll={bankroll} clvSummary={clvSummary} onOpenAudit={() => {}} theme={theme} currency={currency} />
-            <HistoricalAuditModal logs={filteredAuditLogs} marketPerformance={marketPerformance} clvSummary={clvSummary} onSettleBet={handleSettleBet} onResetHistory={handleResetAuditHistory} onEvaluateFinishedGames={handleEvaluateAllBoard} isEvaluating={isEvaluatingBoard} onResetFilters={handleResetFilters} totalUnfilteredCount={auditLogs.length} theme={theme} currency={currency} />
+            <HistoricalAuditModal logs={verifiedAuditLogs} marketPerformance={marketPerformance} clvSummary={clvSummary} onSettleBet={handleSettleBet} onResetHistory={handleResetAuditHistory} onEvaluateFinishedGames={handleEvaluateAllBoard} isEvaluating={isEvaluatingBoard} onResetFilters={handleResetFilters} totalUnfilteredCount={auditLogs.length} theme={theme} currency={currency} />
           </div>
         )}
       </main>
