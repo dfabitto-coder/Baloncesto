@@ -106,14 +106,9 @@ export function getStoredUserSession(): AppUser | null {
   } catch (e) {
     // ignore
   }
-  // Default user session if none saved yet
-  return {
-    uid: getEmailUserId('d.fabitto@gmail.com'),
-    email: 'd.fabitto@gmail.com',
-    displayName: 'd.fabitto',
-    photoURL: null,
-    isCustomEmail: true
-  };
+  
+  // 👇 FIX: Si no hay sesión guardada, devolvemos null (NO inventamos un usuario)
+  return null;
 }
 
 export function saveUserSession(user: AppUser): void {
@@ -139,7 +134,8 @@ export function getKnownEmails(): string[] {
       if (Array.isArray(parsed) && parsed.length > 0) return parsed;
     }
   } catch (e) {}
-  return ['d.fabitto@gmail.com', 'jifb@live.com'];
+  // 👇 FIX: Si no hay correos guardados, devolvemos un array vacío
+  return [];
 }
 
 export function addKnownEmail(email: string): void {
@@ -204,7 +200,6 @@ export async function getUptashStatus(): Promise<{
   users?: string[];
   error?: string;
 }> {
-  // 1. First try direct Redis call (always works on Vercel without server!)
   try {
     const redis = getClientRedis();
     const start = Date.now();
@@ -226,7 +221,6 @@ export async function getUptashStatus(): Promise<{
       users
     };
   } catch (directErr: any) {
-    // 2. Fallback to server route
     try {
       const res = await fetch('/api/uptash/status');
       if (res.ok) {
@@ -256,19 +250,16 @@ export async function saveUptashCredentials(url: string, token: string): Promise
     localStorage.setItem('nba_uptash_token', cleanToken);
   } catch (e) {}
 
-  // Invalidate cached client
   clientRedisInstance = null;
   lastUsedUrl = '';
   lastUsedToken = '';
 
-  // Direct test
   try {
     const redis = new Redis({ url: cleanUrl, token: cleanToken });
     const start = Date.now();
     const pong = await redis.ping();
     const latencyMs = Date.now() - start;
 
-    // Also update server config file if backend exists
     try {
       await fetch('/api/uptash/config', {
         method: 'POST',
@@ -292,7 +283,6 @@ export async function getUserDataFromCloud(email: string): Promise<{
   const cleanEmail = email.trim().toLowerCase();
   const key = `nba:user:${cleanEmail.replace(/[^a-zA-Z0-9]/g, '_')}`;
 
-  // 1. Direct Redis fetch (Instant on Vercel)
   try {
     const redis = getClientRedis();
     const data = await redis.get<any>(key);
@@ -300,7 +290,6 @@ export async function getUserDataFromCloud(email: string): Promise<{
       return data;
     }
   } catch (e) {
-    // 2. Fallback to API route
     try {
       const res = await fetch(`/api/uptash/user/${encodeURIComponent(cleanEmail)}`);
       if (res.ok) {
@@ -312,7 +301,6 @@ export async function getUserDataFromCloud(email: string): Promise<{
     } catch (e2) {}
   }
 
-  // 3. Local fallback per email
   try {
     const raw = localStorage.getItem(`nba_email_data_${cleanEmail}`);
     if (raw) return JSON.parse(raw);
@@ -333,14 +321,12 @@ export async function saveUserDataToCloud(
   const cleanEmail = email.trim().toLowerCase();
   const key = `nba:user:${cleanEmail.replace(/[^a-zA-Z0-9]/g, '_')}`;
 
-  // Save to local storage per email first for instant response
   try {
     const current = localStorage.getItem(`nba_email_data_${cleanEmail}`);
     const merged = current ? { ...JSON.parse(current), ...data } : data;
     localStorage.setItem(`nba_email_data_${cleanEmail}`, JSON.stringify(merged));
   } catch (e) {}
 
-  // 1. Direct Redis save (works on Vercel & Express)
   try {
     const redis = getClientRedis();
     const existing = (await redis.get<any>(key)) || { email: cleanEmail };
@@ -354,7 +340,6 @@ export async function saveUserDataToCloud(
     await redis.sadd('nba:users:list', cleanEmail);
     return;
   } catch (e) {
-    // 2. Fallback to API route
     try {
       await fetch(`/api/uptash/user/${encodeURIComponent(cleanEmail)}`, {
         method: 'POST',
@@ -412,7 +397,6 @@ export async function saveUserNotificationConfigToCloud(
   config: NotificationScheduleConfig
 ): Promise<void> {
   try {
-    // 1. Save local
     localStorage.setItem('nba_notif_enabled', String(config.enabled));
     localStorage.setItem('nba_notif_frequency', String(config.frequency));
     localStorage.setItem('nba_notif_times', JSON.stringify(config.times));
@@ -420,7 +404,6 @@ export async function saveUserNotificationConfigToCloud(
     localStorage.setItem('nba_telegram_chat_id', config.telegramChatId);
     localStorage.setItem('nba_telegram_bot_token', config.telegramBotToken);
 
-    // 2. Save directly to Uptash Redis (works on Vercel!)
     try {
       const redis = getClientRedis();
       await redis.set('nba:config:notifications', {
@@ -429,7 +412,6 @@ export async function saveUserNotificationConfigToCloud(
       });
     } catch (e) {}
 
-    // 3. Save to server if Express backend is running
     await fetch('/api/notifications/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -441,7 +423,6 @@ export async function saveUserNotificationConfigToCloud(
 }
 
 export async function getUserNotificationConfigFromCloud(_userId?: string): Promise<NotificationScheduleConfig | null> {
-  // 1. Direct from Uptash Redis
   try {
     const redis = getClientRedis();
     const data = await redis.get<any>('nba:config:notifications');
@@ -450,7 +431,6 @@ export async function getUserNotificationConfigFromCloud(_userId?: string): Prom
     }
   } catch (e) {}
 
-  // 2. From server route
   try {
     const res = await fetch('/api/notifications/config');
     if (res.ok) {
@@ -485,7 +465,6 @@ export async function migrateLocalAndFirebaseDataToUptash(currentEmail: string):
     const cleanEmail = email.trim().toLowerCase();
     const key = `nba:user:${cleanEmail.replace(/[^a-zA-Z0-9]/g, '_')}`;
 
-    // Gather any local data
     let localData: any = {};
     try {
       const raw = localStorage.getItem(`nba_email_data_${cleanEmail}`);
@@ -534,7 +513,6 @@ export async function migrateLocalAndFirebaseDataToUptash(currentEmail: string):
     emails: migratedEmails
   };
 }
-// 👇 AGREGA ESTAS DOS FUNCIONES AL FINAL DE TU ARCHIVO uptash.ts
 
 export function getStoredSavedEmails(): string[] {
   try {
@@ -544,7 +522,6 @@ export function getStoredSavedEmails(): string[] {
       const parsed = JSON.parse(saved);
       if (Array.isArray(parsed)) return parsed;
     }
-    // Si no hay correos guardados, retornamos el correo activo por defecto si existe
     const activeSession = getStoredUserSession();
     if (activeSession && activeSession.email) {
       return [activeSession.email];
@@ -563,20 +540,16 @@ export function saveEmailToList(email: string) {
     }
   } catch (e) {}
 }
+
 export async function saveNotificationConfigToUptash(updates: any): Promise<boolean> {
   try {
     const redis = getClientRedis();
-    // 1. Obtenemos lo que ya hay en Upstash
     const existing = (await redis.get<any>('nba:config:notifications')) || {};
-    
-    // 2. Mezclamos lo existente con lo nuevo (filtros, bankroll, etc.)
     const merged = {
       ...existing,
       ...updates,
       updatedAt: new Date().toISOString()
     };
-    
-    // 3. Guardamos en Upstash
     await redis.set('nba:config:notifications', merged);
     return true;
   } catch (error) {
@@ -584,12 +557,9 @@ export async function saveNotificationConfigToUptash(updates: any): Promise<bool
     return false;
   }
 }
-// Agrega esto al final de tu archivo src/lib/uptash.ts
 
 export async function getPendingBetsFromUptash(): Promise<any[]> {
   try {
-    // Usa tu endpoint o configuración de Upstash para leer
-    // Si usas un backend proxy, ajusta la URL aquí:
     const res = await fetch('/api/uptash/pending', { method: 'GET' });
     if (res.ok) {
       const data = await res.json();
