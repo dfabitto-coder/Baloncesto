@@ -458,9 +458,9 @@ export async function runAutomatedTelegramCheck(options?: {
 
     const filteredPool = candidatePool.filter(filterFn);
 
-    // 👇 NUEVO: GUARDAMOS TODOS LOS PARTIDOS FILTRADOS EN UPSTASH, NO SOLO EL TOP 1
-    if (filteredPool.length > 0) {
-      const betsToSave: BetAuditLog[] = filteredPool.map(bet => ({
+    
+    if (candidatePool.length > 0) {
+      const betsToSave: BetAuditLog[] = candidatePool.map(bet => ({
         id: `${bet.gameId}-${bet.marketType}-${bet.selection.replace(/\s+/g, '_')}`,
         gameId: bet.gameId,
         gameDate: bet.gameDate,
