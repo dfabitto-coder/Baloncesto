@@ -338,6 +338,7 @@ export async function migrateAccountsToUptash(accounts: UserEmailData[]): Promis
     };
   }
 }
+
 export async function overwritePendingBetsToUptash(bets: any[]): Promise<boolean> {
   const client = getRedisClient();
   if (!client) return false;
@@ -348,5 +349,37 @@ export async function overwritePendingBetsToUptash(bets: any[]): Promise<boolean
   } catch (err) {
     console.warn('[Uptash] Error overwriting pending bets:', err);
     return false;
+  }
+}
+
+// -------------------------------------------------------------
+// 👇 NUEVA FUNCIÓN (PASO 1: LA MEMORIA)
+// Lee el historial, filtra los ya jugados (WIN/LOSS) y devuelve
+// los últimos N partidos ordenados por fecha.
+// -------------------------------------------------------------
+
+export async function getSettledBetsFromUptash(limit: number = 100): Promise<any[]> {
+  const client = getRedisClient();
+  if (!client) return [];
+
+  try {
+    const data = await client.get<any[]>('nba:pending_bets');
+    if (!Array.isArray(data)) return [];
+
+    // 1. Filtramos solo las que ya terminaron (WIN o LOSS)
+    const settled = data.filter(b => b.resultStatus === 'WIN' || b.resultStatus === 'LOSS');
+
+    // 2. Las ordenamos por fecha (más recientes primero)
+    settled.sort((a, b) => {
+      const dateA = new Date(a.timestamp || a.gameDate || 0).getTime();
+      const dateB = new Date(b.timestamp || b.gameDate || 0).getTime();
+      return dateB - dateA;
+    });
+
+    // 3. Retornamos el límite solicitado (ej. los últimos 100 partidos)
+    return settled.slice(0, limit);
+  } catch (err) {
+    console.warn('[Uptash] Error getting settled bets:', err);
+    return [];
   }
 }
