@@ -583,3 +583,39 @@ export async function clearPendingBetsFromUptash(): Promise<boolean> {
     return false;
   }
 }
+
+// -------------------------------------------------------------
+// 👇 PASO 1 NUEVO: Historial de Alertas de Telegram
+// -------------------------------------------------------------
+
+export interface TelegramHistoryRecord {
+  id: string;
+  matchName: string;
+  selectionName: string;
+  odds: number;
+  sentAt: string;
+  status: 'pendiente' | 'ganado' | 'perdido';
+  pnl?: number;
+}
+
+export async function getTelegramHistoryFromUptash(): Promise<TelegramHistoryRecord[]> {
+  try {
+    const redis = getClientRedis();
+    const data = await redis.get<TelegramHistoryRecord[]>('telegram_history');
+    return Array.isArray(data) ? data : [];
+  } catch (error) {
+    console.error('Error al leer telegram_history de Upstash:', error);
+    return [];
+  }
+}
+
+export async function saveTelegramHistoryToUptash(history: TelegramHistoryRecord[]): Promise<boolean> {
+  try {
+    const redis = getClientRedis();
+    await redis.set('telegram_history', history);
+    return true;
+  } catch (error) {
+    console.error('Error al guardar telegram_history en Upstash:', error);
+    return false;
+  }
+}
