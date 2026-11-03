@@ -458,10 +458,10 @@ export async function runAutomatedTelegramCheck(options?: {
 
     const filteredPool = candidatePool.filter(filterFn);
 
-    
+    // Guardado masivo de TODOS los mercados en Upstash para fase de aprendizaje
     if (candidatePool.length > 0) {
       const betsToSave: BetAuditLog[] = candidatePool.map(bet => ({
-        id: `${bet.gameId}-${bet.marketType}-${bet.selection.replace(/\s+/g, '_')}`,
+        id: `${bet.gameId}-${bet.marketType}-${bet.selection.replace(/[^a-zA-Z0-9]/g, '')}`,
         gameId: bet.gameId,
         gameDate: bet.gameDate,
         match: `${bet.awayTeam?.name || 'Away'} @ ${bet.homeTeam?.name || 'Home'}`,
@@ -484,11 +484,11 @@ export async function runAutomatedTelegramCheck(options?: {
 
       await savePendingBetsToUptash(betsToSave);
     }
-    // 👆 FIN DEL GUARDADO MASIVO
 
-    const top1FromTop5 = selectTopPicksFromPool(filteredPool, 2);
+    // Selección del Top 2 (El número 2 indica cuántos enviar)
+    const topPicksToSend = selectTopPicksFromPool(filteredPool, 2);
 
-    if (top1FromTop5.length === 0) {
+    if (topPicksToSend.length === 0) {
       await sendTelegramMessage(cfg.telegramBotToken, cfg.telegramChatId, `ℹ️ <b>NBA Quant Analytics (${matchedSlot || currentLocalTime})</b>\n\nNo se detectaron propuestas para los partidos de HOY que superen tus filtros actuales.`);
       return { executed: true, reason: 'No hay propuestas.', scheduledHours: timesList, currentLocalTime, gamesEvaluated: evaluatedGamesCount, picksCount: 0, sentCount: 1, picksSent: [] };
     }
@@ -498,7 +498,7 @@ export async function runAutomatedTelegramCheck(options?: {
 
     const hasOddsApi = Boolean(process.env.ODDS_API_KEY && process.env.ODDS_API_KEY.trim().length > 5);
 
-    for (const item of top1FromTop5) {
+    for (const item of topPicksToSend) {
       const text = formatPickForTelegram(item.bet, cfg.timezone, item.rank, item.quantScore, hasOddsApi);
       
       const result = await sendTelegramMessage(cfg.telegramBotToken, cfg.telegramChatId, text);
@@ -509,7 +509,7 @@ export async function runAutomatedTelegramCheck(options?: {
       await new Promise((res) => setTimeout(res, 350));
     }
 
-    return { executed: true, scheduledHours: timesList, currentLocalTime, gamesEvaluated: evaluatedGamesCount, picksCount: top1FromTop5.length, sentCount, picksSent };
+    return { executed: true, scheduledHours: timesList, currentLocalTime, gamesEvaluated: evaluatedGamesCount, picksCount: topPicksToSend.length, sentCount, picksSent };
   } finally {
     isRunningTelegramCheck = false;
   }
