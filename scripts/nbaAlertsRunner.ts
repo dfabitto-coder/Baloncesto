@@ -12,12 +12,12 @@ import {
 } from '../server/telegramNotificationService.ts';
 import { espnClient } from '../server/espnClient.ts';
 import { autoLearningEngine } from '../server/autoLearningEngine.ts';
-import { getPendingBetsFromUptash, overwritePendingBetsToUptash } from '../server/uptashService.ts';
+import { getPendingBetsFromUptash, overwritePendingBetsToUptash, getSettledBetsFromUptash } from '../server/uptashService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// 👇 FUNCIÓN DE AUTO-LIQUIDACIÓN (CORREGIDA)
+// 👇 FUNCIÓN DE AUTO-LIQUIDACIÓN
 async function autoSettlePendingBets() {
   console.log('🔄 Revisando apuestas pendientes en la nube para auto-liquidación...');
   try {
@@ -39,17 +39,14 @@ async function autoSettlePendingBets() {
     const updatedBets = [];
 
     for (const bet of pendingBets) {
-      // Si ya está liquidada, la mantenemos igual
       if (bet.resultStatus !== 'PENDING') {
         updatedBets.push(bet);
         continue;
       }
 
-      // 👇 FIX: Convertimos ambos a String para evitar fallos de tipo (número vs string)
       const gameEvent = allEvents.find((e: any) => String(e.id) === String(bet.gameId));
       
       if (!gameEvent) {
-        console.log(`⏳ Partido no encontrado en ESPN aún: ${bet.match} (ID: ${bet.gameId})`);
         updatedBets.push(bet);
         continue;
       }
@@ -71,7 +68,6 @@ async function autoSettlePendingBets() {
       }
 
       try {
-        // Creamos un objeto compatible para el motor matemático
         const mockRec: any = {
           ...bet,
           homeTeam: { abbrev: homeComp?.team?.abbreviation, name: homeComp?.team?.name },
@@ -94,7 +90,7 @@ async function autoSettlePendingBets() {
         console.log(`✅ Liquidada: [${bet.marketType}] ${bet.selection} ➔ ${evalResult.status} (${evalResult.scoreDetail})`);
       } catch (err) {
         console.error(`❌ Error evaluando la apuesta ${bet.selection}:`, err);
-        updatedBets.push(bet); // La dejamos pendiente si falla
+        updatedBets.push(bet);
       }
     }
 
@@ -115,7 +111,7 @@ async function main() {
   const isTest = args.includes('--test');
 
   console.log('----------------------------------------------------');
-  console.log('🤖 NBA Runner');
+  console.log('🤖 NBA Runner Iniciado');
   console.log(`⏰ Ejecución: ${new Date().toISOString()}`);
   console.log('----------------------------------------------------');
 
@@ -211,10 +207,14 @@ async function main() {
     process.exit(0);
   }
 
-  // 👇 EJECUTAMOS LA AUTO-LIQUIDACIÓN
+  // 1️⃣ PRIMERO: Auto-liquidamos los partidos viejos
   await autoSettlePendingBets();
 
-  // 👇 LUEGO BUSCAMOS NUEVOS PARTIDOS
+  // 👇 NUEVO: Log para saber cuánta memoria tiene el bot antes de elegir los picks
+  const memory = await getSettledBetsFromUptash(100);
+  console.log(`🧠 Memoria de mercado cargada: ${memory.length} apuestas históricas disponibles para calcular pesos.`);
+
+  // 2️⃣ SEGUNDO: Buscamos partidos nuevos y enviamos el Top 2
   const result = await runAutomatedTelegramCheck({
     force: isForce,
     config: mergedConfig
