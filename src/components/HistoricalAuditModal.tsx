@@ -8,13 +8,16 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronUp,
-  PlayCircle
+  PlayCircle,
+  Send
 } from 'lucide-react';
 import { BetAuditLog, MarketType } from '../types/index.ts';
 import { Currency, formatCurrency } from '../utils/currency.ts';
+import type { TelegramHistoryRecord } from '../lib/uptash.ts'; // 👈 NUEVA IMPORTACIÓN
 
 interface HistoricalAuditModalProps {
   logs: BetAuditLog[];
+  telegramHistory?: TelegramHistoryRecord[]; // 👈 NUEVA PROP
   marketPerformance: Record<MarketType, { bets: number; wins: number; winRate: number; profit: number; roi: number }>;
   clvSummary: { avgClvPct: number; positiveClvCount: number; totalTracked: number };
   onClose?: () => void;
@@ -43,6 +46,7 @@ interface GroupedMatchAudit {
 
 export const HistoricalAuditModal: React.FC<HistoricalAuditModalProps> = ({
   logs,
+  telegramHistory = [], // 👈 Valor por defecto
   marketPerformance,
   clvSummary,
   onSettleBet,
@@ -66,6 +70,14 @@ export const HistoricalAuditModal: React.FC<HistoricalAuditModalProps> = ({
       return log.resultStatus === filterStatus;
     });
   }, [logs, filterStatus]);
+
+  // 👇 NUEVO: Obtener las últimas 20 alertas de Telegram ordenadas por fecha
+  const recentTelegramAlerts = useMemo(() => {
+    if (!telegramHistory || telegramHistory.length === 0) return [];
+    return [...telegramHistory]
+      .sort((a, b) => new Date(b.sentAt).getTime() - new Date(a.sentAt).getTime())
+      .slice(0, 20);
+  }, [telegramHistory]);
 
   // Agrupar mercados por partido finalizado en una sola tarjeta con desplegable
   const groupedMatches: GroupedMatchAudit[] = useMemo(() => {
@@ -242,6 +254,70 @@ export const HistoricalAuditModal: React.FC<HistoricalAuditModalProps> = ({
       <div className="flex-1 overflow-y-auto p-3 sm:p-6">
         {activeTab === 'LOGS' && (
           <div className="space-y-4">
+            
+            {/* 👇 NUEVO: SECCIÓN RENDIMIENTO DE ALERTAS DE TELEGRAM 👇 */}
+            {recentTelegramAlerts.length > 0 && (
+              <div className={`rounded-xl border-2 p-4 mb-2 shadow-sm ${
+                isDark ? 'border-purple-500/40 bg-purple-500/5' : 'border-purple-400 bg-purple-50'
+              }`}>
+                <div className="flex items-center space-x-2 mb-3">
+                  <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-purple-500/20 text-purple-500 border border-purple-500/30">
+                    <Send className="h-4 w-4" />
+                  </div>
+                  <h3 className={`text-sm font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                    📱 Rendimiento de Alertas de Telegram
+                  </h3>
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-500 font-bold border border-purple-500/30">
+                    Últimos {recentTelegramAlerts.length}
+                  </span>
+                </div>
+                
+                <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1">
+                  {recentTelegramAlerts.map((alert) => (
+                    <div key={alert.id} className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-lg border text-xs ${
+                      isDark ? 'bg-zinc-900/60 border-zinc-800' : 'bg-white border-slate-200'
+                    }`}>
+                      <div className="flex-1 min-w-0">
+                        <div className={`font-bold truncate ${isDark ? 'text-zinc-200' : 'text-slate-800'}`}>
+                          {alert.matchName}
+                        </div>
+                        <div className="flex items-center space-x-2 mt-0.5">
+                          <span className="text-[11px] text-zinc-500 truncate">{alert.selectionName}</span>
+                          <span className="text-[10px] font-mono text-cyan-500">@{alert.odds.toFixed(2)}</span>
+                        </div>
+                      </div>
+                      
+                      <div className="flex items-center space-x-3 shrink-0">
+                        {alert.status === 'ganado' && (
+                          <span className="flex items-center space-x-1 text-emerald-500 font-bold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                            <CheckCircle2 className="h-3 w-3" /> <span>GANADO</span>
+                          </span>
+                        )}
+                        {alert.status === 'perdido' && (
+                          <span className="flex items-center space-x-1 text-rose-500 font-bold bg-rose-500/10 px-2 py-0.5 rounded border border-rose-500/20">
+                            <XCircle className="h-3 w-3" /> <span>PERDIDO</span>
+                          </span>
+                        )}
+                        {alert.status === 'pendiente' && (
+                          <span className="flex items-center space-x-1 text-amber-500 font-bold bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
+                            <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse"></span>
+                            <span>PENDIENTE</span>
+                          </span>
+                        )}
+
+                        {alert.status !== 'pendiente' && alert.pnl !== undefined && (
+                          <span className={`font-mono font-bold w-16 text-right ${alert.pnl >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>
+                            {alert.pnl >= 0 ? '+' : ''}{formatCurrency(alert.pnl, currency)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            {/* 👆 FIN DE LA SECCIÓN DE TELEGRAM 👆 */}
+
             {/* Quick Summary Pill & Status Filters */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center space-x-1.5 text-xs">
