@@ -25,10 +25,11 @@ import {
   clearUserBetsInCloud, 
   getStoredUserSession,
   saveNotificationConfigToUptash,
-  getPendingBetsFromUptash
-  // clearPendingBetsFromUptash  👈 ELIMINADO PARA QUE LA APP NO BORRE LA NUBE
+  getPendingBetsFromUptash,
+  getTelegramHistoryFromUptash,   // 👈 NUEVO
+  saveTelegramHistoryToUptash     // 👈 NUEVO
 } from './lib/uptash.ts';
-import type { AppUser } from './lib/uptash.ts';
+import type { AppUser, TelegramHistoryRecord } from './lib/uptash.ts'; // 👈 NUEVO TIPO
 import { UptashCloudModal } from './components/UptashCloudModal.tsx';
 import { computeDynamicMetrics, recalculateRecommendationsForBankroll, fetchOverviewHybrid, evaluateAllBoardHybrid, auditManager, autoLearningEngine } from './services/quantRuntime.ts';
 
@@ -55,6 +56,9 @@ export default function App() {
 
   const [activeUser, setActiveUser] = useState<AppUser | null>(() => getStoredUserSession());
   const [showCloudModal, setShowCloudModal] = useState(false);
+
+  // 👇 NUEVO ESTADO PARA EL HISTORIAL DE TELEGRAM
+  const [telegramHistory, setTelegramHistory] = useState<TelegramHistoryRecord[]>([]);
 
   const [initialBankroll, setInitialBankroll] = useState<number>(() => {
     try {
@@ -136,6 +140,50 @@ export default function App() {
       return true;
     });
   }, [auditLogs, games]);
+
+  // 👇 NUEVA LÓGICA DE EVALUACIÓN DEL HISTORIAL DE TELEGRAM
+  useEffect(() => {
+    if (telegramHistory.length === 0 || verifiedAuditLogs.length === 0) return;
+
+    let changed = false;
+    const updatedHistory = telegramHistory.map(hist => {
+      if (hist.status !== 'pendiente') return hist;
+
+      // Búsqueda difusa y por ID
+      const matchedBet = verifiedAuditLogs.find(bet => {
+        if (bet.id === hist.id) return true;
+
+        const histMatchStr = hist.matchName.toLowerCase();
+        const histSelStr = hist.selectionName.toLowerCase();
+        const betMatchStr = (bet.match || '').toLowerCase();
+        const betSelStr = (bet.selection || '').toLowerCase();
+
+        const matchIncludes = (a: string, b: string) => a.includes(b) || b.includes(a);
+
+        return matchIncludes(histMatchStr, betMatchStr) && matchIncludes(histSelStr, betSelStr);
+      });
+
+      if (matchedBet && (matchedBet.resultStatus === 'WIN' || matchedBet.resultStatus === 'LOSS')) {
+        changed = true;
+        const isWin = matchedBet.resultStatus === 'WIN';
+        const defaultStake = 10; // Stake referencial para calcular el P&L de Telegram
+        const pnl = isWin ? Number((defaultStake * (hist.odds - 1)).toFixed(2)) : -defaultStake;
+        
+        return {
+          ...hist,
+          status: isWin ? 'ganado' : 'perdido',
+          pnl
+        };
+      }
+      return hist;
+    });
+
+    if (changed) {
+      setTelegramHistory(updatedHistory as TelegramHistoryRecord[]);
+      saveTelegramHistoryToUptash(updatedHistory as TelegramHistoryRecord[]);
+    }
+  }, [telegramHistory, verifiedAuditLogs]);
+
 
   const dynamicMetrics = useMemo(() => computeDynamicMetrics(verifiedAuditLogs, recommendations, initialBankroll, baseModelState), [verifiedAuditLogs, recommendations, initialBankroll, baseModelState]);
 
@@ -294,6 +342,16 @@ export default function App() {
         console.warn('No se pudieron obtener las apuestas pendientes de Upstash', e);
       }
 
+      // 👇 NUEVO: Descargar el historial de Telegram desde Upstash
+      try {
+        const cloudTelegramHistory = await getTelegramHistoryFromUptash();
+        if (cloudTelegramHistory && cloudTelegramHistory.length > 0) {
+          setTelegramHistory(cloudTelegramHistory);
+        }
+      } catch (e) {
+        console.warn('No se pudo obtener el historial de Telegram', e);
+      }
+
       const data = await fetchOverviewHybrid(bankroll?.currentBankroll || initialBankroll, forceRefresh);
       if (data && data.success) {
         const fetchedGames: GameSummary[] = data.games || [];
@@ -328,7 +386,7 @@ export default function App() {
           ...(data.learningResult?.settledBets || []), 
           ...(Array.isArray(data.auditLogs) ? data.auditLogs : []), 
           ...(Array.isArray(data.logs) ? data.logs : []),
-          ...cloudPendingBets // Agregamos los del bot aquí
+          ...cloudPendingBets
         ];
         
         const incomingById = new Map<string, BetAuditLog>();
@@ -391,12 +449,6 @@ export default function App() {
           if (newItems.length > 0) { changed = true; try { localStorage.removeItem('baloncesto_history_cleared'); } catch (e) {} }
           return changed ? [...newItems, ...updatedPrev] : prev;
         });
-
-        // 🚨 AQUÍ ESTABA EL ERROR. LO HEMOS COMENTADO.
-        // La App ya NO borra las apuestas de Upstash. Dejamos que el Bot las evalúe y las sobrescriba.
-        // if (cloudPendingBets.length > 0) {
-        //   await clearPendingBetsFromUptash();
-        // }
 
         if (data.learningResult?.recalibrated && activeUser && data.modelState) saveUserCalibrationToCloud(activeUser.email, data.modelState);
       }
@@ -700,7 +752,22 @@ export default function App() {
         {activeView === 'HISTORY' && (
           <div className="space-y-4 sm:space-y-6">
             <TopStatsSummary totalValueBets={filteredBets.filter((b) => b.isPositiveValue || (b.edge >= 1.5 && b.evPct > 0)).length} projectedRoi={projectedRoi} modelState={modelState} bankroll={bankroll} clvSummary={clvSummary} onOpenAudit={() => {}} theme={theme} currency={currency} />
-            <HistoricalAuditModal logs={verifiedAuditLogs} marketPerformance={marketPerformance} clvSummary={clvSummary} onSettleBet={handleSettleBet} onResetHistory={handleResetAuditHistory} onEvaluateFinishedGames={handleEvaluateAllBoard} isEvaluating={isEvaluatingBoard} onResetFilters={handleResetFilters} totalUnfilteredCount={auditLogs.length} theme={theme} currency={currency} />
+            
+            {/* 👇 LE PASAMOS EL TELEGRAM HISTORY AL MODAL DE HISTORIAL (Preparado para el Paso 4) 👇 */}
+            <HistoricalAuditModal 
+              logs={verifiedAuditLogs} 
+              telegramHistory={telegramHistory} // <-- Nueva prop inyectada
+              marketPerformance={marketPerformance} 
+              clvSummary={clvSummary} 
+              onSettleBet={handleSettleBet} 
+              onResetHistory={handleResetAuditHistory} 
+              onEvaluateFinishedGames={handleEvaluateAllBoard} 
+              isEvaluating={isEvaluatingBoard} 
+              onResetFilters={handleResetFilters} 
+              totalUnfilteredCount={auditLogs.length} 
+              theme={theme} 
+              currency={currency} 
+            />
           </div>
         )}
       </main>
