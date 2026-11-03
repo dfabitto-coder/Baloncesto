@@ -9,15 +9,16 @@ import {
   ChevronDown,
   ChevronUp,
   PlayCircle,
-  Send
+  Send,
+  ChevronsDown // 👈 NUEVO ICONO PARA EL BOTÓN
 } from 'lucide-react';
 import { BetAuditLog, MarketType } from '../types/index.ts';
 import { Currency, formatCurrency } from '../utils/currency.ts';
-import type { TelegramHistoryRecord } from '../lib/uptash.ts'; // 👈 NUEVA IMPORTACIÓN
+import type { TelegramHistoryRecord } from '../lib/uptash.ts';
 
 interface HistoricalAuditModalProps {
   logs: BetAuditLog[];
-  telegramHistory?: TelegramHistoryRecord[]; // 👈 NUEVA PROP
+  telegramHistory?: TelegramHistoryRecord[];
   marketPerformance: Record<MarketType, { bets: number; wins: number; winRate: number; profit: number; roi: number }>;
   clvSummary: { avgClvPct: number; positiveClvCount: number; totalTracked: number };
   onClose?: () => void;
@@ -46,7 +47,7 @@ interface GroupedMatchAudit {
 
 export const HistoricalAuditModal: React.FC<HistoricalAuditModalProps> = ({
   logs,
-  telegramHistory = [], // 👈 Valor por defecto
+  telegramHistory = [], 
   marketPerformance,
   clvSummary,
   onSettleBet,
@@ -64,6 +65,9 @@ export const HistoricalAuditModal: React.FC<HistoricalAuditModalProps> = ({
   const [showConfirmReset, setShowConfirmReset] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
+  // 👇 NUEVO: Estado para controlar cuántos partidos mostramos
+  const [visibleCount, setVisibleCount] = useState(10); 
+
   const filteredLogs = useMemo(() => {
     return logs.filter((log) => {
       if (filterStatus === 'ALL') return true;
@@ -71,7 +75,6 @@ export const HistoricalAuditModal: React.FC<HistoricalAuditModalProps> = ({
     });
   }, [logs, filterStatus]);
 
-  // 👇 NUEVO: Obtener las últimas 20 alertas de Telegram ordenadas por fecha
   const recentTelegramAlerts = useMemo(() => {
     if (!telegramHistory || telegramHistory.length === 0) return [];
     return [...telegramHistory]
@@ -79,14 +82,12 @@ export const HistoricalAuditModal: React.FC<HistoricalAuditModalProps> = ({
       .slice(0, 20);
   }, [telegramHistory]);
 
-  // Agrupar mercados por partido finalizado en una sola tarjeta con desplegable
   const groupedMatches: GroupedMatchAudit[] = useMemo(() => {
     const map = new Map<string, GroupedMatchAudit>();
     for (const log of filteredLogs) {
       const key = `${log.gameId || log.match}-${log.gameDate}`;
       let group = map.get(key);
       if (!group) {
-        // Extract base score e.g. "NYK 116 - MIL 112"
         const rawScore = log.actualScore ? log.actualScore.split('(')[0].trim() : 'Finalizado';
         group = {
           groupKey: key,
@@ -111,6 +112,11 @@ export const HistoricalAuditModal: React.FC<HistoricalAuditModalProps> = ({
     return Array.from(map.values());
   }, [filteredLogs]);
 
+  // 👇 NUEVO: Función para cargar más partidos
+  const handleLoadMore = () => {
+    setVisibleCount(prev => prev + 10);
+  };
+
   const toggleGroup = (key: string) => {
     setExpandedGroups((prev) => ({
       ...prev,
@@ -120,7 +126,7 @@ export const HistoricalAuditModal: React.FC<HistoricalAuditModalProps> = ({
 
   const isGroupExpanded = (key: string, index: number) => {
     if (expandedGroups[key] !== undefined) return expandedGroups[key];
-    return index === 0; // Expand first match card by default
+    return index === 0; 
   };
 
   const totalWins = logs.filter((l) => l.resultStatus === 'WIN').length;
@@ -169,7 +175,6 @@ export const HistoricalAuditModal: React.FC<HistoricalAuditModalProps> = ({
         </div>
 
         <div className="flex items-center space-x-2">
-
           {onResetHistory && (
             <button
               onClick={() => setShowConfirmReset(true)}
@@ -255,7 +260,7 @@ export const HistoricalAuditModal: React.FC<HistoricalAuditModalProps> = ({
         {activeTab === 'LOGS' && (
           <div className="space-y-4">
             
-            {/* 👇 NUEVO: SECCIÓN RENDIMIENTO DE ALERTAS DE TELEGRAM 👇 */}
+            {/* SECCIÓN RENDIMIENTO DE ALERTAS DE TELEGRAM */}
             {recentTelegramAlerts.length > 0 && (
               <div className={`rounded-xl border-2 p-4 mb-2 shadow-sm ${
                 isDark ? 'border-purple-500/40 bg-purple-500/5' : 'border-purple-400 bg-purple-50'
@@ -316,7 +321,6 @@ export const HistoricalAuditModal: React.FC<HistoricalAuditModalProps> = ({
                 </div>
               </div>
             )}
-            {/* 👆 FIN DE LA SECCIÓN DE TELEGRAM 👆 */}
 
             {/* Quick Summary Pill & Status Filters */}
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -325,7 +329,10 @@ export const HistoricalAuditModal: React.FC<HistoricalAuditModalProps> = ({
                 {(['ALL', 'WIN', 'LOSS'] as const).map((st) => (
                   <button
                     key={st}
-                    onClick={() => setFilterStatus(st)}
+                    onClick={() => {
+                      setFilterStatus(st);
+                      setVisibleCount(10); // 👈 NUEVO: Reiniciar el contador al cambiar de filtro
+                    }}
                     className={`rounded px-2.5 py-1 font-semibold text-xs transition cursor-pointer ${
                       filterStatus === st
                         ? 'bg-blue-600 text-white'
@@ -379,7 +386,8 @@ export const HistoricalAuditModal: React.FC<HistoricalAuditModalProps> = ({
               </div>
             ) : (
               <div className="space-y-3">
-                {groupedMatches.map((group, idx) => {
+                {/* 👇 NUEVO: Aplicamos el .slice() para mostrar solo los primeros 'visibleCount' partidos */}
+                {groupedMatches.slice(0, visibleCount).map((group, idx) => {
                   const expanded = isGroupExpanded(group.groupKey, idx);
                   const totalMarkets = group.items.length;
                   const winRateGroup =
@@ -557,6 +565,23 @@ export const HistoricalAuditModal: React.FC<HistoricalAuditModalProps> = ({
                     </div>
                   );
                 })}
+
+                {/* 👇 NUEVO: Botón de "Cargar Más" */}
+                {visibleCount < groupedMatches.length && (
+                  <div className="pt-4 pb-2 flex justify-center">
+                    <button
+                      onClick={handleLoadMore}
+                      className={`flex items-center space-x-2 rounded-xl px-6 py-2.5 text-sm font-bold transition-all shadow-md ${
+                        isDark 
+                          ? 'bg-zinc-800 text-zinc-200 hover:bg-zinc-700 border border-zinc-700' 
+                          : 'bg-white text-slate-700 hover:bg-slate-50 border border-slate-300'
+                      }`}
+                    >
+                      <ChevronsDown className="h-4 w-4" />
+                      <span>Cargar más partidos ({groupedMatches.length - visibleCount} restantes)</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
