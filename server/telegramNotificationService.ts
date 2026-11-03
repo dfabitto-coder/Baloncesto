@@ -4,7 +4,8 @@ import { auditManager } from './auditAndBankroll.ts';
 import { BetRecommendation, FilterSettings, BetAuditLog } from '../src/types/index.ts';
 import { formatStake } from '../src/utils/currency.ts';
 import { getColombiaGameTimeInfo } from '../src/utils/colombiaTime.ts';
-import { savePendingBetsToUptash, getSettledBetsFromUptash } from './uptashService.ts'; // 👈 IMPORTAMOS LA MEMORIA
+// 👇 Agregamos getRedisClient para poder guardar en telegram_history
+import { savePendingBetsToUptash, getSettledBetsFromUptash, getRedisClient } from './uptashService.ts';
 
 export interface TelegramAlertConfig {
   enabled: boolean;
@@ -132,7 +133,7 @@ export function formatPickForTelegram(
   rank?: number,
   quantScore?: number,
   useOddsApi: boolean = false,
-  marketWeight: number = 1.0 // 👈 Agregamos el peso al mensaje
+  marketWeight: number = 1.0 
 ): string {
   const timeInfo = getColombiaGameTimeInfo(
     bet.gameDate,
@@ -546,9 +547,37 @@ export async function runAutomatedTelegramCheck(options?: {
       const text = formatPickForTelegram(item.bet, cfg.timezone, item.rank, item.quantScore, hasOddsApi, item.marketWeight);
       
       const result = await sendTelegramMessage(cfg.telegramBotToken, cfg.telegramChatId, text);
+      
       if (result.ok) {
         sentCount++;
         picksSent.push(`Top #${item.rank} (${item.bet.marketLabel}): ${item.bet.selection} (+${item.bet.edge}% Edge, Peso: x${item.marketWeight})`);
+
+        // 👇 PASO 2: GUARDAR HISTORIAL DE TELEGRAM EN UPSTASH
+        try {
+          const redis = getRedisClient();
+          if (redis) {
+            const newRecord = {
+              id: `${item.bet.gameId}-${item.bet.marketType}-${item.bet.selection.replace(/[^a-zA-Z0-9]/g, '')}`,
+              matchName: `${item.bet.awayTeam?.name || 'Away'} @ ${item.bet.homeTeam?.name || 'Home'}`,
+              selectionName: item.bet.selection,
+              odds: item.bet.bookOdds,
+              sentAt: new Date().toISOString(),
+              status: 'pendiente'
+            };
+            
+            // Leemos el historial actual para no sobreescribir los anteriores
+            const existingHistory = (await redis.get<any[]>('telegram_history')) || [];
+            
+            // Evitamos duplicados
+            if (!existingHistory.some((h: any) => h.id === newRecord.id)) {
+              existingHistory.push(newRecord);
+              await redis.set('telegram_history', existingHistory);
+            }
+          }
+        } catch (historyErr) {
+          console.error('❌ Error guardando historial de Telegram:', historyErr);
+        }
+        // 👆 FIN DEL GUARDADO DE HISTORIAL
       }
       await new Promise((res) => setTimeout(res, 350));
     }
