@@ -4,7 +4,7 @@ import { auditManager } from './auditAndBankroll.ts';
 import { BetRecommendation, FilterSettings, BetAuditLog } from '../src/types/index.ts';
 import { formatStake } from '../src/utils/currency.ts';
 import { getColombiaGameTimeInfo } from '../src/utils/colombiaTime.ts';
-import { savePendingBetsToUptash } from './uptashService.ts';
+import { savePendingBetsToUptash, getSettledBetsFromUptash } from './uptashService.ts'; // 👈 IMPORTAMOS LA MEMORIA
 
 export interface TelegramAlertConfig {
   enabled: boolean;
@@ -131,7 +131,8 @@ export function formatPickForTelegram(
   timezone = 'America/Bogota',
   rank?: number,
   quantScore?: number,
-  useOddsApi: boolean = false
+  useOddsApi: boolean = false,
+  marketWeight: number = 1.0 // 👈 Agregamos el peso al mensaje
 ): string {
   const timeInfo = getColombiaGameTimeInfo(
     bet.gameDate,
@@ -157,7 +158,7 @@ export function formatPickForTelegram(
   const restAdv = bet.factors?.fatigueAdvantagePts || 0;
   const restNote = restAdv !== 0 ? `• Ventaja descanso/fatiga: ${restAdv > 0 ? `+${restAdv}` : restAdv} pts\n` : '';
   const rankTitle = rank ? `🟢 <b>TOP #${rank} DEL DÍA — APUESTA RECOMENDADA NBA (+EV)</b>` : `🟢 <b>APUESTA RECOMENDADA NBA (+EV)</b>`;
-  const scoreLine = quantScore !== undefined ? `• Score Cuantitativo Top 5: <b>${quantScore}</b>\n` : '';
+  const scoreLine = quantScore !== undefined ? `• Score Cuantitativo: <b>${quantScore}</b> (Peso Mercado: x${marketWeight})\n` : '';
   
   const sourceLabel = useOddsApi ? 'The Odds API (Multicasa)' : 'ESPN (Consenso)';
 
@@ -182,34 +183,71 @@ ${restNote}• Confianza matemática: ${bet.confidenceScore || 75}/100
 ${sharpNote}`;
 }
 
+// 👇 AQUÍ OCURRE LA MAGIA DEL META-APRENDIZAJE
 export function selectTopPicksFromPool(
   recommendations: BetRecommendation[],
+  historicalBets: any[], // Recibimos la memoria de Upstash
   limit = 2
-): Array<{ rank: number; bet: BetRecommendation; quantScore: number }> {
+): Array<{ rank: number; bet: BetRecommendation; quantScore: number; marketWeight: number }> {
   if (!recommendations || recommendations.length === 0) return [];
 
+  // 1. Calcular estadísticas históricas por mercado
+  const marketStats: Record<string, { wins: number; losses: number; pnl: number; wagered: number }> = {};
+  
+  for (const bet of historicalBets) {
+    const mType = bet.marketType;
+    if (!marketStats[mType]) marketStats[mType] = { wins: 0, losses: 0, pnl: 0, wagered: 0 };
+    
+    const stake = Number(bet.actualStake || bet.suggestedStake) || 10;
+    marketStats[mType].wagered += stake;
+
+    if (bet.resultStatus === 'WIN') {
+      marketStats[mType].wins++;
+      marketStats[mType].pnl += stake * (bet.bookOdds - 1);
+    } else if (bet.resultStatus === 'LOSS') {
+      marketStats[mType].losses++;
+      marketStats[mType].pnl -= stake;
+    }
+  }
+
+  // 2. Función para asignar el peso según el rendimiento
+  const getMarketWeight = (marketType: string): number => {
+    const stats = marketStats[marketType];
+    if (!stats || (stats.wins + stats.losses) < 5) return 1.0; // Si hay menos de 5 partidos, es neutral (no hay suficiente muestra)
+
+    const total = stats.wins + stats.losses;
+    const winRate = stats.wins / total;
+    const roi = stats.wagered > 0 ? stats.pnl / stats.wagered : 0;
+
+    if (roi > 0.10 && winRate > 0.55) return 1.5; // 🔥 Mercado Caliente
+    if (roi < -0.05 || winRate < 0.45) return 0.5; // 🧊 Mercado Frío
+    return 1.0; // ⚖️ Mercado Neutral
+  };
+
+  // 3. Calcular el nuevo QuantScore aplicando el peso
   const scored = recommendations.map((bet) => {
+    const marketWeight = getMarketWeight(bet.marketType);
     const sharpBonus = bet.sharpSignal?.isSharpAction ? 4.0 : bet.sharpSignal?.isTrapLine ? -6.0 : 0;
     const confNorm = (bet.confidenceScore || 75) * 0.25;
+    
+    const baseScore = 
+      bet.modelProb * 0.55 +
+      bet.edge * 2.2 +
+      bet.evPct * 0.4 +
+      confNorm +
+      sharpBonus;
+
+    // Multiplicamos el score base por el peso del mercado
     const quantScore = Number(
-      Math.min(
-        99.5,
-        Math.max(
-          25.0,
-          bet.modelProb * 0.55 +
-            bet.edge * 2.2 +
-            bet.evPct * 0.4 +
-            confNorm +
-            sharpBonus
-        )
-      ).toFixed(1)
+      Math.min(99.5, Math.max(25.0, baseScore * marketWeight)).toFixed(1)
     );
-    return { bet, quantScore };
+    
+    return { bet, quantScore, marketWeight };
   });
 
   scored.sort((a, b) => b.quantScore - a.quantScore);
   
-  const selectedFive: Array<{ bet: BetRecommendation; quantScore: number }> = [];
+  const selectedFive: Array<{ bet: BetRecommendation; quantScore: number; marketWeight: number }> = [];
   const usedKeys = new Set<string>();
 
   for (const item of scored) {
@@ -233,7 +271,8 @@ export function selectTopPicksFromPool(
   return selectedFive.slice(0, limit).map((item, idx) => ({
     rank: idx + 1,
     bet: item.bet,
-    quantScore: item.quantScore
+    quantScore: item.quantScore,
+    marketWeight: item.marketWeight
   }));
 }
 
@@ -366,6 +405,10 @@ export async function runAutomatedTelegramCheck(options?: {
 
     if (effectiveSlotKey) dispatchedSlots.add(effectiveSlotKey);
 
+    // 👇 LEEMOS LA MEMORIA DE UPSTASH ANTES DE BUSCAR PARTIDOS
+    const historicalBets = await getSettledBetsFromUptash(100); 
+    console.log(`🧠 Memoria cargada: ${historicalBets.length} apuestas pasadas analizadas.`);
+
     const { data: scoreboard } = await espnClient.getScoreboard(undefined, false);
     const injuriesMap = await espnClient.getInjuries();
 
@@ -458,7 +501,7 @@ export async function runAutomatedTelegramCheck(options?: {
 
     const filteredPool = candidatePool.filter(filterFn);
 
-    // Guardado masivo de TODOS los mercados en Upstash para fase de aprendizaje
+    // Guardado masivo de TODOS los mercados en Upstash
     if (candidatePool.length > 0) {
       const betsToSave: BetAuditLog[] = candidatePool.map(bet => ({
         id: `${bet.gameId}-${bet.marketType}-${bet.selection.replace(/[^a-zA-Z0-9]/g, '')}`,
@@ -485,8 +528,8 @@ export async function runAutomatedTelegramCheck(options?: {
       await savePendingBetsToUptash(betsToSave);
     }
 
-    // Selección del Top 2 (El número 2 indica cuántos enviar)
-    const topPicksToSend = selectTopPicksFromPool(filteredPool, 2);
+    // 👇 LE PASAMOS LA MEMORIA AL SELECTOR Y LE PEDIMOS LOS 2 MEJORES
+    const topPicksToSend = selectTopPicksFromPool(filteredPool, historicalBets, 2);
 
     if (topPicksToSend.length === 0) {
       await sendTelegramMessage(cfg.telegramBotToken, cfg.telegramChatId, `ℹ️ <b>NBA Quant Analytics (${matchedSlot || currentLocalTime})</b>\n\nNo se detectaron propuestas para los partidos de HOY que superen tus filtros actuales.`);
@@ -499,12 +542,13 @@ export async function runAutomatedTelegramCheck(options?: {
     const hasOddsApi = Boolean(process.env.ODDS_API_KEY && process.env.ODDS_API_KEY.trim().length > 5);
 
     for (const item of topPicksToSend) {
-      const text = formatPickForTelegram(item.bet, cfg.timezone, item.rank, item.quantScore, hasOddsApi);
+      // Le pasamos el marketWeight a la función de formato para que lo muestre en Telegram
+      const text = formatPickForTelegram(item.bet, cfg.timezone, item.rank, item.quantScore, hasOddsApi, item.marketWeight);
       
       const result = await sendTelegramMessage(cfg.telegramBotToken, cfg.telegramChatId, text);
       if (result.ok) {
         sentCount++;
-        picksSent.push(`Top #${item.rank} (${item.bet.marketLabel}): ${item.bet.selection} (+${item.bet.edge}% Edge)`);
+        picksSent.push(`Top #${item.rank} (${item.bet.marketLabel}): ${item.bet.selection} (+${item.bet.edge}% Edge, Peso: x${item.marketWeight})`);
       }
       await new Promise((res) => setTimeout(res, 350));
     }
