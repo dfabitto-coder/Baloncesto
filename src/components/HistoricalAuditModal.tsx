@@ -10,7 +10,8 @@ import {
   ChevronUp,
   PlayCircle,
   Send,
-  ChevronsDown // 👈 NUEVO ICONO PARA EL BOTÓN
+  ChevronsDown,
+  Target // 👈 ICONO PARA EL RESUMEN
 } from 'lucide-react';
 import { BetAuditLog, MarketType } from '../types/index.ts';
 import { Currency, formatCurrency } from '../utils/currency.ts';
@@ -18,7 +19,7 @@ import type { TelegramHistoryRecord } from '../lib/uptash.ts';
 
 interface HistoricalAuditModalProps {
   logs: BetAuditLog[];
-  telegramHistory?: TelegramHistoryRecord[];
+  telegramHistory?: TelegramHistoryRecord[]; 
   marketPerformance: Record<MarketType, { bets: number; wins: number; winRate: number; profit: number; roi: number }>;
   clvSummary: { avgClvPct: number; positiveClvCount: number; totalTracked: number };
   onClose?: () => void;
@@ -65,7 +66,6 @@ export const HistoricalAuditModal: React.FC<HistoricalAuditModalProps> = ({
   const [showConfirmReset, setShowConfirmReset] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
-  // 👇 NUEVO: Estado para controlar cuántos partidos mostramos
   const [visibleCount, setVisibleCount] = useState(10); 
 
   const filteredLogs = useMemo(() => {
@@ -81,6 +81,24 @@ export const HistoricalAuditModal: React.FC<HistoricalAuditModalProps> = ({
       .sort((a, b) => new Date(b.sentAt).getTime() - new Date(a.sentAt).getTime())
       .slice(0, 20);
   }, [telegramHistory]);
+
+  // 👇 CÁLCULO ESTADÍSTICO PARA TELEGRAM (Solo Aciertos y Fallos)
+  const telegramStats = useMemo(() => {
+    let wins = 0;
+    let losses = 0;
+    let pending = 0;
+
+    recentTelegramAlerts.forEach(alert => {
+      if (alert.status === 'ganado') wins++;
+      else if (alert.status === 'perdido') losses++;
+      else pending++;
+    });
+
+    const settled = wins + losses;
+    const winRate = settled > 0 ? ((wins / settled) * 100).toFixed(1) : '0.0';
+
+    return { wins, losses, pending, winRate };
+  }, [recentTelegramAlerts]);
 
   const groupedMatches: GroupedMatchAudit[] = useMemo(() => {
     const map = new Map<string, GroupedMatchAudit>();
@@ -112,7 +130,6 @@ export const HistoricalAuditModal: React.FC<HistoricalAuditModalProps> = ({
     return Array.from(map.values());
   }, [filteredLogs]);
 
-  // 👇 NUEVO: Función para cargar más partidos
   const handleLoadMore = () => {
     setVisibleCount(prev => prev + 10);
   };
@@ -265,16 +282,25 @@ export const HistoricalAuditModal: React.FC<HistoricalAuditModalProps> = ({
               <div className={`rounded-xl border-2 p-4 mb-2 shadow-sm ${
                 isDark ? 'border-purple-500/40 bg-purple-500/5' : 'border-purple-400 bg-purple-50'
               }`}>
-                <div className="flex items-center space-x-2 mb-3">
-                  <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-purple-500/20 text-purple-500 border border-purple-500/30">
-                    <Send className="h-4 w-4" />
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+                  <div className="flex items-center space-x-2">
+                    <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-purple-500/20 text-purple-500 border border-purple-500/30">
+                      <Send className="h-4 w-4" />
+                    </div>
+                    <h3 className={`text-sm font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                      📱 Rendimiento de Alertas de Telegram
+                    </h3>
                   </div>
-                  <h3 className={`text-sm font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                    📱 Rendimiento de Alertas de Telegram
-                  </h3>
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-500 font-bold border border-purple-500/30">
-                    Últimos {recentTelegramAlerts.length}
-                  </span>
+                  
+                  {/* 👇 PORCENTAJE Y RÉCORD (SIN DINERO) 👇 */}
+                  <div className="flex items-center space-x-2 font-mono text-xs bg-purple-500/10 px-3 py-1.5 rounded-lg border border-purple-500/20">
+                    <Target className="h-3.5 w-3.5 text-purple-500" />
+                    <span className={`font-bold ${Number(telegramStats.winRate) >= 50 ? 'text-emerald-500' : 'text-rose-500'}`}>
+                      {telegramStats.winRate}% Acierto
+                    </span>
+                    <span className="text-purple-500/50">|</span>
+                    <span className="text-zinc-400 text-[11px]">{telegramStats.wins}A - {telegramStats.losses}F</span>
+                  </div>
                 </div>
                 
                 <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1">
@@ -331,7 +357,7 @@ export const HistoricalAuditModal: React.FC<HistoricalAuditModalProps> = ({
                     key={st}
                     onClick={() => {
                       setFilterStatus(st);
-                      setVisibleCount(10); // 👈 NUEVO: Reiniciar el contador al cambiar de filtro
+                      setVisibleCount(10); 
                     }}
                     className={`rounded px-2.5 py-1 font-semibold text-xs transition cursor-pointer ${
                       filterStatus === st
@@ -386,7 +412,6 @@ export const HistoricalAuditModal: React.FC<HistoricalAuditModalProps> = ({
               </div>
             ) : (
               <div className="space-y-3">
-                {/* 👇 NUEVO: Aplicamos el .slice() para mostrar solo los primeros 'visibleCount' partidos */}
                 {groupedMatches.slice(0, visibleCount).map((group, idx) => {
                   const expanded = isGroupExpanded(group.groupKey, idx);
                   const totalMarkets = group.items.length;
@@ -566,7 +591,6 @@ export const HistoricalAuditModal: React.FC<HistoricalAuditModalProps> = ({
                   );
                 })}
 
-                {/* 👇 NUEVO: Botón de "Cargar Más" */}
                 {visibleCount < groupedMatches.length && (
                   <div className="pt-4 pb-2 flex justify-center">
                     <button
