@@ -26,10 +26,11 @@ import {
   getStoredUserSession,
   saveNotificationConfigToUptash,
   getPendingBetsFromUptash,
-  getTelegramHistoryFromUptash,   // 👈 NUEVO
-  saveTelegramHistoryToUptash     // 👈 NUEVO
+  getTelegramHistoryFromUptash,
+  saveTelegramHistoryToUptash,
+  saveUserDataToCloud // 👈 IMPORTACIÓN NECESARIA PARA LA RECALIBRACIÓN
 } from './lib/uptash.ts';
-import type { AppUser, TelegramHistoryRecord } from './lib/uptash.ts'; // 👈 NUEVO TIPO
+import type { AppUser, TelegramHistoryRecord } from './lib/uptash.ts';
 import { UptashCloudModal } from './components/UptashCloudModal.tsx';
 import { computeDynamicMetrics, recalculateRecommendationsForBankroll, fetchOverviewHybrid, evaluateAllBoardHybrid, auditManager, autoLearningEngine } from './services/quantRuntime.ts';
 
@@ -57,7 +58,6 @@ export default function App() {
   const [activeUser, setActiveUser] = useState<AppUser | null>(() => getStoredUserSession());
   const [showCloudModal, setShowCloudModal] = useState(false);
 
-  // 👇 NUEVO ESTADO PARA EL HISTORIAL DE TELEGRAM
   const [telegramHistory, setTelegramHistory] = useState<TelegramHistoryRecord[]>([]);
 
   const [initialBankroll, setInitialBankroll] = useState<number>(() => {
@@ -141,7 +141,6 @@ export default function App() {
     });
   }, [auditLogs, games]);
 
-  // 👇 NUEVA LÓGICA DE EVALUACIÓN DEL HISTORIAL DE TELEGRAM
   useEffect(() => {
     if (telegramHistory.length === 0 || verifiedAuditLogs.length === 0) return;
 
@@ -149,7 +148,6 @@ export default function App() {
     const updatedHistory = telegramHistory.map(hist => {
       if (hist.status !== 'pendiente') return hist;
 
-      // Búsqueda difusa y por ID
       const matchedBet = verifiedAuditLogs.find(bet => {
         if (bet.id === hist.id) return true;
 
@@ -166,7 +164,7 @@ export default function App() {
       if (matchedBet && (matchedBet.resultStatus === 'WIN' || matchedBet.resultStatus === 'LOSS')) {
         changed = true;
         const isWin = matchedBet.resultStatus === 'WIN';
-        const defaultStake = 10; // Stake referencial para calcular el P&L de Telegram
+        const defaultStake = 10;
         const pnl = isWin ? Number((defaultStake * (hist.odds - 1)).toFixed(2)) : -defaultStake;
         
         return {
@@ -342,7 +340,6 @@ export default function App() {
         console.warn('No se pudieron obtener las apuestas pendientes de Upstash', e);
       }
 
-      // 👇 NUEVO: Descargar el historial de Telegram desde Upstash
       try {
         const cloudTelegramHistory = await getTelegramHistoryFromUptash();
         if (cloudTelegramHistory && cloudTelegramHistory.length > 0) {
@@ -571,8 +568,37 @@ export default function App() {
     showToast(`Apuesta liquidada como ${status === 'WIN' ? 'ACIERTO' : 'FALLO'}.`);
   };
 
+  // 👇 FUNCIÓN CORREGIDA CON LA RECALIBRACIÓN PROPORCIONAL
   const handleUpdateBankroll = async (initial: number) => {
     const validInitial = Number(initial) >= 12.5 ? Number(initial) : 12.5;
+    const previousInitial = initialBankroll;
+
+    // 1. RECALIBRACIÓN PROPORCIONAL DEL HISTORIAL
+    if (previousInitial > 0 && validInitial !== previousInitial && auditLogs.length > 0) {
+      const ratio = validInitial / previousInitial;
+      
+      const scaledLogs = auditLogs.map(log => {
+        return {
+          ...log,
+          actualStake: Number(((log.actualStake || 0) * ratio).toFixed(2)),
+          suggestedStake: Number(((log.suggestedStake || 0) * ratio).toFixed(2)),
+          pnl: Number(((log.pnl || 0) * ratio).toFixed(2))
+        };
+      });
+
+      setAuditLogs(scaledLogs);
+
+      try {
+        if (activeUser) {
+          saveUserDataToCloud(activeUser.email, { bets: scaledLogs });
+        }
+      } catch (e) {
+        console.error('Error guardando logs escalados en la nube:', e);
+      }
+      
+      showToast(`Historial recalibrado proporcionalmente a tu nuevo Bankroll.`);
+    }
+
     setInitialBankroll(validInitial);
     try { localStorage.setItem('baloncesto_initial_bankroll', String(validInitial)); } catch (e) {}
 
@@ -753,10 +779,9 @@ export default function App() {
           <div className="space-y-4 sm:space-y-6">
             <TopStatsSummary totalValueBets={filteredBets.filter((b) => b.isPositiveValue || (b.edge >= 1.5 && b.evPct > 0)).length} projectedRoi={projectedRoi} modelState={modelState} bankroll={bankroll} clvSummary={clvSummary} onOpenAudit={() => {}} theme={theme} currency={currency} />
             
-            {/* 👇 LE PASAMOS EL TELEGRAM HISTORY AL MODAL DE HISTORIAL (Preparado para el Paso 4) 👇 */}
             <HistoricalAuditModal 
               logs={verifiedAuditLogs} 
-              telegramHistory={telegramHistory} // <-- Nueva prop inyectada
+              telegramHistory={telegramHistory}
               marketPerformance={marketPerformance} 
               clvSummary={clvSummary} 
               onSettleBet={handleSettleBet} 
