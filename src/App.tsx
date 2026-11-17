@@ -28,7 +28,7 @@ import {
   getPendingBetsFromUptash,
   getTelegramHistoryFromUptash,
   saveTelegramHistoryToUptash,
-  saveUserDataToCloud // 👈 IMPORTACIÓN NECESARIA PARA LA RECALIBRACIÓN
+  saveUserDataToCloud
 } from './lib/uptash.ts';
 import type { AppUser, TelegramHistoryRecord } from './lib/uptash.ts';
 import { UptashCloudModal } from './components/UptashCloudModal.tsx';
@@ -568,19 +568,15 @@ export default function App() {
     showToast(`Apuesta liquidada como ${status === 'WIN' ? 'ACIERTO' : 'FALLO'}.`);
   };
 
-  // 👇 FUNCIÓN CORREGIDA CON LA RECALIBRACIÓN PROPORCIONAL Y BLINDADA
-  // 👇 FUNCIÓN CORREGIDA DEFINITIVA (Recalibración basada en el Bankroll Actual)
+  // 👇 FUNCIÓN CORREGIDA DEFINITIVA (Incluye recalibración de Telegram History)
   const handleUpdateBankroll = async (initial: number) => {
     const validInitial = Number(initial) >= 12.5 ? Number(initial) : 12.5;
     const currentBankroll = bankroll?.currentBankroll || initialBankroll;
 
     // 1. RECALIBRACIÓN PROPORCIONAL INTELIGENTE
-    // Si el bankroll actual es mucho mayor que el nuevo inicial, recalculamos todo el historial.
     if (currentBankroll > validInitial * 1.2 && auditLogs.length > 0) {
-      // Calculamos la proporción. Ej: 50.000 / 1.319.960 = 0.0378
       const ratio = validInitial / currentBankroll;
       
-      // Leemos del localStorage para asegurar tener todos los datos reales
       let currentLogs = auditLogs;
       try {
         const saved = localStorage.getItem('baloncesto_audit_logs');
@@ -592,7 +588,6 @@ export default function App() {
         }
       } catch (e) {}
 
-      // Escalar todos los stakes y PnL proporcionalmente
       const scaledLogs = currentLogs.map(log => {
         return {
           ...log,
@@ -603,18 +598,28 @@ export default function App() {
       });
 
       setAuditLogs(scaledLogs);
-      
-      // Guardamos inmediatamente en local y en la nube
       try { localStorage.setItem('baloncesto_audit_logs', JSON.stringify(scaledLogs)); } catch (e) {}
 
       if (activeUser) {
         await saveUserDataToCloud(activeUser.email, { bets: scaledLogs });
       }
       
-      showToast(`Historial recalibrado proporcionalmente a tu nuevo Bankroll.`);
+      // 👇 NUEVO: Escalar también el historial de Telegram
+      if (telegramHistory.length > 0) {
+        const scaledTelegramHistory = telegramHistory.map(hist => {
+          return {
+            ...hist,
+            pnl: hist.pnl !== undefined ? Number((hist.pnl * ratio).toFixed(2)) : hist.pnl
+          };
+        });
+        setTelegramHistory(scaledTelegramHistory);
+        await saveTelegramHistoryToUptash(scaledTelegramHistory);
+      }
+      // 👆 FIN DEL ESCALADO DE TELEGRAM
+
+      showToast(`Historial y Telegram recalibrados proporcionalmente a tu nuevo Bankroll.`);
     }
 
-    // 2. ACTUALIZAR EL NUEVO BANKROLL
     setInitialBankroll(validInitial);
     try { localStorage.setItem('baloncesto_initial_bankroll', String(validInitial)); } catch (e) {}
 
@@ -630,6 +635,7 @@ export default function App() {
     }
     showToast(`Bankroll actualizado a ${formatCurrency(validInitial, currency)}.`);
   };
+
   const handleResetBankroll = async () => {
     const targetResetAmount = currency === 'COP' ? 50000 : 1000;
     setInitialBankroll(targetResetAmount);
