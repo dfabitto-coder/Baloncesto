@@ -568,35 +568,49 @@ export default function App() {
     showToast(`Apuesta liquidada como ${status === 'WIN' ? 'ACIERTO' : 'FALLO'}.`);
   };
 
-  // 👇 FUNCIÓN CORREGIDA CON LA RECALIBRACIÓN PROPORCIONAL
+  // 👇 FUNCIÓN CORREGIDA CON LA RECALIBRACIÓN PROPORCIONAL Y BLINDADA
   const handleUpdateBankroll = async (initial: number) => {
     const validInitial = Number(initial) >= 12.5 ? Number(initial) : 12.5;
     const previousInitial = initialBankroll;
 
     // 1. RECALIBRACIÓN PROPORCIONAL DEL HISTORIAL
-    if (previousInitial > 0 && validInitial !== previousInitial && auditLogs.length > 0) {
+    if (previousInitial > 0 && validInitial !== previousInitial) {
       const ratio = validInitial / previousInitial;
       
-      const scaledLogs = auditLogs.map(log => {
-        return {
-          ...log,
-          actualStake: Number(((log.actualStake || 0) * ratio).toFixed(2)),
-          suggestedStake: Number(((log.suggestedStake || 0) * ratio).toFixed(2)),
-          pnl: Number(((log.pnl || 0) * ratio).toFixed(2))
-        };
-      });
-
-      setAuditLogs(scaledLogs);
-
+      // Leemos directamente del localStorage para asegurarnos de tener TODOS los logs
+      let currentLogs = auditLogs;
       try {
-        if (activeUser) {
-          saveUserDataToCloud(activeUser.email, { bets: scaledLogs });
+        const saved = localStorage.getItem('baloncesto_audit_logs');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            currentLogs = parsed;
+          }
         }
-      } catch (e) {
-        console.error('Error guardando logs escalados en la nube:', e);
+      } catch (e) {}
+
+      if (currentLogs.length > 0) {
+        const scaledLogs = currentLogs.map(log => {
+          return {
+            ...log,
+            actualStake: Number(((log.actualStake || 0) * ratio).toFixed(2)),
+            suggestedStake: Number(((log.suggestedStake || 0) * ratio).toFixed(2)),
+            pnl: Number(((log.pnl || 0) * ratio).toFixed(2))
+          };
+        });
+
+        setAuditLogs(scaledLogs);
+        
+        // Guardamos inmediatamente en localStorage para evitar sobreescritura
+        try { localStorage.setItem('baloncesto_audit_logs', JSON.stringify(scaledLogs)); } catch (e) {}
+
+        // Guardamos en la nube (Upstash)
+        if (activeUser) {
+          await saveUserDataToCloud(activeUser.email, { bets: scaledLogs });
+        }
+        
+        showToast(`Historial recalibrado proporcionalmente a tu nuevo Bankroll.`);
       }
-      
-      showToast(`Historial recalibrado proporcionalmente a tu nuevo Bankroll.`);
     }
 
     setInitialBankroll(validInitial);
@@ -614,7 +628,6 @@ export default function App() {
     }
     showToast(`Bankroll actualizado a ${formatCurrency(validInitial, currency)}.`);
   };
-
   const handleResetBankroll = async () => {
     const targetResetAmount = currency === 'COP' ? 50000 : 1000;
     setInitialBankroll(targetResetAmount);
