@@ -158,7 +158,7 @@ export function formatPickForTelegram(
   const paceProjected = bet.factors?.paceProjected || 99;
   const restAdv = bet.factors?.fatigueAdvantagePts || 0;
   const restNote = restAdv !== 0 ? `• Ventaja descanso/fatiga: ${restAdv > 0 ? `+${restAdv}` : restAdv} pts\n` : '';
-  const rankTitle = rank ? `🟢 <b>TOP #${rank} DEL DÍA — APUESTA RECOMENDADA NBA (+EV)</b>` : `🟢 <b>APUESTA RECOMENDADA NBA (+EV)</b>`;
+  const rankTitle = rank ? `🏀 <b>TOP #${rank}  NBA </b>` : `🟢 <b> NBA </b>`;
   const scoreLine = quantScore !== undefined ? `• Score Cuantitativo: <b>${quantScore}</b> (Peso Mercado: x${marketWeight})\n` : '';
   
   const sourceLabel = useOddsApi ? 'The Odds API (Multicasa)' : 'ESPN (Consenso)';
