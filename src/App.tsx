@@ -667,23 +667,35 @@ export default function App() {
 
   const handleResetAuditHistory = async () => {
     const finishedGameIds = games.filter((g) => g.status === 'final' || (g.status as string) === 'post').map((g) => g.id);
+    
+    // 1. Limpiamos el estado local
     setAuditLogs([]);
+    setTelegramHistory([]);
+
+    // 2. Limpiamos el localStorage del navegador
     try {
       localStorage.setItem('baloncesto_audit_logs', JSON.stringify([]));
       localStorage.setItem('baloncesto_history_cleared', 'true');
       localStorage.setItem('baloncesto_ignored_game_ids', JSON.stringify(finishedGameIds));
     } catch (e) {}
+
+    // 3. Limpiamos la memoria de la app en React
     try {
       auditManager.resetAuditHistory();
       fetch('/api/audit/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ gameIds: finishedGameIds }) }).catch(() => {});
     } catch (e) {}
+
+    // 4. Limpiamos la base de datos de Upstash
     if (activeUser) {
-      clearUserBetsInCloud(activeUser.email);
+      await clearUserBetsInCloud(activeUser.email);
+      await clearPendingBetsFromUptash(); // 👈 Borra la llave nba:pending_bets
+      await clearTelegramHistoryFromUptash(); // 👈 Borra la llave telegram_history
+      
       saveUserSettingsToCloud(activeUser.email, { currency, theme, initialBankroll, updatedAt: new Date().toISOString() });
     }
-    showToast('Historial de apuestas borrado permanentemente.');
+    
+    showToast('Historial borrado permanentemente (Nube y Local).');
   };
-
   const handleEvaluateAllBoard = async () => {
     setIsEvaluatingBoard(true);
     try {
