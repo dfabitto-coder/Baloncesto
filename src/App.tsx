@@ -26,8 +26,10 @@ import {
   getStoredUserSession,
   saveNotificationConfigToUptash,
   getPendingBetsFromUptash,
+  clearPendingBetsFromUptash,
   getTelegramHistoryFromUptash,
   saveTelegramHistoryToUptash,
+  clearTelegramHistoryFromUptash, 
   saveUserDataToCloud
 } from './lib/uptash.ts';
 import type { AppUser, TelegramHistoryRecord } from './lib/uptash.ts';
