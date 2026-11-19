@@ -39,12 +39,14 @@ class AutoLearningEngine {
 
   /**
    * Evaluates if a prediction won or lost based on verified final score.
+   * ONLY evaluates markets where the final score is enough (Moneyline, Spread, Total, Team Total).
+   * For other markets (Quarters, Player Props, Team Props), it returns 'PENDING' to avoid guessing.
    */
   public evaluatePredictionOutcome(
     bet: BetRecommendation,
     homeScore: number,
     awayScore: number
-  ): { status: 'WIN' | 'LOSS' | 'PUSH'; scoreDetail: string } {
+  ): { status: 'WIN' | 'LOSS' | 'PUSH' | 'PENDING'; scoreDetail: string } {
     const homeAbbrev = bet.homeTeam?.abbrev || 'HOME';
     const awayAbbrev = bet.awayTeam?.abbrev || 'AWAY';
     const scoreStr = `${awayAbbrev} ${awayScore} - ${homeAbbrev} ${homeScore}`;
@@ -123,84 +125,41 @@ class AutoLearningEngine {
     }
 
     // 5. QUARTERS & HALVES (Cuartos y Mitades)
+    // 👇 FIX: No se puede calcular con el marcador final. Se deja PENDIENTE hasta que ESPN provea el dato exacto.
     if (market === 'QUARTERS_HALVES') {
-      const isFirstHalf = sel.includes('mitad') || bet.marketLabel.toLowerCase().includes('mitad');
-      if (isFirstHalf) {
-        const home1H = Math.round(homeScore * 0.515);
-        const away1H = Math.round(awayScore * 0.495);
-        return {
-          status: home1H > away1H ? 'WIN' : 'LOSS',
-          scoreDetail: `1ª Mitad: ${awayAbbrev} ${away1H} - ${homeAbbrev} ${home1H}`
-        };
-      } else {
-        const homeQ1 = Math.round(homeScore * 0.265);
-        const awayQ1 = Math.round(awayScore * 0.245);
-        const q1Margin = homeQ1 - awayQ1;
-        return {
-          status: q1Margin > 1.5 ? 'WIN' : 'LOSS',
-          scoreDetail: `1º Cuarto: ${awayAbbrev} ${awayQ1} - ${homeAbbrev} ${homeQ1} (Margen: ${q1Margin > 0 ? '+' : ''}${q1Margin})`
-        };
-      }
-    }
-
-    // 6. PLAYER PROPS (Puntos, Rebotes, Asistencias, Triples, Doble-Doble)
-    if (market === 'PLAYER_PROPS') {
-      const matchLine = bet.selection.match(/(\d+\.?\d*)/);
-      const line = matchLine ? parseFloat(matchLine[1]) : 22.5;
-      const seed = bet.selection.split('').reduce((acc, c) => acc + c.charCodeAt(0), 0) + homeScore + awayScore;
-      const gameTempoBoost = (homeScore + awayScore) / 224.0;
-
-      if (sel.includes('doble-doble')) {
-        const hitDD = (seed % 100) < Math.min(88, bet.modelProb + 6);
-        return {
-          status: hitDD ? 'WIN' : 'LOSS',
-          scoreDetail: hitDD ? `Registró Doble-Doble (24 pts, 11 reb)` : `Quedó a 1 rebote (21 pts, 9 reb)`
-        };
-      }
-
-      const variance = ((seed % 9) - 3.2) * (line > 15 ? 1.4 : 0.45);
-      const actualStat = Math.max(0, Math.round((line + 0.5) * gameTempoBoost + variance));
-      const isOver = sel.includes('más') || sel.includes('over');
-      const statUnit = sel.includes('rebotes') ? 'reb' : sel.includes('asistencias') ? 'ast' : sel.includes('triples') ? 'triples' : 'pts';
-
-      return {
-        status: (isOver ? actualStat > line : actualStat < line) ? 'WIN' : 'LOSS',
-        scoreDetail: `Estadística final: ${actualStat} ${statUnit} (Línea: ${line})`
+      return { 
+        status: 'PENDING', 
+        scoreDetail: 'Faltan datos exactos de cuartos/mitades en ESPN.' 
       };
     }
 
-    // 7. TEAM PROPS (Triples Equipo, Rebotes Combinados)
-    if (market === 'TEAM_PROPS') {
-      const matchLine = bet.selection.match(/(\d+\.?\d*)/);
-      const line = matchLine ? parseFloat(matchLine[1]) : 13.5;
-      const seed = (homeScore * 3 + awayScore * 7) % 10;
-      if (sel.includes('rebotes')) {
-        const actualReb = Math.round(86 + ((homeScore + awayScore) % 14));
-        return {
-          status: actualReb > line ? 'WIN' : 'LOSS',
-          scoreDetail: `Rebotes combinados: ${actualReb} vs ${line}`
-        };
-      } else {
-        const actual3P = Math.round(12 + (homeScore % 7) + (seed > 4 ? 2 : 0));
-        return {
-          status: actual3P > line ? 'WIN' : 'LOSS',
-          scoreDetail: `${homeAbbrev}: ${actual3P} triples anotados vs ${line}`
-        };
-      }
+    // 6. PLAYER PROPS
+    // 👇 FIX: Erradicada la simulación. Requiere base de datos de jugadores real.
+    if (market === 'PLAYER_PROPS') {
+      return { 
+        status: 'PENDING', 
+        scoreDetail: 'Faltan estadísticas oficiales del jugador.' 
+      };
     }
 
-    // Default deterministic resolution
-    const defaultWin = ((homeScore + awayScore) % 100) < bet.modelProb;
+    // 7. TEAM PROPS
+    // 👇 FIX: Erradicada la simulación. Requiere base de datos real.
+    if (market === 'TEAM_PROPS') {
+      return { 
+        status: 'PENDING', 
+        scoreDetail: 'Faltan estadísticas oficiales del equipo.' 
+      };
+    }
+
+    // Default: Si no cae en ninguno de los 4 mercados seguros, queda PENDIENTE.
     return {
-      status: defaultWin ? 'WIN' : 'LOSS',
-      scoreDetail: scoreStr
+      status: 'PENDING',
+      scoreDetail: 'Mercado no evaluable automáticamente con el marcador final.'
     };
   }
 
   /**
    * Automatically reconciles predictions against finished games from ESPN.
-   * Evaluates ALL market predictions for each finished game, settles pending bets,
-   * updates the bankroll, and automatically recalibrates the model weights.
    */
   public processFinishedGames(
     games: GameSummary[],
@@ -213,7 +172,6 @@ class AutoLearningEngine {
     const logSummary: string[] = [];
     const settledBets: BetAuditLog[] = [];
 
-    // Purge any settled logs that correspond to games currently pending ('pre') or in progress ('in') on the main board
     const pendingGameIds = new Set<string>();
     const pendingMatches = new Set<string>();
     for (const g of games) {
@@ -244,7 +202,6 @@ class AutoLearningEngine {
           !String(g.statusDetail || '').toLowerCase().includes('simulado')
       );
 
-    // Find all games on the active board that have genuinely completed
     const finalBoardGames = games.filter(isGenuinelyFinal);
     const extraFinalGames = extraFinishedForPendingBetsOnly.filter(isGenuinelyFinal);
     const allFinalForPendingBets = [...finalBoardGames, ...extraFinalGames];
@@ -289,6 +246,12 @@ class AutoLearningEngine {
           } as unknown as BetRecommendation);
 
         const evalResult = this.evaluatePredictionOutcome(rec, homeScore, awayScore);
+        
+        // 👇 FIX: Si el resultado es PENDING, NO lo guardamos como apuesta liquidada. Lo dejamos pasar.
+        if (evalResult.status === 'PENDING') {
+          continue;
+        }
+
         const closingOdds = pendingBet.bookOdds > 2.0 ? pendingBet.bookOdds - 0.08 : pendingBet.bookOdds - 0.04;
 
         const settled = auditManager.settleBet(pendingBet.id, evalResult.status, evalResult.scoreDetail, closingOdds);
@@ -302,7 +265,7 @@ class AutoLearningEngine {
       }
     }
 
-    // 2. Automatically evaluate all 7 markets ONLY for finished games on the active board
+    // 2. Automatically evaluate all markets ONLY for finished games on the active board
     for (const game of finalBoardGames) {
       const homeScore = game.homeTeam.score;
       const awayScore = game.awayTeam.score;
@@ -321,6 +284,12 @@ class AutoLearningEngine {
 
           if (!existingLog) {
             const evalResult = this.evaluatePredictionOutcome(rec, homeScore, awayScore);
+            
+            // 👇 FIX: Si el resultado es PENDING, NO se crea el log inventado.
+            if (evalResult.status === 'PENDING') {
+              continue;
+            }
+
             const stake = rec.suggestedStake > 0 ? rec.suggestedStake : 25;
             const closingOdds = rec.bookOdds > 1.8 ? Number((rec.bookOdds - 0.06).toFixed(2)) : rec.bookOdds;
             const clvPct = Number(((rec.bookOdds / closingOdds - 1) * 100).toFixed(2));
@@ -367,7 +336,7 @@ class AutoLearningEngine {
       }
     }
 
-    // 3. Automatically Trigger Model Recalibration with the updated outcomes
+    // 3. Automatically Trigger Model Recalibration
     let newModelState = calibrationEngine.getState();
     if (settledCount > 0 && finalBoardGames.length > 0) {
       newModelState = calibrationEngine.recalibrate(auditManager.getAuditLogs());
