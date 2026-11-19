@@ -619,3 +619,14 @@ export async function saveTelegramHistoryToUptash(history: TelegramHistoryRecord
     return false;
   }
 }
+// Agrega esto al final de src/lib/uptash.ts
+export async function clearTelegramHistoryFromUptash(): Promise<boolean> {
+  try {
+    const redis = getClientRedis();
+    await redis.del('telegram_history');
+    return true;
+  } catch (error) {
+    console.error('Error al borrar telegram_history de Upstash:', error);
+    return false;
+  }
+}
