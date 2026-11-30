@@ -383,3 +383,33 @@ export async function getSettledBetsFromUptash(limit: number = 100): Promise<any
     return [];
   }
 }
+
+// -------------------------------------------------------------
+// 👇 NUEVAS FUNCIONES: Sincronización del Historial de Telegram (Backend)
+// -------------------------------------------------------------
+
+export async function getTelegramHistoryFromUptash(): Promise<any[]> {
+  const client = getRedisClient();
+  if (!client) return [];
+
+  try {
+    const data = await client.get<any[]>('telegram_history');
+    return Array.isArray(data) ? data : [];
+  } catch (err) {
+    console.warn('[Uptash] Error getting telegram history:', err);
+    return [];
+  }
+}
+
+export async function saveTelegramHistoryToUptash(history: any[]): Promise<boolean> {
+  const client = getRedisClient();
+  if (!client) return false;
+
+  try {
+    await client.set('telegram_history', history);
+    return true;
+  } catch (err) {
+    console.warn('[Uptash] Error saving telegram history:', err);
+    return false;
+  }
+}
