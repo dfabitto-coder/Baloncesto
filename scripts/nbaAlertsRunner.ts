@@ -12,12 +12,74 @@ import {
 } from '../server/telegramNotificationService.ts';
 import { espnClient } from '../server/espnClient.ts';
 import { autoLearningEngine } from '../server/autoLearningEngine.ts';
-import { getPendingBetsFromUptash, overwritePendingBetsToUptash, getSettledBetsFromUptash } from '../server/uptashService.ts';
+import { 
+  getPendingBetsFromUptash, 
+  overwritePendingBetsToUptash,
+  getSettledBetsFromUptash,
+  getTelegramHistoryFromUptash, // 👈 NUEVO
+  saveTelegramHistoryToUptash    // 👈 NUEVO
+} from '../server/uptashService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// 👇 FUNCIÓN DE AUTO-LIQUIDACIÓN
+// 👇 NUEVA FUNCIÓN: Sincroniza el historial de Telegram en la nube
+async function syncTelegramHistory(evaluatedBets: any[]) {
+  try {
+    const telegramHistory = await getTelegramHistoryFromUptash();
+    if (!telegramHistory || telegramHistory.length === 0) return;
+
+    let changed = false;
+    const updatedHistory = telegramHistory.map(hist => {
+      if (hist.status !== 'pendiente') return hist;
+
+      // Buscamos la apuesta coincidente en el historial general evaluado
+      const matchedBet = evaluatedBets.find(bet => {
+         if (bet.resultStatus !== 'WIN' && bet.resultStatus !== 'LOSS') return false;
+         
+         // 1. Coincidencia exacta por ID
+         if (bet.id === hist.id) return true;
+
+         // 2. Coincidencia difusa por nombres (igual que en la App)
+         const histMatchStr = hist.matchName.toLowerCase();
+         const histSelStr = hist.selectionName.toLowerCase();
+         const betMatchStr = (bet.match || '').toLowerCase();
+         const betSelStr = (bet.selection || '').toLowerCase();
+
+         const matchIncludes = (a: string, b: string) => a.includes(b) || b.includes(a);
+
+         return matchIncludes(histMatchStr, betMatchStr) && matchIncludes(histSelStr, betSelStr);
+      });
+
+      if (matchedBet) {
+        changed = true;
+        const isWin = matchedBet.resultStatus === 'WIN';
+        
+        // Usamos el stake real de la apuesta general
+        const stake = matchedBet.actualStake || matchedBet.suggestedStake || 10;
+        const pnl = isWin ? Number((stake * (hist.odds - 1)).toFixed(2)) : -stake;
+        
+        return {
+          ...hist,
+          status: isWin ? 'ganado' : 'perdido',
+          pnl
+        };
+      }
+      return hist;
+    });
+
+    if (changed) {
+      await saveTelegramHistoryToUptash(updatedHistory);
+      console.log(`💾 Historial de Telegram auto-evaluado y actualizado en Upstash.`);
+    } else {
+      console.log('⏳ No hay mensajes de Telegram pendientes de evaluar (o aún no han terminado).');
+    }
+  } catch (err) {
+    console.error('❌ Error sincronizando historial de Telegram:', err);
+  }
+}
+
+// 👇 FUNCIÓN DE AUTO-LIQUIDACIÓN (Modificada para llamar a syncTelegramHistory)
 async function autoSettlePendingBets() {
   console.log('🔄 Revisando apuestas pendientes en la nube para auto-liquidación...');
   try {
@@ -76,6 +138,12 @@ async function autoSettlePendingBets() {
 
         const evalResult = autoLearningEngine.evaluatePredictionOutcome(mockRec, homeScore, awayScore);
         
+        // Si el resultado es PENDING (ej. Player Props), lo dejamos pasar sin actualizar
+        if (evalResult.status === 'PENDING') {
+          updatedBets.push(bet);
+          continue;
+        }
+
         bet.resultStatus = evalResult.status;
         bet.actualScore = evalResult.scoreDetail;
         
@@ -97,6 +165,9 @@ async function autoSettlePendingBets() {
     if (settledCount > 0) {
       await overwritePendingBetsToUptash(updatedBets);
       console.log(`💾 ${settledCount} apuestas liquidadas y actualizadas en Upstash.`);
+      
+      // 👇 LLAMAMOS A LA SINCRONIZACIÓN DE TELEGRAM AQUÍ
+      await syncTelegramHistory(updatedBets);
     } else {
       console.log('⏳ Ninguna apuesta pendiente ha finalizado todavía (o no se encontraron en ESPN).');
     }
@@ -207,7 +278,7 @@ async function main() {
     process.exit(0);
   }
 
-  // 1️⃣ PRIMERO: Auto-liquidamos los partidos viejos
+  // 1️⃣ PRIMERO: Auto-liquidamos los partidos viejos Y sincronizamos Telegram
   await autoSettlePendingBets();
 
   // 👇 NUEVO: Log para saber cuánta memoria tiene el bot antes de elegir los picks
