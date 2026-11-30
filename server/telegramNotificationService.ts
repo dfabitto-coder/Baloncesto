@@ -187,7 +187,7 @@ ${sharpNote}`;
 // 👇 AQUÍ OCURRE LA MAGIA DEL META-APRENDIZAJE
 export function selectTopPicksFromPool(
   recommendations: BetRecommendation[],
-  historicalBets: any[], // Recibimos la memoria de Upstash
+  historicalBets: any[],
   limit = 2
 ): Array<{ rank: number; bet: BetRecommendation; quantScore: number; marketWeight: number }> {
   if (!recommendations || recommendations.length === 0) return [];
@@ -214,7 +214,7 @@ export function selectTopPicksFromPool(
   // 2. Función para asignar el peso según el rendimiento
   const getMarketWeight = (marketType: string): number => {
     const stats = marketStats[marketType];
-    if (!stats || (stats.wins + stats.losses) < 5) return 1.0; // Si hay menos de 5 partidos, es neutral (no hay suficiente muestra)
+    if (!stats || (stats.wins + stats.losses) < 5) return 1.0; // Si hay menos de 5 partidos, es neutral
 
     const total = stats.wins + stats.losses;
     const winRate = stats.wins / total;
@@ -469,6 +469,13 @@ export async function runAutomatedTelegramCheck(options?: {
         return false;
       }
 
+      // 👇 FIX: FILTRO EXCLUSIVO PARA TELEGRAM (SOLO MERCADOS 100% EVALUABLES) 👇
+      const safeTelegramMarkets = ['MONEYLINE', 'SPREAD', 'TOTAL', 'TEAM_TOTAL'];
+      if (!safeTelegramMarkets.includes(b.marketType)) {
+        return false;
+      }
+      // 👆 FIN DEL FILTRO EXCLUSIVO 👆
+
       if (activeFilters?.mode === 'HIGH_PROB') {
         if (typeof activeFilters?.minProb === 'number' && b.modelProb < activeFilters.minProb) return false;
       } else {
@@ -502,7 +509,7 @@ export async function runAutomatedTelegramCheck(options?: {
 
     const filteredPool = candidatePool.filter(filterFn);
 
-    // Guardado masivo de TODOS los mercados en Upstash
+    // Guardado masivo de TODOS los mercados en Upstash (Aquí guarda TODOS para el Top Mercados, sin importar el filtro de Telegram)
     if (candidatePool.length > 0) {
       const betsToSave: BetAuditLog[] = candidatePool.map(bet => ({
         id: `${bet.gameId}-${bet.marketType}-${bet.selection.replace(/[^a-zA-Z0-9]/g, '')}`,
