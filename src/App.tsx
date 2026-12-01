@@ -787,6 +787,7 @@ export default function App() {
         auditLogsCount={filteredAuditLogs.length} onOpenBacktest={() => setShowBacktestModal(true)} onOpenSettings={() => { setSettingsTab('general'); setShowSettingsModal(true); }}
         onOpenNotifications={() => { setSettingsTab('notifications'); setShowSettingsModal(true); }} onOpenCloud={() => setShowCloudModal(true)} cloudUser={activeUser}
         theme={theme} onToggleTheme={toggleTheme} currency={currency} onToggleCurrency={toggleCurrency} showLiveOnly={showLiveOnly} onToggleLiveOnly={() => setShowLiveOnly((prev) => !prev)}
+        oddsApiCredits={oddsApiCredits}
       />
 
       <main className="flex-1 mx-auto w-full max-w-7xl px-2.5 py-3 sm:px-6 sm:py-6 space-y-3 sm:space-y-6">
