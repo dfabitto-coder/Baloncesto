@@ -488,6 +488,7 @@ export async function fetchOverviewHybrid(
     source: effectiveSource,
     cached,
     lastUpdated: espnClient.lastSuccessfulFetch,
+    oddsApiMeta: espnClient.getOddsApiStatus(),
     games: gamesList,
     recommendations: allRecommendations,
     modelState: calibrationEngine.getState(),
