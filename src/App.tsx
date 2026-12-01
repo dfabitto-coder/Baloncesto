@@ -354,6 +354,12 @@ export default function App() {
 
       const data = await fetchOverviewHybrid(bankroll?.currentBankroll || initialBankroll, forceRefresh);
       if (data && data.success) {
+        if (data.oddsApiMeta) {
+          setOddsApiCredits({
+            remaining: data.oddsApiMeta.remainingRequests,
+            used: data.oddsApiMeta.usedRequests
+          });
+        }        
         const fetchedGames: GameSummary[] = data.games || [];
         const fetchedRecs: BetRecommendation[] = data.recommendations || [];
         setGames(fetchedGames);
