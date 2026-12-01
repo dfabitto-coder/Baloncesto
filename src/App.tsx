@@ -73,6 +73,7 @@ export default function App() {
   const [oddsApiKey, setOddsApiKey] = useState<string>(() => {
     try { return localStorage.getItem('baloncesto_odds_api_key') || ''; } catch (e) { return ''; }
   });
+  const [oddsApiCredits, setOddsApiCredits] = useState<{ remaining: string | null; used: string | null } | null>(null); 
 
   const isLegacyDemoLog = (id: string) => /^audit-0(0[1-9]|1[0-2])$/.test(String(id || ''));
 
