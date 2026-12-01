@@ -12,7 +12,8 @@ import {
   LayoutDashboard,
   Trophy,
   Flame,
-  Bell
+  Bell,
+  Zap // 👈 NUEVO ICONO PARA LOS CRÉDITOS
 } from 'lucide-react';
 import { AppUser } from '../lib/uptash.ts';
 import { BankrollState } from '../types/index.ts';
@@ -42,6 +43,7 @@ interface HeaderProps {
   onToggleCurrency: () => void;
   showLiveOnly?: boolean;
   onToggleLiveOnly?: () => void;
+  oddsApiCredits?: { remaining: string | null; used: string | null } | null; // 👈 NUEVA PROP
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -65,7 +67,8 @@ export const Header: React.FC<HeaderProps> = ({
   currency,
   onToggleCurrency,
   showLiveOnly = false,
-  onToggleLiveOnly
+  onToggleLiveOnly,
+  oddsApiCredits // 👈 NUEVA PROP
 }) => {
   const isDark = theme === 'dark';
 
@@ -105,8 +108,25 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           </div>
 
-          {/* Right Quick Actions: Live Indicator + Refresh + PWA Install + Currency + Theme */}
+          {/* Right Quick Actions: Live Indicator + API Credits + Refresh + PWA Install + Currency + Theme */}
           <div className="flex items-center space-x-1.5 sm:space-x-2">
+            
+            {/* 👇 NUEVO BADGE DE CRÉDITOS ODDS API 👇 */}
+            {oddsApiCredits && oddsApiCredits.remaining && (
+              <div
+                className={`hidden md:flex items-center space-x-1 rounded-full px-2 py-0.5 text-[10px] sm:text-[11px] font-mono font-medium border ${
+                  Number(oddsApiCredits.remaining) < 50
+                    ? isDark ? 'border-rose-500/40 bg-rose-950/40 text-rose-300' : 'border-rose-500/30 bg-rose-50 text-rose-700'
+                    : isDark ? 'border-amber-500/30 bg-amber-950/40 text-amber-300' : 'border-amber-500/30 bg-amber-50 text-amber-700'
+                }`}
+                title={`Peticiones restantes en The Odds API este mes: ${oddsApiCredits.remaining}. Usadas: ${oddsApiCredits.used}`}
+              >
+                <Zap className={`h-3 w-3 shrink-0 ${Number(oddsApiCredits.remaining) < 50 ? 'text-rose-500' : 'text-amber-500'}`} />
+                <span>Odds: {oddsApiCredits.remaining}</span>
+              </div>
+            )}
+            {/* 👆 FIN DEL BADGE DE CRÉDITOS 👆 */}
+
             <button
               type="button"
               onClick={() => {
@@ -354,4 +374,3 @@ export const Header: React.FC<HeaderProps> = ({
     </header>
   );
 };
-
