@@ -123,7 +123,7 @@ async function syncTelegramHistory(evaluatedBets: any[], allEvents: any[] = []):
         );
         if (gameEvent && isFinal) {
           const homeComp = gameEvent.competitions?.[0]?.competitors?.find((c: any) => c.homeAway === 'home');
-          const awayComp = gameEvent.competitors?.[0]?.competitors?.find((c: any) => c.homeAway === 'away');
+          const awayComp = gameEvent.competitions?.[0]?.competitors?.find((c: any) => c.homeAway === 'away');
           const homeScore = Number(homeComp?.score || 0);
           const awayScore = Number(awayComp?.score || 0);
 
