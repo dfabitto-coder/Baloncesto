@@ -1,7 +1,7 @@
-import { BetRecommendation, InjuryReport, MarketType, CorrelatedParlay, CorrelatedLeg } from '../src/types/index.ts';
+import { BetRecommendation, InjuryReport, MarketType, CorrelatedParlay, CorrelatedLeg, PredictionDataSnapshot } from '../src/types/index.ts';
 import { getTeamStatsWithFallback } from './contingencyData.ts';
 import { calibrationEngine } from './calibrationEngine.ts';
-import type { RealTeamSnapshot } from './espnClient.ts';
+import type { RealPlayerSnapshot, RealTeamSnapshot } from './espnClient.ts';
 
 function parseAmericanOddsValue(val: unknown): number | null {
   if (val === null || val === undefined) return null;
@@ -212,11 +212,34 @@ export function calculateFractionalKelly(
   };
 }
 
+export function buildPredictionDataSnapshot(bet: BetRecommendation): PredictionDataSnapshot {
+  return {
+    statsSource: bet.factors?.statsSource || 'FALLBACK',
+    oddsSource: bet.bookmakers?.bestBook || 'DraftKings',
+    paceProjected: bet.factors?.paceProjected ?? 99,
+    homeOffRating: bet.factors?.homeOffRating ?? 113,
+    homeDefRating: bet.factors?.homeDefRating ?? 113,
+    awayOffRating: bet.factors?.awayOffRating ?? 113,
+    awayDefRating: bet.factors?.awayDefRating ?? 113,
+    homeL5NetRating: bet.factors?.homeL5NetRating,
+    awayL5NetRating: bet.factors?.awayL5NetRating,
+    homeRestDays: bet.factors?.homeRestDays ?? 1,
+    awayRestDays: bet.factors?.awayRestDays ?? 1,
+    homeB2B: Boolean(bet.factors?.homeB2B),
+    awayB2B: Boolean(bet.factors?.awayB2B),
+    injuryShiftPts: bet.factors?.injuryShiftPts ?? 0,
+    injuriesCount: bet.injuries?.length ?? 0
+  };
+}
+
 export function generateAllMarketRecommendations(
   game: any,
   injuries: InjuryReport[],
   bankroll: number = 1000
 ): BetRecommendation[] {
+  if (game?.isFallbackEvent) {
+    return [];
+  }
   const recommendations: BetRecommendation[] = [];
   const safeBankroll = bankroll > 0 ? bankroll : 12.5;
 
@@ -299,12 +322,25 @@ export function generateAllMarketRecommendations(
     }
   }
 
-  // Calculate injury penalties
+  // Calculate injury penalties weighted by real ESPN player PPG when available
   const homeInjuries = mergedInjuries.filter((i) => i.team === homeAbbrev && (i.status === 'Out' || i.status === 'GTD' || i.status === 'Day-To-Day'));
   const awayInjuries = mergedInjuries.filter((i) => i.team === awayAbbrev && (i.status === 'Out' || i.status === 'GTD' || i.status === 'Day-To-Day'));
 
-  const homeInjuryPenalty = homeInjuries.reduce((acc, inj) => acc + (inj.status === 'Out' ? 3.2 : 1.3), 0);
-  const awayInjuryPenalty = awayInjuries.reduce((acc, inj) => acc + (inj.status === 'Out' ? 3.2 : 1.3), 0);
+  const calcTeamInjuryPenalty = (teamInjuries: InjuryReport[], realPlayers?: RealPlayerSnapshot[]) => {
+    const norm = (s: string) => s.toLowerCase().replace(/[^a-z]/g, '');
+    return teamInjuries.reduce((acc, inj) => {
+      const target = norm(inj.player || '');
+      const matched = realPlayers?.find((rp) => {
+        const rpNorm = norm(rp.name);
+        return rpNorm && target && (rpNorm === target || rpNorm.includes(target) || target.includes(rpNorm));
+      });
+      const outBase = matched ? Math.min(5.5, Math.max(1.2, matched.ptsAvg * 0.18)) : 2.8;
+      return acc + (inj.status === 'Out' ? outBase : outBase * 0.42);
+    }, 0);
+  };
+
+  const homeInjuryPenalty = calcTeamInjuryPenalty(homeInjuries, realHome?.realPlayers);
+  const awayInjuryPenalty = calcTeamInjuryPenalty(awayInjuries, realAway?.realPlayers);
 
   // ==============================================================
   // Motor Matemático: Eficiencia Ofensiva/Defensiva, Ritmo, Descanso, B2B, Lesiones
@@ -393,7 +429,7 @@ export function generateAllMarketRecommendations(
 
   // Last 10 games (L10) distributions: use REAL ESPN game logs when available, otherwise deterministic fallback
   const homeL10 =
-    realHome && realHome.l10SampleCount >= 3 && !isLiveGame
+    realHome && realHome.l10SampleCount >= 3
       ? {
           samples: [],
           mean: Number((predictedHomePts * 0.65 + realHome.l10PtsMean * 0.35).toFixed(2)),
@@ -402,7 +438,7 @@ export function generateAllMarketRecommendations(
       : computeLast10Stats(predictedHomePts, 7.8, gameSeed + 11);
 
   const awayL10 =
-    realAway && realAway.l10SampleCount >= 3 && !isLiveGame
+    realAway && realAway.l10SampleCount >= 3
       ? {
           samples: [],
           mean: Number((predictedAwayPts * 0.65 + realAway.l10PtsMean * 0.35).toFixed(2)),
@@ -515,7 +551,8 @@ export function generateAllMarketRecommendations(
     homeFormStreak: homeStreak,
     awayFormStreak: awayStreak,
     fatigueAdvantagePts: netFatigueAdvantage,
-    altitudeFactor: altitudeBoost
+    altitudeFactor: altitudeBoost,
+    statsSource: (realHome?.statsSource || realAway?.statsSource || 'FALLBACK') as 'ESPN_BOXSCORE' | 'ESPN_STANDINGS' | 'FALLBACK'
   };
 
   const sharedTeamInfo = {
@@ -603,6 +640,11 @@ export function generateAllMarketRecommendations(
     },
     hasRealOddsFlag: boolean = false
   ) => {
+    // Nunca apostar ni recomendar mercados sin línea y precio reales de casa de apuestas
+    if (!hasRealOddsFlag) {
+      return;
+    }
+
     const seed = Math.abs(selection.split('').reduce((acc, c) => acc * 31 + c.charCodeAt(0), 13)) % 100;
     const isCoreMarket = marketType === 'MONEYLINE' || marketType === 'SPREAD' || marketType === 'TOTAL';
     const effectiveLiveBooks = liveMarketBooks || (isCoreMarket ? undefined : buildLiveDerivativeBooks(bookOdds, seed));
@@ -646,9 +688,16 @@ export function generateAllMarketRecommendations(
     const edge = rawEdge;
     const evPct = edge; // Regla 1: Unificados al 100% bajo la misma fórmula
 
-    // Multicasa comparison: uses real The Odds API bookmakers if connected, otherwise deterministic spread around consensus
-    const booksOrder = ['Pinnacle', 'FanDuel', 'DraftKings', 'BetMGM'] as const;
-    const bestBookName = effectiveLiveBooks?.bestBook || booksOrder[seed % booksOrder.length];
+    const espnProviderRaw = String(oddsObj?.provider?.name || '').toLowerCase();
+    const espnDefaultBook: 'DraftKings' | 'FanDuel' | 'BetMGM' | 'Bet365' | 'Pinnacle' =
+      espnProviderRaw.includes('fanduel')
+        ? 'FanDuel'
+        : espnProviderRaw.includes('mgm')
+        ? 'BetMGM'
+        : espnProviderRaw.includes('365')
+        ? 'Bet365'
+        : 'DraftKings';
+    const bestBookName = effectiveLiveBooks?.bestBook || espnDefaultBook;
     const bestOdds = safeBookOdds;
 
     const pinOdds = effectiveLiveBooks?.pinnacle || (bestBookName === 'Pinnacle' ? safeBookOdds : Number(Math.max(1.20, safeBookOdds - 0.02 - (seed % 2) * 0.01).toFixed(2)));

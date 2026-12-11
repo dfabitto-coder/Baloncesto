@@ -73,6 +73,7 @@ export interface BetRecommendation {
     awayFormStreak?: string;
     fatigueAdvantagePts?: number;
     altitudeFactor?: number;
+    statsSource?: 'ESPN_BOXSCORE' | 'ESPN_STANDINGS' | 'FALLBACK';
   };
   // IDEA 2: Line Shopping across top sportsbooks
   bookmakers?: {
@@ -191,6 +192,24 @@ export interface FilterPreset {
   createdAt: string;
 }
 
+export interface PredictionDataSnapshot {
+  statsSource: 'ESPN_BOXSCORE' | 'ESPN_STANDINGS' | 'FALLBACK';
+  oddsSource: string;
+  paceProjected: number;
+  homeOffRating: number;
+  homeDefRating: number;
+  awayOffRating: number;
+  awayDefRating: number;
+  homeL5NetRating?: number;
+  awayL5NetRating?: number;
+  homeRestDays: number;
+  awayRestDays: number;
+  homeB2B: boolean;
+  awayB2B: boolean;
+  injuryShiftPts: number;
+  injuriesCount: number;
+}
+
 export interface BetAuditLog {
   id: string;
   gameId: string;
@@ -199,6 +218,8 @@ export interface BetAuditLog {
   marketType: MarketType;
   marketLabel: string;
   selection: string;
+  line?: number | null;
+  bookmaker?: string;
   bookOdds: number;
   modelProb: number;
   impliedProb: number;
@@ -213,6 +234,7 @@ export interface BetAuditLog {
   simulated: boolean;
   hasRealOdds?: boolean;
   passedFilter?: boolean;
+  dataSnapshot?: PredictionDataSnapshot;
   timestamp: string;
 }
 

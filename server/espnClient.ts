@@ -10,6 +10,16 @@ const CACHE_TTL_MS = 15 * 1000; // 15 seconds for real-time live game updates (E
 const ODDS_API_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes cache to strictly protect user's 500/month The Odds API quota
 const REAL_TEAM_STATS_TTL_MS = 30 * 60 * 1000; // 30 minutes cache for ESPN standings & L10 actual game logs
 
+export interface RealPlayerSnapshot {
+  name: string;
+  ptsAvg: number;
+  rebAvg: number;
+  astAvg: number;
+  threesAvg: number;
+  minAvg: number;
+  gamesCount: number;
+}
+
 export interface RealTeamSnapshot {
   abbrev: string;
   record: string;
@@ -28,6 +38,8 @@ export interface RealTeamSnapshot {
   restDays: number;
   isB2B: boolean;
   lastGameDate?: string;
+  statsSource: 'ESPN_BOXSCORE' | 'ESPN_STANDINGS';
+  realPlayers?: RealPlayerSnapshot[];
 }
 
 export interface LiveBookmakerMarketOdds {
@@ -55,7 +67,15 @@ class EspnDataService {
   private scoreboardCache: CacheEntry<any> | null = null;
   private injuriesCache: CacheEntry<any> | null = null;
   private oddsApiCache: CacheEntry<any[]> | null = null;
-  private realTeamStatsCache: { map: Map<string, Omit<RealTeamSnapshot, 'restDays' | 'isB2B'>>; timestamp: number } | null = null;
+  private realTeamStatsCache: {
+    map: Map<string, Omit<RealTeamSnapshot, 'restDays' | 'isB2B'>>;
+    recentByTeam: Map<string, Array<{ eventId: string; ptsFor: number; ptsAgainst: number; date: string }>>;
+    timestamp: number;
+  } | null = null;
+  private boxscoreSummaryCache = new Map<string, {
+    teams: Record<string, { poss: number; oppPoss: number; ptsFor: number; ptsAgainst: number; pace48: number }>;
+    playersByTeam: Record<string, Array<{ name: string; pts: number; reb: number; ast: number; threes: number; min: number }>>;
+  }>();
   private oddsApiKey: string = (typeof process !== 'undefined' && process.env?.THE_ODDS_API_KEY) ? process.env.THE_ODDS_API_KEY : '';
   public oddsApiMeta: {
     configured: boolean;
@@ -503,7 +523,7 @@ class EspnDataService {
       // Sort newest first
       finishedEvents.sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
 
-      const teamRecentGames = new Map<string, Array<{ ptsFor: number; ptsAgainst: number; date: string }>>();
+      const teamRecentGames = new Map<string, Array<{ eventId: string; ptsFor: number; ptsAgainst: number; date: string }>>();
       for (const ev of finishedEvents) {
         const comp = ev.competitions?.[0];
         const homeComp = comp?.competitors?.find((c: any) => c.homeAway === 'home');
@@ -516,12 +536,12 @@ class EspnDataService {
 
         if (!teamRecentGames.has(hAbbrev)) teamRecentGames.set(hAbbrev, []);
         if (teamRecentGames.get(hAbbrev)!.length < 10) {
-          teamRecentGames.get(hAbbrev)!.push({ ptsFor: hScore, ptsAgainst: aScore, date: ev.date });
+          teamRecentGames.get(hAbbrev)!.push({ eventId: String(ev.id), ptsFor: hScore, ptsAgainst: aScore, date: ev.date });
         }
 
         if (!teamRecentGames.has(aAbbrev)) teamRecentGames.set(aAbbrev, []);
         if (teamRecentGames.get(aAbbrev)!.length < 10) {
-          teamRecentGames.get(aAbbrev)!.push({ ptsFor: aScore, ptsAgainst: hScore, date: ev.date });
+          teamRecentGames.get(aAbbrev)!.push({ eventId: String(ev.id), ptsFor: aScore, ptsAgainst: hScore, date: ev.date });
         }
       }
 
@@ -577,18 +597,216 @@ class EspnDataService {
           l10PtsStdDev,
           l10MarginMean,
           l10SampleCount: l10Count,
-          lastGameDate: recent[0]?.date
+          lastGameDate: recent[0]?.date,
+          statsSource: 'ESPN_STANDINGS'
         });
       }
 
       if (statsMap.size > 0) {
-        this.realTeamStatsCache = { map: statsMap, timestamp: now };
+        this.realTeamStatsCache = { map: statsMap, recentByTeam: teamRecentGames, timestamp: now };
       }
     } catch (err) {
       console.warn('[ESPN] Failed loading real team standings/L10 stats, falling back cleanly:', err);
     }
 
     return statsMap;
+  }
+
+  private parseBoxscoreSummary(sumJson: any) {
+    const boxTeams = sumJson?.boxscore?.teams;
+    const headerComp = sumJson?.header?.competitions?.[0];
+    if (!Array.isArray(boxTeams) || boxTeams.length < 2) return null;
+
+    const compLines = headerComp?.competitors?.[0]?.linescores;
+    const periods = Array.isArray(compLines) && compLines.length > 4 ? compLines.length : 4;
+    const totalMinutes = 48 + Math.max(0, periods - 4) * 5;
+
+    const extractTeamTotals = (t: any) => {
+      const abbrev = t?.team?.abbreviation;
+      const statsMap = new Map<string, string>();
+      for (const s of t?.statistics || []) {
+        statsMap.set(s.name, String(s.displayValue || '0'));
+      }
+      const fgParts = (statsMap.get('fieldGoalsMade-fieldGoalsAttempted') || '0-0').split('-');
+      const ftParts = (statsMap.get('freeThrowsMade-freeThrowsAttempted') || '0-0').split('-');
+      const fga = Number(fgParts[1]) || 0;
+      const fta = Number(ftParts[1]) || 0;
+      const oreb = Number(statsMap.get('offensiveRebounds')) || 0;
+      const tov = Number(statsMap.get('totalTurnovers') || statsMap.get('turnovers')) || 0;
+      const poss = fga > 0 ? fga + 0.44 * fta - oreb + tov : 0;
+
+      const compMatch = headerComp?.competitors?.find((c: any) => c.team?.abbreviation === abbrev);
+      const pts = Number(compMatch?.score || 0);
+      return { abbrev, poss, pts };
+    };
+
+    const t0 = extractTeamTotals(boxTeams[0]);
+    const t1 = extractTeamTotals(boxTeams[1]);
+    if (!t0.abbrev || !t1.abbrev || t0.poss <= 0 || t1.poss <= 0 || t0.pts <= 0 || t1.pts <= 0) {
+      return null;
+    }
+
+    const pace48 = ((t0.poss + t1.poss) / 2) * (48 / totalMinutes);
+    const teams: Record<string, { poss: number; oppPoss: number; ptsFor: number; ptsAgainst: number; pace48: number }> = {
+      [t0.abbrev]: { poss: t0.poss, oppPoss: t1.poss, ptsFor: t0.pts, ptsAgainst: t1.pts, pace48 },
+      [t1.abbrev]: { poss: t1.poss, oppPoss: t0.poss, ptsFor: t1.pts, ptsAgainst: t0.pts, pace48 }
+    };
+
+    const playersByTeam: Record<string, Array<{ name: string; pts: number; reb: number; ast: number; threes: number; min: number }>> = {};
+    for (const pGroup of sumJson?.boxscore?.players || []) {
+      const pAbbrev = pGroup?.team?.abbreviation;
+      const statBlock = pGroup?.statistics?.[0];
+      if (!pAbbrev || !statBlock || !Array.isArray(statBlock.labels) || !Array.isArray(statBlock.athletes)) continue;
+
+      const labels: string[] = statBlock.labels;
+      const idxMin = labels.indexOf('MIN');
+      const idxPts = labels.indexOf('PTS');
+      const idxReb = labels.indexOf('REB');
+      const idxAst = labels.indexOf('AST');
+      const idx3Pt = labels.indexOf('3PT');
+      if (idxPts < 0 || idxMin < 0) continue;
+
+      const list: Array<{ name: string; pts: number; reb: number; ast: number; threes: number; min: number }> = [];
+      for (const ath of statBlock.athletes) {
+        if (ath.didNotPlay || !Array.isArray(ath.stats)) continue;
+        const name = ath.athlete?.displayName;
+        const min = Number(String(ath.stats[idxMin] || '0').split(':')[0]) || 0;
+        if (!name || min <= 0) continue;
+        const pts = Number(ath.stats[idxPts]) || 0;
+        const reb = idxReb >= 0 ? Number(ath.stats[idxReb]) || 0 : 0;
+        const ast = idxAst >= 0 ? Number(ath.stats[idxAst]) || 0 : 0;
+        const threesMade = idx3Pt >= 0 ? Number(String(ath.stats[idx3Pt] || '0-0').split('-')[0]) || 0 : 0;
+        list.push({ name, pts, reb, ast, threes: threesMade, min });
+      }
+      playersByTeam[pAbbrev] = list;
+    }
+
+    return { teams, playersByTeam };
+  }
+
+  private async enrichPlayingTeamsWithBoxscores(
+    events: any[],
+    statsMap: Map<string, Omit<RealTeamSnapshot, 'restDays' | 'isB2B'>>
+  ): Promise<void> {
+    const recentByTeam = this.realTeamStatsCache?.recentByTeam;
+    if (!recentByTeam || !Array.isArray(events) || events.length === 0) return;
+
+    const playingAbbrevs = new Set<string>();
+    for (const ev of events) {
+      const comp = ev.competitions?.[0];
+      for (const c of comp?.competitors || []) {
+        if (c?.team?.abbreviation) playingAbbrevs.add(c.team.abbreviation);
+      }
+    }
+
+    const neededEventIds = new Set<string>();
+    for (const abbrev of playingAbbrevs) {
+      for (const g of (recentByTeam.get(abbrev) || []).slice(0, 5)) {
+        if (g.eventId && !this.boxscoreSummaryCache.has(g.eventId)) {
+          neededEventIds.add(g.eventId);
+        }
+      }
+    }
+
+    if (neededEventIds.size > 0) {
+      const ids = Array.from(neededEventIds);
+      const batchSize = 12;
+      for (let i = 0; i < ids.length; i += batchSize) {
+        const chunk = ids.slice(i, i + batchSize);
+        const results = await Promise.allSettled(
+          chunk.map((id) =>
+            fetch(`https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=${id}`, {
+              headers: { Accept: 'application/json' }
+            })
+          )
+        );
+        await Promise.all(
+          results.map(async (res, idx) => {
+            if (res.status !== 'fulfilled' || !res.value.ok) return;
+            try {
+              const json = await res.value.json();
+              const parsed = this.parseBoxscoreSummary(json);
+              if (parsed) {
+                if (this.boxscoreSummaryCache.size > 250) {
+                  const firstKey = this.boxscoreSummaryCache.keys().next().value;
+                  if (firstKey) this.boxscoreSummaryCache.delete(firstKey);
+                }
+                this.boxscoreSummaryCache.set(chunk[idx], parsed);
+              }
+            } catch (e) {}
+          })
+        );
+      }
+    }
+
+    for (const abbrev of playingAbbrevs) {
+      const base = statsMap.get(abbrev);
+      if (!base) continue;
+      const recentGames = (recentByTeam.get(abbrev) || []).slice(0, 5);
+      const boxGames = recentGames
+        .map((g) => this.boxscoreSummaryCache.get(g.eventId))
+        .filter((b): b is NonNullable<typeof b> => Boolean(b && b.teams[abbrev]));
+
+      if (boxGames.length < 2) continue;
+
+      let totalPtsFor = 0;
+      let totalPtsAgainst = 0;
+      let totalPoss = 0;
+      let totalOppPoss = 0;
+      let sumPace48 = 0;
+      const playerAcc = new Map<string, { pts: number; reb: number; ast: number; threes: number; min: number; games: number }>();
+
+      for (const bg of boxGames) {
+        const tm = bg.teams[abbrev];
+        totalPtsFor += tm.ptsFor;
+        totalPtsAgainst += tm.ptsAgainst;
+        totalPoss += tm.poss;
+        totalOppPoss += tm.oppPoss;
+        sumPace48 += tm.pace48;
+
+        for (const p of bg.playersByTeam[abbrev] || []) {
+          const prev = playerAcc.get(p.name) || { pts: 0, reb: 0, ast: 0, threes: 0, min: 0, games: 0 };
+          prev.pts += p.pts;
+          prev.reb += p.reb;
+          prev.ast += p.ast;
+          prev.threes += p.threes;
+          prev.min += p.min;
+          prev.games += 1;
+          playerAcc.set(p.name, prev);
+        }
+      }
+
+      if (totalPoss <= 0 || totalOppPoss <= 0) continue;
+
+      const realPace = Number((sumPace48 / boxGames.length).toFixed(1));
+      const realOffRtg = Number(((totalPtsFor / totalPoss) * 100).toFixed(1));
+      const realDefRtg = Number(((totalPtsAgainst / totalOppPoss) * 100).toFixed(1));
+      const realL5NetRtg = Number((realOffRtg - realDefRtg).toFixed(1));
+
+      const realPlayers: RealPlayerSnapshot[] = Array.from(playerAcc.entries())
+        .filter(([, st]) => st.games >= 2 && st.min / st.games >= 15)
+        .map(([name, st]) => ({
+          name,
+          ptsAvg: Number((st.pts / st.games).toFixed(1)),
+          rebAvg: Number((st.reb / st.games).toFixed(1)),
+          astAvg: Number((st.ast / st.games).toFixed(1)),
+          threesAvg: Number((st.threes / st.games).toFixed(1)),
+          minAvg: Number((st.min / st.games).toFixed(1)),
+          gamesCount: st.games
+        }))
+        .sort((a, b) => b.ptsAvg - a.ptsAvg)
+        .slice(0, 8);
+
+      statsMap.set(abbrev, {
+        ...base,
+        pace: realPace,
+        offRating: realOffRtg,
+        defRating: realDefRtg,
+        l5NetRating: realL5NetRtg,
+        statsSource: 'ESPN_BOXSCORE',
+        realPlayers
+      });
+    }
   }
 
   private attachRealStatsToEvents(events: any[], statsMap: Map<string, Omit<RealTeamSnapshot, 'restDays' | 'isB2B'>>): void {
@@ -837,6 +1055,7 @@ class EspnDataService {
         };
       }
 
+      await this.enrichPlayingTeamsWithBoxscores(events, realStatsMap);
       this.attachRealStatsToEvents(events, realStatsMap);
 
       if (this.oddsApiKey) {
@@ -978,6 +1197,7 @@ class EspnDataService {
 
         return {
           id: m.id,
+          isFallbackEvent: true,
           name: `${awayTeamData.displayName} at ${homeTeamData.displayName}`,
           date: eventDateIso,
           status: {

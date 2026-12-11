@@ -27,6 +27,44 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+function parseEspnAmericanOdds(val: unknown): number | null {
+  if (val === null || val === undefined) return null;
+  const num =
+    typeof val === 'number'
+      ? val
+      : typeof val === 'string'
+      ? parseFloat(val.trim().toUpperCase() === 'EVEN' ? '100' : val.trim())
+      : NaN;
+  if (isNaN(num) || num === 0) return null;
+  return num > 0 ? Number((num / 100 + 1).toFixed(2)) : Number((100 / Math.abs(num) + 1).toFixed(2));
+}
+
+function extractClosingOddsFromEspnEvent(gameEvent: any, marketType: string, selection: string): number | null {
+  const oddsObj = gameEvent?.competitions?.[0]?.odds?.[0];
+  if (!oddsObj) return null;
+  const homeComp = gameEvent.competitions?.[0]?.competitors?.find((c: any) => c.homeAway === 'home');
+  const homeName = (homeComp?.team?.displayName || homeComp?.team?.name || '').toLowerCase();
+  const homeAbbrev = (homeComp?.team?.abbreviation || '').toLowerCase();
+  const sel = (selection || '').toLowerCase();
+  const isHome = Boolean((homeName && sel.includes(homeName)) || (homeAbbrev && sel.includes(homeAbbrev)) || sel.includes('local'));
+
+  if (marketType === 'MONEYLINE') {
+    return (
+      parseEspnAmericanOdds(isHome ? oddsObj?.moneyline?.home?.close?.odds : oddsObj?.moneyline?.away?.close?.odds) ||
+      (isHome ? oddsObj?.homeTeamOdds?.decimalOdds : oddsObj?.awayTeamOdds?.decimalOdds) ||
+      null
+    );
+  }
+  if (marketType === 'SPREAD') {
+    return parseEspnAmericanOdds(isHome ? oddsObj?.pointSpread?.home?.close?.odds : oddsObj?.pointSpread?.away?.close?.odds);
+  }
+  if (marketType === 'TOTAL') {
+    const isOver = sel.includes('más') || sel.includes('over') || sel.includes('>');
+    return parseEspnAmericanOdds(isOver ? oddsObj?.total?.over?.close?.odds : oddsObj?.total?.under?.close?.odds);
+  }
+  return null;
+}
+
 // Sincroniza y liquida el historial exclusivo de Telegram en la nube
 async function syncTelegramHistory(evaluatedBets: any[], allEvents: any[] = []): Promise<number> {
   try {
@@ -55,11 +93,15 @@ async function syncTelegramHistory(evaluatedBets: any[], allEvents: any[] = []):
         const isWin = matchedBet.resultStatus === 'WIN';
         const stake = Number(hist.suggestedStake || matchedBet.actualStake || matchedBet.suggestedStake) || 10;
         const pnl = isWin ? Number((stake * (hist.odds - 1)).toFixed(2)) : -stake;
+        const closingOdds = Number(matchedBet.closingOdds || hist.closingOdds || hist.odds);
+        const clvPct = closingOdds > 1 ? Number(((hist.odds / closingOdds - 1) * 100).toFixed(2)) : 0;
 
         return {
           ...hist,
           status: isWin ? 'ganado' : 'perdido',
           pnl,
+          closingOdds,
+          clvPct,
           actualScore: matchedBet.actualScore || hist.actualScore,
           settledAt: new Date().toISOString()
         };
@@ -106,11 +148,18 @@ async function syncTelegramHistory(evaluatedBets: any[], allEvents: any[] = []):
               const isWin = evalResult.status === 'WIN';
               const stake = Number(hist.suggestedStake) || 10;
               const pnl = isWin ? Number((stake * (hist.odds - 1)).toFixed(2)) : -stake;
+              const closingOdds =
+                extractClosingOddsFromEspnEvent(gameEvent, inferredMarket, hist.selectionName) ||
+                hist.closingOdds ||
+                hist.odds;
+              const clvPct = closingOdds > 1 ? Number(((hist.odds / closingOdds - 1) * 100).toFixed(2)) : 0;
 
               return {
                 ...hist,
                 status: isWin ? 'ganado' : 'perdido',
                 pnl,
+                closingOdds,
+                clvPct,
                 actualScore: evalResult.scoreDetail,
                 settledAt: new Date().toISOString()
               };
@@ -221,8 +270,12 @@ async function autoSettlePendingBets(forceCalibrationCheck = false) {
             ? -stake
             : 0;
 
-        bet.closingOdds = bet.closingOdds || bet.bookOdds;
-        bet.clvPct = bet.clvPct || 0;
+        const realClosing =
+          extractClosingOddsFromEspnEvent(gameEvent, bet.marketType, bet.selection) ||
+          bet.closingOdds ||
+          bet.bookOdds;
+        bet.closingOdds = realClosing;
+        bet.clvPct = realClosing > 1 ? Number(((bet.bookOdds / realClosing - 1) * 100).toFixed(2)) : 0;
 
         updatedBets.push(bet);
         settledCount++;

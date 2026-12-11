@@ -1,5 +1,5 @@
 import { espnClient } from './espnClient.ts';
-import { generateAllMarketRecommendations } from './predictionEngine.ts';
+import { buildPredictionDataSnapshot, generateAllMarketRecommendations } from './predictionEngine.ts';
 import { auditManager } from './auditAndBankroll.ts';
 import { BetRecommendation, FilterSettings, BetAuditLog } from '../src/types/index.ts';
 import { formatStake } from '../src/utils/currency.ts';
@@ -609,6 +609,8 @@ export async function runAutomatedTelegramCheck(options?: {
         marketType: bet.marketType,
         marketLabel: bet.marketLabel,
         selection: bet.selection,
+        line: typeof bet.line === 'number' ? bet.line : null,
+        bookmaker: bet.bookmakers?.bestBook || 'DraftKings',
         bookOdds: bet.bookOdds,
         modelProb: bet.modelProb,
         impliedProb: bet.bookImpliedProb || 50,
@@ -622,6 +624,7 @@ export async function runAutomatedTelegramCheck(options?: {
         simulated: true,
         hasRealOdds: Boolean(bet.hasRealOdds),
         passedFilter: filteredIds.has(bet.id),
+        dataSnapshot: buildPredictionDataSnapshot(bet),
         timestamp: new Date().toISOString()
       }));
 
@@ -669,7 +672,11 @@ export async function runAutomatedTelegramCheck(options?: {
             selectionName: item.bet.selection,
             marketType: item.bet.marketType,
             marketLabel: item.bet.marketLabel,
+            line: typeof item.bet.line === 'number' ? item.bet.line : null,
+            bookmaker: item.bet.bookmakers?.bestBook || 'DraftKings',
             odds: item.bet.bookOdds,
+            closingOdds: item.bet.bookOdds,
+            clvPct: 0,
             modelProb: item.bet.modelProb,
             impliedProb: item.bet.bookImpliedProb,
             edge: item.bet.edge,
@@ -678,6 +685,7 @@ export async function runAutomatedTelegramCheck(options?: {
             isSharp: Boolean(item.bet.sharpSignal?.isSharpAction),
             hasRealOdds: Boolean(item.bet.hasRealOdds),
             oddsTier: getOddsTier(item.bet.bookOdds),
+            dataSnapshot: buildPredictionDataSnapshot(item.bet),
             sentAt: new Date().toISOString(),
             status: 'pendiente' as const
           };

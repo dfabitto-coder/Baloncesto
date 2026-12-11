@@ -1,6 +1,7 @@
 import { BetAuditLog, BetRecommendation, GameSummary } from '../src/types/index.ts';
 import { auditManager } from './auditAndBankroll.ts';
 import { calibrationEngine } from './calibrationEngine.ts';
+import { buildPredictionDataSnapshot } from './predictionEngine.ts';
 
 export interface AutoLearningResult {
   settledCount: number;
@@ -252,7 +253,7 @@ class AutoLearningEngine {
           continue;
         }
 
-        const closingOdds = pendingBet.bookOdds > 2.0 ? pendingBet.bookOdds - 0.08 : pendingBet.bookOdds - 0.04;
+        const closingOdds = pendingBet.closingOdds || pendingBet.bookOdds;
 
         const settled = auditManager.settleBet(pendingBet.id, evalResult.status, evalResult.scoreDetail, closingOdds);
         if (settled) {
@@ -291,8 +292,8 @@ class AutoLearningEngine {
             }
 
             const stake = rec.suggestedStake > 0 ? rec.suggestedStake : 25;
-            const closingOdds = rec.bookOdds > 1.8 ? Number((rec.bookOdds - 0.06).toFixed(2)) : rec.bookOdds;
-            const clvPct = Number(((rec.bookOdds / closingOdds - 1) * 100).toFixed(2));
+            const closingOdds = rec.closingOdds || rec.bookOdds;
+            const clvPct = closingOdds > 1 ? Number(((rec.bookOdds / closingOdds - 1) * 100).toFixed(2)) : 0;
             const pnl =
               evalResult.status === 'WIN'
                 ? Number((stake * (rec.bookOdds - 1)).toFixed(2))
@@ -308,6 +309,8 @@ class AutoLearningEngine {
               marketType: rec.marketType,
               marketLabel: rec.marketLabel,
               selection: rec.selection,
+              line: typeof rec.line === 'number' ? rec.line : null,
+              bookmaker: rec.bookmakers?.bestBook || 'DraftKings',
               bookOdds: rec.bookOdds,
               modelProb: rec.modelProb,
               impliedProb: rec.bookImpliedProb,
@@ -322,6 +325,7 @@ class AutoLearningEngine {
               simulated: true,
               hasRealOdds: Boolean(rec.hasRealOdds),
               passedFilter: Boolean(rec.isPositiveValue),
+              dataSnapshot: buildPredictionDataSnapshot(rec),
               timestamp: new Date().toISOString()
             };
 

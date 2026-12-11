@@ -1,5 +1,5 @@
 import { Redis } from '@upstash/redis';
-import type { BankrollState, BetAuditLog, FilterPreset, FilterSettings, ModelCalibrationState } from '../types/index.ts';
+import type { BankrollState, BetAuditLog, FilterPreset, FilterSettings, ModelCalibrationState, PredictionDataSnapshot } from '../types/index.ts';
 import type { Currency } from '../utils/currency.ts';
 
 export interface AppUser {
@@ -598,7 +598,11 @@ export interface TelegramHistoryRecord {
   selectionName: string;
   marketType?: 'MONEYLINE' | 'SPREAD' | 'TOTAL' | 'TEAM_TOTAL' | 'QUARTERS_HALVES' | 'PLAYER_PROPS' | 'TEAM_PROPS';
   marketLabel?: string;
+  line?: number | null;
+  bookmaker?: string;
   odds: number;
+  closingOdds?: number;
+  clvPct?: number;
   modelProb?: number;
   impliedProb?: number;
   edge?: number;
@@ -607,6 +611,7 @@ export interface TelegramHistoryRecord {
   isSharp?: boolean;
   hasRealOdds?: boolean;
   oddsTier?: 'FAVORITE' | 'BALANCED' | 'UNDERDOG';
+  dataSnapshot?: PredictionDataSnapshot;
   sentAt: string;
   status: 'pendiente' | 'ganado' | 'perdido';
   pnl?: number;

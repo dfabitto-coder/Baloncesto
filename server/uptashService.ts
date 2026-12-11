@@ -243,12 +243,35 @@ export async function savePendingBetsToUptash(bets: any[]): Promise<boolean> {
 
   try {
     const existing = (await client.get<any[]>('nba:pending_bets')) || [];
+    const incomingById = new Map<string, any>();
+    for (const b of bets) {
+      if (b?.id) incomingById.set(b.id, b);
+    }
+
+    let updatedExisting = false;
+    const nowMs = Date.now();
+    const refreshedExisting = existing.map((prev: any) => {
+      const latest = incomingById.get(prev?.id);
+      if (!latest || prev.resultStatus !== 'PENDING') return prev;
+      const tipMs = prev.gameDate ? new Date(prev.gameDate).getTime() : 0;
+      if (tipMs > 0 && nowMs >= tipMs) return prev;
+      const latestOdds = Number(latest.bookOdds);
+      const openOdds = Number(prev.bookOdds);
+      if (!latestOdds || !openOdds || latestOdds === prev.closingOdds) return prev;
+      updatedExisting = true;
+      return {
+        ...prev,
+        closingOdds: latestOdds,
+        clvPct: Number(((openOdds / latestOdds - 1) * 100).toFixed(2))
+      };
+    });
+
     const existingIds = new Set(existing.map((b: any) => b.id));
     const newBets = bets.filter((b: any) => !existingIds.has(b.id));
 
-    if (newBets.length === 0) return true;
+    if (newBets.length === 0 && !updatedExisting) return true;
 
-    const merged = [...newBets, ...existing].slice(0, 500);
+    const merged = [...newBets, ...refreshedExisting].slice(0, 500);
     await client.set('nba:pending_bets', merged);
     return true;
   } catch (err) {
