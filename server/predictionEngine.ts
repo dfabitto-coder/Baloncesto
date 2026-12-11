@@ -445,11 +445,33 @@ export function generateAllMarketRecommendations(
     marketSpreadLine += marketSpreadLine >= 0 ? 0.5 : -0.5;
   }
 
-  // Read modern ESPN DraftKings format (oddsObj.moneyline / pointSpread / total) + legacy format
-  const espnSpreadHomeOdds = parseAmericanOddsValue(oddsObj?.pointSpread?.home?.close?.odds) || 1.91;
-  const espnSpreadAwayOdds = parseAmericanOddsValue(oddsObj?.pointSpread?.away?.close?.odds) || 1.91;
-  const espnTotalOverOdds = parseAmericanOddsValue(oddsObj?.total?.over?.close?.odds) || 1.91;
-  const espnTotalUnderOdds = parseAmericanOddsValue(oddsObj?.total?.under?.close?.odds) || 1.91;
+  // Read modern ESPN DraftKings format (oddsObj.moneyline / pointSpread / total)
+  const rawEspnSpreadHomeOdds = parseAmericanOddsValue(oddsObj?.pointSpread?.home?.close?.odds);
+  const rawEspnSpreadAwayOdds = parseAmericanOddsValue(oddsObj?.pointSpread?.away?.close?.odds);
+  const rawEspnTotalOverOdds = parseAmericanOddsValue(oddsObj?.total?.over?.close?.odds);
+  const rawEspnTotalUnderOdds = parseAmericanOddsValue(oddsObj?.total?.under?.close?.odds);
+
+  const espnSpreadHomeOdds = rawEspnSpreadHomeOdds || 1.91;
+  const espnSpreadAwayOdds = rawEspnSpreadAwayOdds || 1.91;
+  const espnTotalOverOdds = rawEspnTotalOverOdds || 1.91;
+  const espnTotalUnderOdds = rawEspnTotalUnderOdds || 1.91;
+
+  const hasRealSpreadHomeOdds = Boolean(
+    hasRealSpreadLine &&
+      (liveBooks?.spreadHome?.bestOdds || (!isLiveGame && rawEspnSpreadHomeOdds))
+  );
+  const hasRealSpreadAwayOdds = Boolean(
+    hasRealSpreadLine &&
+      (liveBooks?.spreadAway?.bestOdds || (!isLiveGame && rawEspnSpreadAwayOdds))
+  );
+  const hasRealTotalOverOdds = Boolean(
+    hasRealTotalLine &&
+      (liveBooks?.totalOver?.bestOdds || (!isLiveGame && rawEspnTotalOverOdds))
+  );
+  const hasRealTotalUnderOdds = Boolean(
+    hasRealTotalLine &&
+      (liveBooks?.totalUnder?.bestOdds || (!isLiveGame && rawEspnTotalUnderOdds))
+  );
 
   let rawHomeML =
     liveBooks?.moneylineHome?.bestOdds ||
@@ -463,8 +485,10 @@ export function generateAllMarketRecommendations(
     oddsObj?.awayTeamOdds?.decimalOdds ||
     (oddsObj?.awayTeamOdds?.moneyLine ? americanToDecimal(oddsObj.awayTeamOdds.moneyLine) : undefined);
 
-  const hasRealMoneylineOdds = Boolean(rawHomeML && rawAwayML && !isNaN(rawHomeML) && !isNaN(rawAwayML));
-  if (!rawHomeML || !rawAwayML || isNaN(rawHomeML) || isNaN(rawAwayML) || (isLiveGame && !liveBooks?.moneylineHome)) {
+  const hasValidPreOrLiveML = Boolean(rawHomeML && rawAwayML && !isNaN(rawHomeML) && !isNaN(rawAwayML));
+  const useSyntheticLiveML = isLiveGame && !liveBooks?.moneylineHome;
+  const hasRealMoneylineOdds = Boolean(hasValidPreOrLiveML && !useSyntheticLiveML);
+  if (!hasValidPreOrLiveML || useSyntheticLiveML) {
     const publicImpliedHome = Math.min(
       0.82,
       Math.max(0.18, normalCDF((predictedMargin - 1.4 * sigmaScale) / (11.2 * sigmaScale)))
@@ -580,7 +604,8 @@ export function generateAllMarketRecommendations(
     hasRealOddsFlag: boolean = false
   ) => {
     const seed = Math.abs(selection.split('').reduce((acc, c) => acc * 31 + c.charCodeAt(0), 13)) % 100;
-    const effectiveLiveBooks = liveMarketBooks || buildLiveDerivativeBooks(bookOdds, seed);
+    const isCoreMarket = marketType === 'MONEYLINE' || marketType === 'SPREAD' || marketType === 'TOTAL';
+    const effectiveLiveBooks = liveMarketBooks || (isCoreMarket ? undefined : buildLiveDerivativeBooks(bookOdds, seed));
 
     const baseSafeOdds = Number(Math.max(1.25, Math.min(4.50, bookOdds)).toFixed(2));
     const effectiveInputOdds =
@@ -697,7 +722,7 @@ export function generateAllMarketRecommendations(
       kellyFraction,
       suggestedStake,
       confidenceScore: rawConfPct,
-      hasRealOdds: hasRealOddsFlag || Boolean(liveMarketBooks?.bestOdds),
+      hasRealOdds: hasRealOddsFlag,
       factors: commonFactors,
       bookmakers: {
         pinnacle: pinOdds,
@@ -751,8 +776,8 @@ export function generateAllMarketRecommendations(
   const awaySpreadVal = Number((-marketSpreadLine).toFixed(1));
   const awaySpreadStr = `${awaySpreadVal > 0 ? '+' : ''}${awaySpreadVal}`;
 
-  addRec('SPREAD', `Hándicap ${homeSpreadStr}`, `${homeName} ${homeSpreadStr}`, marketSpreadLine, espnSpreadHomeOdds, homeSpreadProb, liveBooks?.spreadHome, hasRealSpreadLine);
-  addRec('SPREAD', `Hándicap ${awaySpreadStr}`, `${awayName} ${awaySpreadStr}`, awaySpreadVal, espnSpreadAwayOdds, awaySpreadProb, liveBooks?.spreadAway, hasRealSpreadLine);
+  addRec('SPREAD', `Hándicap ${homeSpreadStr}`, `${homeName} ${homeSpreadStr}`, marketSpreadLine, espnSpreadHomeOdds, homeSpreadProb, liveBooks?.spreadHome, hasRealSpreadHomeOdds);
+  addRec('SPREAD', `Hándicap ${awaySpreadStr}`, `${awayName} ${awaySpreadStr}`, awaySpreadVal, espnSpreadAwayOdds, awaySpreadProb, liveBooks?.spreadAway, hasRealSpreadAwayOdds);
 
   // 3. TOTAL DE PUNTOS (OVER / UNDER) - Distribución Normal L10
   const { overProbPct: overProb, underProbPct: underProb } = normalTotalProbFromL10(
@@ -761,8 +786,8 @@ export function generateAllMarketRecommendations(
     marketOverUnder,
     sigmaScale
   );
-  addRec('TOTAL', `Total Puntos (${marketOverUnder})`, `Más de ${marketOverUnder} (Over)`, marketOverUnder, espnTotalOverOdds, overProb, liveBooks?.totalOver, hasRealTotalLine);
-  addRec('TOTAL', `Total Puntos (${marketOverUnder})`, `Menos de ${marketOverUnder} (Under)`, marketOverUnder, espnTotalUnderOdds, underProb, liveBooks?.totalUnder, hasRealTotalLine);
+  addRec('TOTAL', `Total Puntos (${marketOverUnder})`, `Más de ${marketOverUnder} (Over)`, marketOverUnder, espnTotalOverOdds, overProb, liveBooks?.totalOver, hasRealTotalOverOdds);
+  addRec('TOTAL', `Total Puntos (${marketOverUnder})`, `Menos de ${marketOverUnder} (Under)`, marketOverUnder, espnTotalUnderOdds, underProb, liveBooks?.totalUnder, hasRealTotalUnderOdds);
 
   // 4. TOTAL DE PUNTOS POR EQUIPO (TEAM TOTALS) - Regla 2: Distribución Normal con media y desviación estándar L10 del equipo
   const homeTeamTotalLine = Math.floor(homeL10.mean - 1.4 * sigmaScale) + 0.5;
