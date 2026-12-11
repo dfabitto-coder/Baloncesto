@@ -1,5 +1,5 @@
 import { Redis } from '@upstash/redis';
-import type { BankrollState, BetAuditLog, ModelCalibrationState } from '../types/index.ts';
+import type { BankrollState, BetAuditLog, FilterPreset, FilterSettings, ModelCalibrationState } from '../types/index.ts';
 import type { Currency } from '../utils/currency.ts';
 
 export interface AppUser {
@@ -14,8 +14,10 @@ export interface CloudUserSettings {
   currency: Currency;
   theme: 'dark' | 'light';
   initialBankroll: number;
-  isPaperTrading: boolean;
+  isPaperTrading?: boolean;
   oddsApiKey?: string;
+  filters?: FilterSettings;
+  presets?: FilterPreset[];
   updatedAt: string;
 }
 
@@ -590,12 +592,26 @@ export async function clearPendingBetsFromUptash(): Promise<boolean> {
 
 export interface TelegramHistoryRecord {
   id: string;
+  gameId?: string;
+  gameDate?: string;
   matchName: string;
   selectionName: string;
+  marketType?: 'MONEYLINE' | 'SPREAD' | 'TOTAL' | 'TEAM_TOTAL' | 'QUARTERS_HALVES' | 'PLAYER_PROPS' | 'TEAM_PROPS';
+  marketLabel?: string;
   odds: number;
+  modelProb?: number;
+  impliedProb?: number;
+  edge?: number;
+  suggestedStake?: number;
+  quantScore?: number;
+  isSharp?: boolean;
+  hasRealOdds?: boolean;
+  oddsTier?: 'FAVORITE' | 'BALANCED' | 'UNDERDOG';
   sentAt: string;
   status: 'pendiente' | 'ganado' | 'perdido';
   pnl?: number;
+  actualScore?: string;
+  settledAt?: string;
 }
 
 export async function getTelegramHistoryFromUptash(): Promise<TelegramHistoryRecord[]> {

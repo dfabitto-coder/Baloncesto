@@ -24,7 +24,10 @@ import {
   saveUserDataToUptash,
   getAllUsersFromUptash,
   saveNotificationConfigToUptash,
-  migrateAccountsToUptash
+  migrateAccountsToUptash,
+  getModelCalibrationFromUptash,
+  saveModelCalibrationToUptash,
+  getQualifiedCalibrationBetsFromUptash
 } from './server/uptashService.ts';
 import fs from 'fs';
 
@@ -48,6 +51,14 @@ fetchNotificationConfigFromUptash()
   .then((cloudCfg) => {
     if (cloudCfg && cloudCfg.times) {
       setActiveTelegramConfig(cloudCfg);
+    }
+  })
+  .catch(() => {});
+
+getModelCalibrationFromUptash()
+  .then((savedCal) => {
+    if (savedCal) {
+      calibrationEngine.hydrateState(savedCal);
     }
   })
   .catch(() => {});
@@ -207,6 +218,9 @@ app.get('/api/nba/overview', async (req, res) => {
     // 1. Automatic Learning & Settlement: Check if any matches on the active board have completed
     // Evaluates outcomes (WIN / LOSS), settles bets, and recalibrates Platt scaling weights
     const learningResult = autoLearningEngine.processFinishedGames(gamesList, settlementRecs, extraFinishedGames);
+    if (learningResult.recalibrated) {
+      saveModelCalibrationToUptash(calibrationEngine.getState()).catch(() => {});
+    }
 
     const modelState = calibrationEngine.getState();
     const marketPerformance = auditManager.getMarketPerformance();
@@ -292,7 +306,10 @@ async function runBackgroundVerificationWorker() {
       extraFinishedGames.push(mapEventToGameSummary(finEv, matchInjuries));
     }
 
-    autoLearningEngine.processFinishedGames(gamesList, allRecommendations, extraFinishedGames);
+    const bgLearning = autoLearningEngine.processFinishedGames(gamesList, allRecommendations, extraFinishedGames);
+    if (bgLearning.recalibrated) {
+      saveModelCalibrationToUptash(calibrationEngine.getState()).catch(() => {});
+    }
   } catch (err) {
     console.warn('[Background Worker] Error checking finished games:', err);
   }
@@ -428,9 +445,13 @@ app.post('/api/audit/reset', async (req, res) => {
 });
 
 // API Route: Self-Calibration Engine Recalibration Trigger
-app.post('/api/calibration/recalibrate', (req, res) => {
-  const logs = auditManager.getAuditLogs();
-  const newState = calibrationEngine.recalibrate(logs);
+app.post('/api/calibration/recalibrate', async (req, res) => {
+  const cloudQualified = await getQualifiedCalibrationBetsFromUptash(500);
+  const localLogs = auditManager.getAuditLogs();
+  const seenIds = new Set(cloudQualified.map((b) => b.id));
+  const combined = [...cloudQualified, ...localLogs.filter((l) => !seenIds.has(l.id))];
+  const newState = calibrationEngine.recalibrate(combined);
+  await saveModelCalibrationToUptash(newState);
   res.json({ success: true, modelState: newState });
 });
 

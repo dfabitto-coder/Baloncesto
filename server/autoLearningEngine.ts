@@ -320,6 +320,8 @@ class AutoLearningEngine {
               clvPct,
               pnl,
               simulated: true,
+              hasRealOdds: Boolean(rec.hasRealOdds),
+              passedFilter: Boolean(rec.isPositiveValue),
               timestamp: new Date().toISOString()
             };
 

@@ -242,16 +242,13 @@ export async function savePendingBetsToUptash(bets: any[]): Promise<boolean> {
   if (!client) return false;
 
   try {
-    // Traemos las que ya existen para no sobreescribir
-    const existing = await client.get<any[]>('nba:pending_bets') || [];
-    
-    // Filtramos las que ya están guardadas por ID para no duplicar
+    const existing = (await client.get<any[]>('nba:pending_bets')) || [];
     const existingIds = new Set(existing.map((b: any) => b.id));
     const newBets = bets.filter((b: any) => !existingIds.has(b.id));
 
     if (newBets.length === 0) return true;
 
-    const merged = [...existing, ...newBets];
+    const merged = [...newBets, ...existing].slice(0, 500);
     await client.set('nba:pending_bets', merged);
     return true;
   } catch (err) {
@@ -344,19 +341,13 @@ export async function overwritePendingBetsToUptash(bets: any[]): Promise<boolean
   if (!client) return false;
 
   try {
-    await client.set('nba:pending_bets', bets);
+    await client.set('nba:pending_bets', Array.isArray(bets) ? bets.slice(0, 500) : []);
     return true;
   } catch (err) {
     console.warn('[Uptash] Error overwriting pending bets:', err);
     return false;
   }
 }
-
-// -------------------------------------------------------------
-// 👇 NUEVA FUNCIÓN (PASO 1: LA MEMORIA)
-// Lee el historial, filtra los ya jugados (WIN/LOSS) y devuelve
-// los últimos N partidos ordenados por fecha.
-// -------------------------------------------------------------
 
 export async function getSettledBetsFromUptash(limit: number = 100): Promise<any[]> {
   const client = getRedisClient();
@@ -366,17 +357,14 @@ export async function getSettledBetsFromUptash(limit: number = 100): Promise<any
     const data = await client.get<any[]>('nba:pending_bets');
     if (!Array.isArray(data)) return [];
 
-    // 1. Filtramos solo las que ya terminaron (WIN o LOSS)
     const settled = data.filter(b => b.resultStatus === 'WIN' || b.resultStatus === 'LOSS');
 
-    // 2. Las ordenamos por fecha (más recientes primero)
     settled.sort((a, b) => {
       const dateA = new Date(a.timestamp || a.gameDate || 0).getTime();
       const dateB = new Date(b.timestamp || b.gameDate || 0).getTime();
       return dateB - dateA;
     });
 
-    // 3. Retornamos el límite solicitado (ej. los últimos 100 partidos)
     return settled.slice(0, limit);
   } catch (err) {
     console.warn('[Uptash] Error getting settled bets:', err);
@@ -384,8 +372,71 @@ export async function getSettledBetsFromUptash(limit: number = 100): Promise<any
   }
 }
 
+/**
+ * Qualified bets for probability calibration:
+ * Only settled picks that passed user filters AND had real market odds/lines.
+ */
+export async function getQualifiedCalibrationBetsFromUptash(limit: number = 500): Promise<any[]> {
+  const client = getRedisClient();
+  if (!client) return [];
+
+  try {
+    const [pendingData, telegramData] = await Promise.all([
+      client.get<any[]>('nba:pending_bets'),
+      client.get<any[]>('telegram_history')
+    ]);
+
+    const byId = new Map<string, any>();
+
+    if (Array.isArray(pendingData)) {
+      for (const b of pendingData) {
+        if (
+          b &&
+          (b.resultStatus === 'WIN' || b.resultStatus === 'LOSS') &&
+          b.passedFilter === true &&
+          b.hasRealOdds === true &&
+          typeof b.modelProb === 'number'
+        ) {
+          byId.set(b.id, b);
+        }
+      }
+    }
+
+    if (Array.isArray(telegramData)) {
+      for (const h of telegramData) {
+        if (
+          h &&
+          (h.status === 'ganado' || h.status === 'perdido') &&
+          h.hasRealOdds === true &&
+          typeof h.modelProb === 'number' &&
+          !byId.has(h.id)
+        ) {
+          byId.set(h.id, {
+            id: h.id,
+            gameId: h.gameId || '',
+            marketType: h.marketType || 'MONEYLINE',
+            bookOdds: h.odds,
+            modelProb: h.modelProb,
+            resultStatus: h.status === 'ganado' ? 'WIN' : 'LOSS',
+            hasRealOdds: true,
+            passedFilter: true,
+            timestamp: h.settledAt || h.sentAt
+          });
+        }
+      }
+    }
+
+    const list = Array.from(byId.values());
+    list.sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+    return list.slice(0, limit);
+  } catch (err) {
+    console.warn('[Uptash] Error getting qualified calibration bets:', err);
+    return [];
+  }
+}
+
 // -------------------------------------------------------------
-// 👇 NUEVAS FUNCIONES: Sincronización del Historial de Telegram (Backend)
+// Sincronización del Historial de Telegram (Memoria Exclusiva del Bot)
 // -------------------------------------------------------------
 
 export async function getTelegramHistoryFromUptash(): Promise<any[]> {
@@ -401,15 +452,56 @@ export async function getTelegramHistoryFromUptash(): Promise<any[]> {
   }
 }
 
+export async function getSettledTelegramHistoryFromUptash(limit: number = 1000): Promise<any[]> {
+  const history = await getTelegramHistoryFromUptash();
+  const settled = history.filter((h) => h && (h.status === 'ganado' || h.status === 'perdido'));
+  settled.sort((a, b) => new Date(b.sentAt || 0).getTime() - new Date(a.sentAt || 0).getTime());
+  return settled.slice(0, limit);
+}
+
 export async function saveTelegramHistoryToUptash(history: any[]): Promise<boolean> {
   const client = getRedisClient();
   if (!client) return false;
 
   try {
-    await client.set('telegram_history', history);
+    const trimmed = Array.isArray(history) ? history.slice(-2000) : [];
+    await client.set('telegram_history', trimmed);
     return true;
   } catch (err) {
     console.warn('[Uptash] Error saving telegram history:', err);
+    return false;
+  }
+}
+
+// -------------------------------------------------------------
+// Persistencia del Estado de Calibración del Modelo
+// -------------------------------------------------------------
+
+export async function getModelCalibrationFromUptash(): Promise<any | null> {
+  const client = getRedisClient();
+  if (!client) return null;
+
+  try {
+    const data = await client.get('nba:model:calibration');
+    return data || null;
+  } catch (err) {
+    console.warn('[Uptash] Error reading model calibration:', err);
+    return null;
+  }
+}
+
+export async function saveModelCalibrationToUptash(state: any): Promise<boolean> {
+  const client = getRedisClient();
+  if (!client) return false;
+
+  try {
+    await client.set('nba:model:calibration', {
+      ...state,
+      updatedAt: new Date().toISOString()
+    });
+    return true;
+  } catch (err) {
+    console.warn('[Uptash] Error saving model calibration:', err);
     return false;
   }
 }

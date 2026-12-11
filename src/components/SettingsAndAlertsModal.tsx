@@ -490,7 +490,7 @@ export const SettingsAndAlertsModal: React.FC<SettingsAndAlertsModalProps> = ({
     }
     setBankrollError(null);
     const usdAmount = convertBackToUSD(numericVal, currency);
-    onUpdateBankroll(usdAmount, false);
+    onUpdateBankroll(usdAmount);
     setSavedSuccess(true);
     setTimeout(() => setSavedSuccess(false), 2500);
   };

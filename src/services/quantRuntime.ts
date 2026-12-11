@@ -178,16 +178,17 @@ export function computeDynamicMetrics(
       : 0;
 
   const dynamicModelState: ModelCalibrationState = {
-    version: baseModelState?.version || 'v2.5-Quant',
+    version: baseModelState?.version || 'v3.0-CollectingEvidence',
     lastCalibratedAt: baseModelState?.lastCalibratedAt || new Date().toISOString(),
-    sampleSize: settledLogs.length,
-    brierScore,
-    calibrationErrorPct: settledLogs.length > 0 ? (baseModelState?.calibrationErrorPct ?? 1.9) : 0,
-    plattIntercept: baseModelState?.plattIntercept || -0.02,
-    plattSlope: baseModelState?.plattSlope || 1.04,
-    overallAccuracyPct,
+    sampleSize: baseModelState?.sampleSize ?? settledLogs.length,
+    brierScore: baseModelState?.sampleSize ? baseModelState.brierScore : brierScore,
+    calibrationErrorPct: baseModelState?.calibrationErrorPct ?? (settledLogs.length > 0 ? Number((brierScore * 16).toFixed(1)) : 0),
+    plattIntercept: baseModelState?.plattIntercept ?? 0,
+    plattSlope: baseModelState?.plattSlope ?? 1.0,
+    overallAccuracyPct: baseModelState?.sampleSize ? baseModelState.overallAccuracyPct : overallAccuracyPct,
     roiSimulatedPct: realizedRoiPct,
-    historyPoints: settledLogs.length > 0 ? (baseModelState?.historyPoints || []) : []
+    calibrated: baseModelState?.calibrated ?? false,
+    historyPoints: baseModelState?.historyPoints ?? []
   };
 
   const clvLogs = logs.filter((l) => l.clvPct !== undefined && l.closingOdds !== undefined);

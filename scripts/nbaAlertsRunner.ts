@@ -12,80 +12,148 @@ import {
 } from '../server/telegramNotificationService.ts';
 import { espnClient } from '../server/espnClient.ts';
 import { autoLearningEngine } from '../server/autoLearningEngine.ts';
-import { 
-  getPendingBetsFromUptash, 
+import { calibrationEngine } from '../server/calibrationEngine.ts';
+import {
+  getPendingBetsFromUptash,
   overwritePendingBetsToUptash,
-  getSettledBetsFromUptash,
-  getTelegramHistoryFromUptash, // 👈 NUEVO
-  saveTelegramHistoryToUptash    // 👈 NUEVO
+  getSettledTelegramHistoryFromUptash,
+  getTelegramHistoryFromUptash,
+  saveTelegramHistoryToUptash,
+  getQualifiedCalibrationBetsFromUptash,
+  getModelCalibrationFromUptash,
+  saveModelCalibrationToUptash
 } from '../server/uptashService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// 👇 NUEVA FUNCIÓN: Sincroniza el historial de Telegram en la nube
-async function syncTelegramHistory(evaluatedBets: any[]) {
+// Sincroniza y liquida el historial exclusivo de Telegram en la nube
+async function syncTelegramHistory(evaluatedBets: any[], allEvents: any[] = []): Promise<number> {
   try {
     const telegramHistory = await getTelegramHistoryFromUptash();
-    if (!telegramHistory || telegramHistory.length === 0) return;
+    if (!telegramHistory || telegramHistory.length === 0) return 0;
 
-    let changed = false;
-    const updatedHistory = telegramHistory.map(hist => {
+    let newlySettled = 0;
+    const updatedHistory = telegramHistory.map((hist) => {
       if (hist.status !== 'pendiente') return hist;
 
-      // Buscamos la apuesta coincidente en el historial general evaluado
-      const matchedBet = evaluatedBets.find(bet => {
-         if (bet.resultStatus !== 'WIN' && bet.resultStatus !== 'LOSS') return false;
-         
-         // 1. Coincidencia exacta por ID
-         if (bet.id === hist.id) return true;
+      const matchedBet = evaluatedBets.find((bet) => {
+        if (bet.resultStatus !== 'WIN' && bet.resultStatus !== 'LOSS') return false;
+        if (bet.id === hist.id) return true;
 
-         // 2. Coincidencia difusa por nombres (igual que en la App)
-         const histMatchStr = hist.matchName.toLowerCase();
-         const histSelStr = hist.selectionName.toLowerCase();
-         const betMatchStr = (bet.match || '').toLowerCase();
-         const betSelStr = (bet.selection || '').toLowerCase();
+        const histMatchStr = (hist.matchName || '').toLowerCase();
+        const histSelStr = (hist.selectionName || '').toLowerCase();
+        const betMatchStr = (bet.match || '').toLowerCase();
+        const betSelStr = (bet.selection || '').toLowerCase();
+        const matchIncludes = (a: string, b: string) => Boolean(a && b && (a.includes(b) || b.includes(a)));
 
-         const matchIncludes = (a: string, b: string) => a.includes(b) || b.includes(a);
-
-         return matchIncludes(histMatchStr, betMatchStr) && matchIncludes(histSelStr, betSelStr);
+        return matchIncludes(histMatchStr, betMatchStr) && matchIncludes(histSelStr, betSelStr);
       });
 
       if (matchedBet) {
-        changed = true;
+        newlySettled++;
         const isWin = matchedBet.resultStatus === 'WIN';
-        
-        // Usamos el stake real de la apuesta general
-        const stake = matchedBet.actualStake || matchedBet.suggestedStake || 10;
+        const stake = Number(hist.suggestedStake || matchedBet.actualStake || matchedBet.suggestedStake) || 10;
         const pnl = isWin ? Number((stake * (hist.odds - 1)).toFixed(2)) : -stake;
-        
+
         return {
           ...hist,
           status: isWin ? 'ganado' : 'perdido',
-          pnl
+          pnl,
+          actualScore: matchedBet.actualScore || hist.actualScore,
+          settledAt: new Date().toISOString()
         };
       }
+
+      // Respaldo directo contra ESPN por gameId o nombre del partido si ya rotó fuera de nba:pending_bets
+      if (allEvents.length > 0) {
+        const gameEvent = allEvents.find((e: any) => {
+          if (hist.gameId && String(e.id) === String(hist.gameId)) return true;
+          const comp = e.competitions?.[0];
+          const homeName = comp?.competitors?.find((c: any) => c.homeAway === 'home')?.team?.name?.toLowerCase() || '';
+          const awayName = comp?.competitors?.find((c: any) => c.homeAway === 'away')?.team?.name?.toLowerCase() || '';
+          const mName = (hist.matchName || '').toLowerCase();
+          return Boolean(homeName && awayName && mName.includes(homeName) && mName.includes(awayName));
+        });
+
+        const isFinal = Boolean(
+          gameEvent && (gameEvent.status?.type?.state === 'post' || gameEvent.status?.type?.completed)
+        );
+        if (gameEvent && isFinal) {
+          const homeComp = gameEvent.competitions?.[0]?.competitors?.find((c: any) => c.homeAway === 'home');
+          const awayComp = gameEvent.competitors?.[0]?.competitors?.find((c: any) => c.homeAway === 'away');
+          const homeScore = Number(homeComp?.score || 0);
+          const awayScore = Number(awayComp?.score || 0);
+
+          if (homeScore > 0 || awayScore > 0) {
+            const inferredMarket =
+              hist.marketType || (typeof hist.id === 'string' ? hist.id.split('-')[1] : undefined) || 'MONEYLINE';
+            const evalResult = autoLearningEngine.evaluatePredictionOutcome(
+              {
+                gameId: String(gameEvent.id),
+                marketType: inferredMarket,
+                selection: hist.selectionName,
+                homeTeam: { abbrev: homeComp?.team?.abbreviation, name: homeComp?.team?.name },
+                awayTeam: { abbrev: awayComp?.team?.abbreviation, name: awayComp?.team?.name },
+                bookOdds: hist.odds
+              } as any,
+              homeScore,
+              awayScore
+            );
+
+            if (evalResult.status === 'WIN' || evalResult.status === 'LOSS') {
+              newlySettled++;
+              const isWin = evalResult.status === 'WIN';
+              const stake = Number(hist.suggestedStake) || 10;
+              const pnl = isWin ? Number((stake * (hist.odds - 1)).toFixed(2)) : -stake;
+
+              return {
+                ...hist,
+                status: isWin ? 'ganado' : 'perdido',
+                pnl,
+                actualScore: evalResult.scoreDetail,
+                settledAt: new Date().toISOString()
+              };
+            }
+          }
+        }
+      }
+
       return hist;
     });
 
-    if (changed) {
+    if (newlySettled > 0) {
       await saveTelegramHistoryToUptash(updatedHistory);
-      console.log(`💾 Historial de Telegram auto-evaluado y actualizado en Upstash.`);
+      console.log(`💾 Historial de Telegram auto-evaluado (${newlySettled} picks actualizados en Upstash).`);
     } else {
       console.log('⏳ No hay mensajes de Telegram pendientes de evaluar (o aún no han terminado).');
     }
+    return newlySettled;
   } catch (err) {
     console.error('❌ Error sincronizando historial de Telegram:', err);
+    return 0;
   }
 }
 
-// 👇 FUNCIÓN DE AUTO-LIQUIDACIÓN (Modificada para llamar a syncTelegramHistory)
-async function autoSettlePendingBets() {
+// Auto-liquidación de tablero web + telegram_history + recalibración persistida con evidencia real
+async function autoSettlePendingBets(forceCalibrationCheck = false) {
   console.log('🔄 Revisando apuestas pendientes en la nube para auto-liquidación...');
   try {
-    const pendingBets = await getPendingBetsFromUptash();
-    if (!pendingBets || pendingBets.length === 0) {
-      console.log('✅ No hay apuestas pendientes en Upstash.');
+    const [pendingBets, telegramHistory] = await Promise.all([
+      getPendingBetsFromUptash(),
+      getTelegramHistoryFromUptash()
+    ]);
+
+    const hasPendingTelegram = telegramHistory.some((h) => h?.status === 'pendiente');
+    if (pendingBets.length === 0 && !hasPendingTelegram) {
+      console.log('✅ No hay apuestas pendientes en Upstash ni en Telegram.');
+      if (forceCalibrationCheck) {
+        const qualifiedBets = await getQualifiedCalibrationBetsFromUptash(500);
+        if (qualifiedBets.length > 0) {
+          const calState = calibrationEngine.recalibrate(qualifiedBets);
+          await saveModelCalibrationToUptash(calState);
+        }
+      }
       return;
     }
 
@@ -94,7 +162,7 @@ async function autoSettlePendingBets() {
     const { data: scoreboard } = await espnClient.getScoreboard(undefined, true);
     const recentEvents = await espnClient.getRecentFinishedEvents();
     const allEvents = [...(scoreboard.events || []), ...(recentEvents || [])];
-    
+
     console.log(`🏀 ESPN devolvió ${allEvents.length} partidos (hoy + recientes) para evaluar.`);
 
     let settledCount = 0;
@@ -107,7 +175,6 @@ async function autoSettlePendingBets() {
       }
 
       const gameEvent = allEvents.find((e: any) => String(e.id) === String(bet.gameId));
-      
       if (!gameEvent) {
         updatedBets.push(bet);
         continue;
@@ -133,12 +200,11 @@ async function autoSettlePendingBets() {
         const mockRec: any = {
           ...bet,
           homeTeam: { abbrev: homeComp?.team?.abbreviation, name: homeComp?.team?.name },
-          awayTeam: { abbrev: awayComp?.team?.abbreviation, name: awayComp?.team?.name },
+          awayTeam: { abbrev: awayComp?.team?.abbreviation, name: awayComp?.team?.name }
         };
 
         const evalResult = autoLearningEngine.evaluatePredictionOutcome(mockRec, homeScore, awayScore);
-        
-        // Si el resultado es PENDING (ej. Player Props), lo dejamos pasar sin actualizar
+
         if (evalResult.status === 'PENDING') {
           updatedBets.push(bet);
           continue;
@@ -146,10 +212,15 @@ async function autoSettlePendingBets() {
 
         bet.resultStatus = evalResult.status;
         bet.actualScore = evalResult.scoreDetail;
-        
+
         const stake = bet.actualStake || bet.suggestedStake || 0;
-        bet.pnl = evalResult.status === 'WIN' ? Number((stake * (bet.bookOdds - 1)).toFixed(2)) : evalResult.status === 'LOSS' ? -stake : 0;
-        
+        bet.pnl =
+          evalResult.status === 'WIN'
+            ? Number((stake * (bet.bookOdds - 1)).toFixed(2))
+            : evalResult.status === 'LOSS'
+            ? -stake
+            : 0;
+
         bet.closingOdds = bet.closingOdds || bet.bookOdds;
         bet.clvPct = bet.clvPct || 0;
 
@@ -165,11 +236,19 @@ async function autoSettlePendingBets() {
     if (settledCount > 0) {
       await overwritePendingBetsToUptash(updatedBets);
       console.log(`💾 ${settledCount} apuestas liquidadas y actualizadas en Upstash.`);
-      
-      // 👇 LLAMAMOS A LA SINCRONIZACIÓN DE TELEGRAM AQUÍ
-      await syncTelegramHistory(updatedBets);
     } else {
-      console.log('⏳ Ninguna apuesta pendiente ha finalizado todavía (o no se encontraron en ESPN).');
+      console.log('⏳ Ninguna apuesta pendiente del tablero ha finalizado todavía.');
+    }
+
+    const telegramSettled = await syncTelegramHistory(updatedBets, allEvents);
+
+    if (settledCount > 0 || telegramSettled > 0 || forceCalibrationCheck) {
+      const qualifiedBets = await getQualifiedCalibrationBetsFromUptash(500);
+      const calState = calibrationEngine.recalibrate(qualifiedBets);
+      await saveModelCalibrationToUptash(calState);
+      console.log(
+        `📐 Calibración guardada (${calState.version}): ${calState.sampleSize} muestras reales calificadas | activa=${Boolean(calState.calibrated)}`
+      );
     }
   } catch (error) {
     console.error('❌ Error general en auto-liquidación:', error);
@@ -242,7 +321,7 @@ async function main() {
       DEFAULT_TELEGRAM_CONFIG.minEdge,
     filters: cloudConfig?.filters || fileConfig.filters || DEFAULT_TELEGRAM_CONFIG.filters,
     bankroll: cloudConfig?.bankroll || fileConfig.bankroll || DEFAULT_TELEGRAM_CONFIG.bankroll,
-    
+
     enabled:
       cloudConfig?.enabled !== undefined
         ? cloudConfig.enabled
@@ -278,14 +357,20 @@ async function main() {
     process.exit(0);
   }
 
-  // 1️⃣ PRIMERO: Auto-liquidamos los partidos viejos Y sincronizamos Telegram
-  await autoSettlePendingBets();
+  // Hidratar estado de calibración persistido antes de liquidar o generar picks
+  const savedCalibration = await getModelCalibrationFromUptash();
+  if (savedCalibration) {
+    calibrationEngine.hydrateState(savedCalibration);
+  }
 
-  // 👇 NUEVO: Log para saber cuánta memoria tiene el bot antes de elegir los picks
-  const memory = await getSettledBetsFromUptash(100);
-  console.log(`🧠 Memoria de mercado cargada: ${memory.length} apuestas históricas disponibles para calcular pesos.`);
+  // 1️⃣ PRIMERO: Auto-liquidamos partidos finalizados, sincronizamos Telegram y actualizamos calibración
+  await autoSettlePendingBets(!savedCalibration);
 
-  // 2️⃣ SEGUNDO: Buscamos partidos nuevos y enviamos el Top 2
+  // Memoria exclusiva de Telegram para ajuste suave por segmento
+  const telegramMemory = await getSettledTelegramHistoryFromUptash(1000);
+  console.log(`🧠 Memoria Telegram cargada: ${telegramMemory.length} picks liquidados disponibles para pesos por segmento.`);
+
+  // 2️⃣ SEGUNDO: Buscamos partidos nuevos y enviamos el Top 2 deduplicado
   const result = await runAutomatedTelegramCheck({
     force: isForce,
     config: mergedConfig

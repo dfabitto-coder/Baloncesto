@@ -8,6 +8,27 @@ interface CacheEntry<T> {
 
 const CACHE_TTL_MS = 15 * 1000; // 15 seconds for real-time live game updates (ESPN - 100% Free)
 const ODDS_API_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes cache to strictly protect user's 500/month The Odds API quota
+const REAL_TEAM_STATS_TTL_MS = 30 * 60 * 1000; // 30 minutes cache for ESPN standings & L10 actual game logs
+
+export interface RealTeamSnapshot {
+  abbrev: string;
+  record: string;
+  avgPointsFor: number;
+  avgPointsAgainst: number;
+  offRating: number;
+  defRating: number;
+  pace: number;
+  l5NetRating: number;
+  l5Wins: number;
+  l5Losses: number;
+  l10PtsMean: number;
+  l10PtsStdDev: number;
+  l10MarginMean: number;
+  l10SampleCount: number;
+  restDays: number;
+  isB2B: boolean;
+  lastGameDate?: string;
+}
 
 export interface LiveBookmakerMarketOdds {
   pinnacle?: number;
@@ -34,6 +55,7 @@ class EspnDataService {
   private scoreboardCache: CacheEntry<any> | null = null;
   private injuriesCache: CacheEntry<any> | null = null;
   private oddsApiCache: CacheEntry<any[]> | null = null;
+  private realTeamStatsCache: { map: Map<string, Omit<RealTeamSnapshot, 'restDays' | 'isB2B'>>; timestamp: number } | null = null;
   private oddsApiKey: string = (typeof process !== 'undefined' && process.env?.THE_ODDS_API_KEY) ? process.env.THE_ODDS_API_KEY : '';
   public oddsApiMeta: {
     configured: boolean;
@@ -395,6 +417,235 @@ class EspnDataService {
     return list;
   }
 
+  private getEasternCalendarDayNumber(isoDateStr: string): number {
+    try {
+      const d = new Date(isoDateStr);
+      const formatter = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/New_York',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+      });
+      const ymd = formatter.format(d);
+      const [y, m, day] = ymd.split('-').map(Number);
+      return Math.floor(Date.UTC(y, (m || 1) - 1, day || 1) / 86400000);
+    } catch (e) {
+      return Math.floor(Date.now() / 86400000);
+    }
+  }
+
+  public async ensureRealTeamStatsLoaded(): Promise<Map<string, Omit<RealTeamSnapshot, 'restDays' | 'isB2B'>>> {
+    const now = Date.now();
+    if (this.realTeamStatsCache && (now - this.realTeamStatsCache.timestamp < REAL_TEAM_STATS_TTL_MS)) {
+      return this.realTeamStatsCache.map;
+    }
+
+    const statsMap = new Map<string, Omit<RealTeamSnapshot, 'restDays' | 'isB2B'>>();
+
+    try {
+      const recentDates = Array.from({ length: 12 }, (_, i) => this.getUsEasternDateString(-(i + 1)));
+      const [standingsRes, ...sbResults] = await Promise.allSettled([
+        fetch('https://site.api.espn.com/apis/v2/sports/basketball/nba/standings', { headers: { Accept: 'application/json' } }),
+        ...recentDates.map((dt) =>
+          fetch(`https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${dt}`, {
+            headers: { Accept: 'application/json' }
+          })
+        )
+      ]);
+
+      // 1. Parse real season standings (30 NBA teams)
+      const standingsByAbbrev = new Map<string, {
+        record: string;
+        avgPointsFor: number;
+        avgPointsAgainst: number;
+      }>();
+
+      if (standingsRes.status === 'fulfilled' && standingsRes.value.ok) {
+        const stJson = await standingsRes.value.json();
+        for (const conf of stJson.children || []) {
+          for (const entry of conf.standings?.entries || []) {
+            const abbrev = entry.team?.abbreviation;
+            if (!abbrev) continue;
+            const statLookup = new Map<string, any>();
+            for (const s of entry.stats || []) {
+              statLookup.set(s.name, s);
+            }
+            const avgFor = Number(statLookup.get('avgPointsFor')?.value) || 113.0;
+            const avgAgainst = Number(statLookup.get('avgPointsAgainst')?.value) || 113.0;
+            const overall = String(statLookup.get('overall')?.displayValue || `${statLookup.get('wins')?.value || 0}-${statLookup.get('losses')?.value || 0}`);
+            standingsByAbbrev.set(abbrev, {
+              record: overall,
+              avgPointsFor: Number(avgFor.toFixed(1)),
+              avgPointsAgainst: Number(avgAgainst.toFixed(1))
+            });
+          }
+        }
+      }
+
+      // 2. Parse actual finished games over the last 12 days for real L5/L10 & rest dates
+      const seenEventIds = new Set<string>();
+      const finishedEvents: any[] = [];
+      for (const res of sbResults) {
+        if (res.status !== 'fulfilled' || !res.value.ok) continue;
+        try {
+          const json = await res.value.json();
+          for (const ev of json.events || []) {
+            if (!ev?.id || seenEventIds.has(ev.id)) continue;
+            const st = ev.status?.type?.state;
+            const completed = st === 'post' || st === 'final' || Boolean(ev.status?.type?.completed);
+            if (!completed) continue;
+            seenEventIds.add(ev.id);
+            finishedEvents.push(ev);
+          }
+        } catch (e) {}
+      }
+
+      // Sort newest first
+      finishedEvents.sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
+
+      const teamRecentGames = new Map<string, Array<{ ptsFor: number; ptsAgainst: number; date: string }>>();
+      for (const ev of finishedEvents) {
+        const comp = ev.competitions?.[0];
+        const homeComp = comp?.competitors?.find((c: any) => c.homeAway === 'home');
+        const awayComp = comp?.competitors?.find((c: any) => c.homeAway === 'away');
+        const hAbbrev = homeComp?.team?.abbreviation;
+        const aAbbrev = awayComp?.team?.abbreviation;
+        const hScore = Number(homeComp?.score || 0);
+        const aScore = Number(awayComp?.score || 0);
+        if (!hAbbrev || !aAbbrev || hScore <= 0 || aScore <= 0) continue;
+
+        if (!teamRecentGames.has(hAbbrev)) teamRecentGames.set(hAbbrev, []);
+        if (teamRecentGames.get(hAbbrev)!.length < 10) {
+          teamRecentGames.get(hAbbrev)!.push({ ptsFor: hScore, ptsAgainst: aScore, date: ev.date });
+        }
+
+        if (!teamRecentGames.has(aAbbrev)) teamRecentGames.set(aAbbrev, []);
+        if (teamRecentGames.get(aAbbrev)!.length < 10) {
+          teamRecentGames.get(aAbbrev)!.push({ ptsFor: aScore, ptsAgainst: hScore, date: ev.date });
+        }
+      }
+
+      const allAbbrevs = new Set<string>([...standingsByAbbrev.keys(), ...teamRecentGames.keys()]);
+      for (const abbrev of allAbbrevs) {
+        const st = standingsByAbbrev.get(abbrev);
+        const recent = teamRecentGames.get(abbrev) || [];
+        const l10Count = recent.length;
+
+        const avgFor = st?.avgPointsFor || (l10Count > 0 ? recent.reduce((a, g) => a + g.ptsFor, 0) / l10Count : 113.0);
+        const avgAgainst = st?.avgPointsAgainst || (l10Count > 0 ? recent.reduce((a, g) => a + g.ptsAgainst, 0) / l10Count : 113.0);
+
+        const pace = Number(Math.min(106.0, Math.max(93.0, 99.0 * ((avgFor + avgAgainst) / 226.0))).toFixed(1));
+        const offRating = Number(((avgFor / pace) * 100).toFixed(1));
+        const defRating = Number(((avgAgainst / pace) * 100).toFixed(1));
+
+        const l5Games = recent.slice(0, 5);
+        const l5Wins = l5Games.filter((g) => g.ptsFor > g.ptsAgainst).length;
+        const l5Losses = l5Games.length - l5Wins;
+        const l5NetRating =
+          l5Games.length > 0
+            ? Number((l5Games.reduce((a, g) => a + (g.ptsFor - g.ptsAgainst), 0) / l5Games.length).toFixed(1))
+            : Number((avgFor - avgAgainst).toFixed(1));
+
+        const l10PtsMean =
+          l10Count > 0
+            ? Number((recent.reduce((a, g) => a + g.ptsFor, 0) / l10Count).toFixed(2))
+            : Number(avgFor.toFixed(2));
+
+        const l10Variance =
+          l10Count > 1
+            ? recent.reduce((a, g) => a + Math.pow(g.ptsFor - l10PtsMean, 2), 0) / l10Count
+            : 64;
+        const l10PtsStdDev = Number(Math.max(4.5, Math.sqrt(l10Variance)).toFixed(2));
+
+        const l10MarginMean =
+          l10Count > 0
+            ? Number((recent.reduce((a, g) => a + (g.ptsFor - g.ptsAgainst), 0) / l10Count).toFixed(2))
+            : Number((avgFor - avgAgainst).toFixed(2));
+
+        statsMap.set(abbrev, {
+          abbrev,
+          record: st?.record || '0-0',
+          avgPointsFor: Number(avgFor.toFixed(1)),
+          avgPointsAgainst: Number(avgAgainst.toFixed(1)),
+          offRating,
+          defRating,
+          pace,
+          l5NetRating,
+          l5Wins,
+          l5Losses,
+          l10PtsMean,
+          l10PtsStdDev,
+          l10MarginMean,
+          l10SampleCount: l10Count,
+          lastGameDate: recent[0]?.date
+        });
+      }
+
+      if (statsMap.size > 0) {
+        this.realTeamStatsCache = { map: statsMap, timestamp: now };
+      }
+    } catch (err) {
+      console.warn('[ESPN] Failed loading real team standings/L10 stats, falling back cleanly:', err);
+    }
+
+    return statsMap;
+  }
+
+  private attachRealStatsToEvents(events: any[], statsMap: Map<string, Omit<RealTeamSnapshot, 'restDays' | 'isB2B'>>): void {
+    if (!Array.isArray(events) || statsMap.size === 0) return;
+
+    for (const ev of events) {
+      const comp = ev.competitions?.[0];
+      if (!comp) continue;
+      const homeComp = comp.competitors?.find((c: any) => c.homeAway === 'home');
+      const awayComp = comp.competitors?.find((c: any) => c.homeAway === 'away');
+      const hAbbrev = homeComp?.team?.abbreviation;
+      const aAbbrev = awayComp?.team?.abbreviation;
+      const gameDayNum = this.getEasternCalendarDayNumber(ev.date || new Date().toISOString());
+
+      const buildSnapshot = (abbrev?: string): RealTeamSnapshot | undefined => {
+        if (!abbrev) return undefined;
+        const base = statsMap.get(abbrev);
+        if (!base) return undefined;
+
+        let restDays = 1;
+        let isB2B = false;
+        if (base.lastGameDate) {
+          const lastDayNum = this.getEasternCalendarDayNumber(base.lastGameDate);
+          const diffDays = gameDayNum - lastDayNum;
+          if (diffDays >= 1) {
+            restDays = Math.min(6, Math.max(0, diffDays - 1));
+            isB2B = diffDays === 1;
+          }
+        }
+
+        return {
+          ...base,
+          restDays,
+          isB2B
+        };
+      };
+
+      const homeReal = buildSnapshot(hAbbrev);
+      const awayReal = buildSnapshot(aAbbrev);
+
+      if (homeReal && homeComp) {
+        if (!homeComp.records || homeComp.records.length === 0) {
+          homeComp.records = [{ summary: homeReal.record }];
+        }
+      }
+      if (awayReal && awayComp) {
+        if (!awayComp.records || awayComp.records.length === 0) {
+          awayComp.records = [{ summary: awayReal.record }];
+        }
+      }
+
+      if (homeReal || awayReal) {
+        ev._realStats = { home: homeReal, away: awayReal };
+      }
+    }
+  }
+
   private getIsoDateFormatted(yyyymmdd: string): string {
     if (yyyymmdd && yyyymmdd.length === 8) {
       return `${yyyymmdd.slice(0, 4)}-${yyyymmdd.slice(4, 6)}-${yyyymmdd.slice(6, 8)}`;
@@ -564,8 +815,12 @@ class EspnDataService {
 
       baseJson.events = events;
 
+      // Load real NBA standings + L5/L10 actual game logs + real rest/B2B in parallel
+      const realStatsMap = await this.ensureRealTeamStatsLoaded();
+
       if (!events || events.length === 0) {
         const fallbackPayload = this.generateFallbackScoreboard();
+        this.attachRealStatsToEvents(fallbackPayload.events, realStatsMap);
         if (this.oddsApiKey) {
           const oddsRes = await this.testAndFetchOddsApi(undefined, false);
           if (oddsRes.ok && oddsRes.events) {
@@ -581,6 +836,8 @@ class EspnDataService {
           cached: false
         };
       }
+
+      this.attachRealStatsToEvents(events, realStatsMap);
 
       if (this.oddsApiKey) {
         const oddsRes = await this.testAndFetchOddsApi(undefined, false);

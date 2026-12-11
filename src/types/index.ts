@@ -52,6 +52,7 @@ export interface BetRecommendation {
   confidenceScore: number; // 0 to 100
   clv?: number; // Closing line value in % if tracked
   closingOdds?: number;
+  hasRealOdds?: boolean;
   injuries: InjuryReport[];
   factors: {
     homeRestDays: number;
@@ -210,6 +211,8 @@ export interface BetAuditLog {
   clvPct?: number;
   pnl: number;
   simulated: boolean;
+  hasRealOdds?: boolean;
+  passedFilter?: boolean;
   timestamp: string;
 }
 
@@ -223,6 +226,7 @@ export interface ModelCalibrationState {
   plattSlope: number;
   overallAccuracyPct: number;
   roiSimulatedPct: number;
+  calibrated?: boolean;
   historyPoints: { date: string; brierScore: number; accuracy: number }[];
 }
 

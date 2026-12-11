@@ -1,5 +1,22 @@
 import { BetRecommendation, InjuryReport, MarketType, CorrelatedParlay, CorrelatedLeg } from '../src/types/index.ts';
 import { getTeamStatsWithFallback } from './contingencyData.ts';
+import { calibrationEngine } from './calibrationEngine.ts';
+import type { RealTeamSnapshot } from './espnClient.ts';
+
+function parseAmericanOddsValue(val: unknown): number | null {
+  if (val === null || val === undefined) return null;
+  if (typeof val === 'number' && !isNaN(val) && val !== 0) {
+    return americanToDecimal(val);
+  }
+  const str = String(val).trim().toUpperCase();
+  if (!str) return null;
+  if (str === 'EVEN' || str === 'PK') return 2.0;
+  const num = Number(str.replace('+', ''));
+  if (!isNaN(num) && Math.abs(num) >= 100) {
+    return americanToDecimal(num);
+  }
+  return null;
+}
 
 // Standard normal cumulative distribution function (Abramowitz and Stegun approximation)
 function normalCDF(x: number): number {
@@ -225,32 +242,60 @@ export function generateAllMarketRecommendations(
   const currentHomeScore = homeComp?.score ? Number(homeComp.score) : 0;
   const currentAwayScore = awayComp?.score ? Number(awayComp.score) : 0;
 
-  // Retrieve full team ratings & star players
-  const homeStats = getTeamStatsWithFallback(homeAbbrev, homeName);
-  const awayStats = getTeamStatsWithFallback(awayAbbrev, awayName);
+  // Retrieve fallback baseline & override with real ESPN season + L5/L10 + rest/B2B stats when available
+  const fallbackHomeStats = getTeamStatsWithFallback(homeAbbrev, homeName);
+  const fallbackAwayStats = getTeamStatsWithFallback(awayAbbrev, awayName);
+  const realHome: RealTeamSnapshot | undefined = game._realStats?.home;
+  const realAway: RealTeamSnapshot | undefined = game._realStats?.away;
 
-  // Merge live ESPN injuries with star player injury flags
+  const homeStats = realHome
+    ? {
+        ...fallbackHomeStats,
+        record: realHome.record || fallbackHomeStats.record,
+        offRating: realHome.offRating,
+        defRating: realHome.defRating,
+        pace: realHome.pace,
+        restDays: realHome.restDays,
+        isB2B: realHome.isB2B
+      }
+    : fallbackHomeStats;
+
+  const awayStats = realAway
+    ? {
+        ...fallbackAwayStats,
+        record: realAway.record || fallbackAwayStats.record,
+        offRating: realAway.offRating,
+        defRating: realAway.defRating,
+        pace: realAway.pace,
+        restDays: realAway.restDays,
+        isB2B: realAway.isB2B
+      }
+    : fallbackAwayStats;
+
+  // Merge live ESPN injuries with star player injury flags (only use contingency star injuries when ESPN didn't load)
   const mergedInjuries: InjuryReport[] = [...injuries];
-  for (const p of homeStats.starPlayers || []) {
-    if (p.status !== 'Healthy' && !mergedInjuries.some((i) => i.player === p.name)) {
-      mergedInjuries.push({
-        player: p.name,
-        team: homeAbbrev,
-        status: p.status,
-        impactDescription: p.statusNote || p.status,
-        isKeyStar: true
-      });
+  if (injuries.length === 0) {
+    for (const p of homeStats.starPlayers || []) {
+      if (p.status !== 'Healthy' && !mergedInjuries.some((i) => i.player === p.name)) {
+        mergedInjuries.push({
+          player: p.name,
+          team: homeAbbrev,
+          status: p.status,
+          impactDescription: p.statusNote || p.status,
+          isKeyStar: true
+        });
+      }
     }
-  }
-  for (const p of awayStats.starPlayers || []) {
-    if (p.status !== 'Healthy' && !mergedInjuries.some((i) => i.player === p.name)) {
-      mergedInjuries.push({
-        player: p.name,
-        team: awayAbbrev,
-        status: p.status,
-        impactDescription: p.statusNote || p.status,
-        isKeyStar: true
-      });
+    for (const p of awayStats.starPlayers || []) {
+      if (p.status !== 'Healthy' && !mergedInjuries.some((i) => i.player === p.name)) {
+        mergedInjuries.push({
+          player: p.name,
+          team: awayAbbrev,
+          status: p.status,
+          impactDescription: p.statusNote || p.status,
+          isKeyStar: true
+        });
+      }
     }
   }
 
@@ -270,14 +315,22 @@ export function generateAllMarketRecommendations(
 
   const baseHomeNet = Number((homeStats.offRating - homeStats.defRating).toFixed(1));
   const baseAwayNet = Number((awayStats.offRating - awayStats.defRating).toFixed(1));
-  const homeL5Shift = Number((((gameSeed % 9) - 3) * 0.55).toFixed(1));
-  const awayL5Shift = Number(((((gameSeed >> 3) % 9) - 4) * 0.55).toFixed(1));
+  const homeL5Net = realHome
+    ? realHome.l5NetRating
+    : Number((baseHomeNet + (((gameSeed % 9) - 3) * 0.55)).toFixed(1));
+  const awayL5Net = realAway
+    ? realAway.l5NetRating
+    : Number((baseAwayNet + ((((gameSeed >> 3) % 9) - 4) * 0.55)).toFixed(1));
 
-  const homeL5Net = Number((baseHomeNet + homeL5Shift).toFixed(1));
-  const awayL5Net = Number((baseAwayNet + awayL5Shift).toFixed(1));
-
-  const homeStreak = homeL5Net > 4.5 ? '4V-1D (En Racha)' : homeL5Net > 0 ? '3V-2D (Estable)' : '2V-3D (Ajustado)';
-  const awayStreak = awayL5Net > 4.5 ? '4V-1D (En Racha)' : awayL5Net > 0 ? '3V-2D (Estable)' : '2V-3D (Ajustado)';
+  const formatStreak = (realSnap: RealTeamSnapshot | undefined, l5Net: number) => {
+    if (realSnap && realSnap.l5Wins + realSnap.l5Losses > 0) {
+      const tag = realSnap.l5Wins >= 4 ? 'En Racha' : realSnap.l5Wins >= 3 ? 'Estable' : 'Ajustado';
+      return `${realSnap.l5Wins}V-${realSnap.l5Losses}D (${tag})`;
+    }
+    return l5Net > 4.5 ? '4V-1D (En Racha)' : l5Net > 0 ? '3V-2D (Estable)' : '2V-3D (Ajustado)';
+  };
+  const homeStreak = formatStreak(realHome, homeL5Net);
+  const awayStreak = formatStreak(realAway, awayL5Net);
 
   // Schedule & Travel Fatigue Matrix
   const isHighAltitude = homeAbbrev === 'DEN' || homeAbbrev === 'UTA' || homeAbbrev === 'UTAH';
@@ -338,53 +391,87 @@ export function generateAllMarketRecommendations(
   // Standard deviation shrinks proportionally to sqrt(fractionRemaining) in live play
   const sigmaScale = isLiveGame ? Math.max(0.38, Math.sqrt(fracRem)) : 1.0;
 
-  // Last 10 games (L10) distributions for Home Team, Away Team, and Combined Game Total
-  const homeL10 = computeLast10Stats(predictedHomePts, 7.8, gameSeed + 11);
-  const awayL10 = computeLast10Stats(predictedAwayPts, 7.9, gameSeed + 23);
+  // Last 10 games (L10) distributions: use REAL ESPN game logs when available, otherwise deterministic fallback
+  const homeL10 =
+    realHome && realHome.l10SampleCount >= 3 && !isLiveGame
+      ? {
+          samples: [],
+          mean: Number((predictedHomePts * 0.65 + realHome.l10PtsMean * 0.35).toFixed(2)),
+          stdDev: realHome.l10PtsStdDev
+        }
+      : computeLast10Stats(predictedHomePts, 7.8, gameSeed + 11);
+
+  const awayL10 =
+    realAway && realAway.l10SampleCount >= 3 && !isLiveGame
+      ? {
+          samples: [],
+          mean: Number((predictedAwayPts * 0.65 + realAway.l10PtsMean * 0.35).toFixed(2)),
+          stdDev: realAway.l10PtsStdDev
+        }
+      : computeLast10Stats(predictedAwayPts, 7.9, gameSeed + 23);
+
   const combinedTotalL10Mean = Number((homeL10.mean + awayL10.mean).toFixed(1));
-  // Combined variance of two teams in a game: sqrt(sigma_home^2 + sigma_away^2 + 2*cov)
   const combinedTotalL10Std = Number(
     Math.max(9.5, Math.sqrt(Math.pow(homeL10.stdDev, 2) + Math.pow(awayL10.stdDev, 2) + 12.0)).toFixed(2)
   );
 
-  // Extract Odds from Game or synthesize consensus with realistic market pricing
+  // Extract REAL Odds from ESPN DraftKings/Consensus or The Odds API
   const oddsObj = game.competitions?.[0]?.odds?.[0];
+  const liveBooks = game.liveBookmakerOdds;
 
   const publicTotalLag = (gameSeed % 2 === 0) ? -2.2 : 2.1;
   const publicSpreadLag = ((gameSeed >> 2) % 2 === 0) ? 1.8 : -1.9;
 
+  const espnOverUnder = Number(oddsObj?.overUnder);
+  const hasRealTotalLine = (!isNaN(espnOverUnder) && espnOverUnder > 150) || Boolean(liveBooks?.totalOver?.line);
   const baseOverUnder =
-    Number(oddsObj?.overUnder) ||
-    Number((Math.round(combinedTotalL10Mean + publicTotalLag) + 0.5).toFixed(1));
-  const marketOverUnder = isLiveGame
+    liveBooks?.totalOver?.line ||
+    (!isNaN(espnOverUnder) && espnOverUnder > 150
+      ? espnOverUnder
+      : Number((Math.round(combinedTotalL10Mean + publicTotalLag) + 0.5).toFixed(1)));
+  const marketOverUnder = isLiveGame && !hasRealTotalLine
     ? Number((Math.round(combinedTotalL10Mean + publicTotalLag * 0.7) + 0.5).toFixed(1))
     : baseOverUnder;
 
-  let marketSpreadLine = Number(oddsObj?.spread);
-  if (isNaN(marketSpreadLine) || marketSpreadLine === 0) {
+  const espnSpread = Number(oddsObj?.spread);
+  const hasRealSpreadLine = (!isNaN(espnSpread) && oddsObj?.spread !== undefined) || liveBooks?.spreadHome?.line !== undefined;
+  let marketSpreadLine = liveBooks?.spreadHome?.line !== undefined ? Number(liveBooks.spreadHome.line) : espnSpread;
+  if (isNaN(marketSpreadLine) || (!hasRealSpreadLine && marketSpreadLine === 0)) {
     marketSpreadLine = Number((-predictedMargin + publicSpreadLag).toFixed(0)) - 0.5;
-  } else if (isLiveGame) {
+  } else if (isLiveGame && !hasRealSpreadLine) {
     marketSpreadLine = Number((Math.round(-predictedMargin + publicSpreadLag * 0.7) - 0.5).toFixed(1));
   }
   if (Number.isInteger(marketSpreadLine)) {
     marketSpreadLine += marketSpreadLine >= 0 ? 0.5 : -0.5;
   }
 
-  let rawHomeML = oddsObj?.homeTeamOdds?.decimalOdds;
-  let rawAwayML = oddsObj?.awayTeamOdds?.decimalOdds;
-  if (!rawHomeML || isNaN(rawHomeML) || isLiveGame) {
-    if (!isLiveGame && oddsObj?.homeTeamOdds?.moneyLine && oddsObj?.awayTeamOdds?.moneyLine) {
-      rawHomeML = americanToDecimal(oddsObj.homeTeamOdds.moneyLine);
-      rawAwayML = americanToDecimal(oddsObj.awayTeamOdds.moneyLine);
-    } else {
-      const publicImpliedHome = Math.min(
-        0.82,
-        Math.max(0.18, normalCDF((predictedMargin - 1.4 * sigmaScale) / (11.2 * sigmaScale)))
-      );
-      const publicImpliedAway = Math.min(0.82, Math.max(0.18, 1 - publicImpliedHome));
-      rawHomeML = Number((1 / (publicImpliedHome * 1.035)).toFixed(2));
-      rawAwayML = Number((1 / (publicImpliedAway * 1.035)).toFixed(2));
-    }
+  // Read modern ESPN DraftKings format (oddsObj.moneyline / pointSpread / total) + legacy format
+  const espnSpreadHomeOdds = parseAmericanOddsValue(oddsObj?.pointSpread?.home?.close?.odds) || 1.91;
+  const espnSpreadAwayOdds = parseAmericanOddsValue(oddsObj?.pointSpread?.away?.close?.odds) || 1.91;
+  const espnTotalOverOdds = parseAmericanOddsValue(oddsObj?.total?.over?.close?.odds) || 1.91;
+  const espnTotalUnderOdds = parseAmericanOddsValue(oddsObj?.total?.under?.close?.odds) || 1.91;
+
+  let rawHomeML =
+    liveBooks?.moneylineHome?.bestOdds ||
+    parseAmericanOddsValue(oddsObj?.moneyline?.home?.close?.odds) ||
+    oddsObj?.homeTeamOdds?.decimalOdds ||
+    (oddsObj?.homeTeamOdds?.moneyLine ? americanToDecimal(oddsObj.homeTeamOdds.moneyLine) : undefined);
+
+  let rawAwayML =
+    liveBooks?.moneylineAway?.bestOdds ||
+    parseAmericanOddsValue(oddsObj?.moneyline?.away?.close?.odds) ||
+    oddsObj?.awayTeamOdds?.decimalOdds ||
+    (oddsObj?.awayTeamOdds?.moneyLine ? americanToDecimal(oddsObj.awayTeamOdds.moneyLine) : undefined);
+
+  const hasRealMoneylineOdds = Boolean(rawHomeML && rawAwayML && !isNaN(rawHomeML) && !isNaN(rawAwayML));
+  if (!rawHomeML || !rawAwayML || isNaN(rawHomeML) || isNaN(rawAwayML) || (isLiveGame && !liveBooks?.moneylineHome)) {
+    const publicImpliedHome = Math.min(
+      0.82,
+      Math.max(0.18, normalCDF((predictedMargin - 1.4 * sigmaScale) / (11.2 * sigmaScale)))
+    );
+    const publicImpliedAway = Math.min(0.82, Math.max(0.18, 1 - publicImpliedHome));
+    rawHomeML = Number((1 / (publicImpliedHome * 1.035)).toFixed(2));
+    rawAwayML = Number((1 / (publicImpliedAway * 1.035)).toFixed(2));
   }
 
   const commonFactors = {
@@ -434,7 +521,7 @@ export function generateAllMarketRecommendations(
     injuries: [...homeInjuries, ...awayInjuries]
   };
 
-  const liveBooks = game.liveBookmakerOdds;
+  // liveBooks already extracted above when resolving real market lines/odds
 
   // Helper to derive live multi-bookmaker prices for derivative/prop markets from the game's live The Odds API feed
   const buildLiveDerivativeBooks = (baseOdd: number, varSeed: number) => {
@@ -489,7 +576,8 @@ export function generateAllMarketRecommendations(
       bet365?: number;
       bestBook?: 'Pinnacle' | 'FanDuel' | 'DraftKings' | 'BetMGM' | 'Bet365';
       bestOdds?: number;
-    }
+    },
+    hasRealOddsFlag: boolean = false
   ) => {
     const seed = Math.abs(selection.split('').reduce((acc, c) => acc * 31 + c.charCodeAt(0), 13)) % 100;
     const effectiveLiveBooks = liveMarketBooks || buildLiveDerivativeBooks(bookOdds, seed);
@@ -500,7 +588,10 @@ export function generateAllMarketRecommendations(
         ? effectiveLiveBooks.bestOdds
         : baseSafeOdds;
     const safeBookOdds = Number(Math.max(1.25, Math.min(4.50, effectiveInputOdds)).toFixed(2));
-    let cleanModelProb = Number(Math.min(84.0, Math.max(18.0, modelProbPct)).toFixed(1));
+    const calibratedRaw = calibrationEngine.isCalibrated()
+      ? calibrationEngine.calibrateProbability(modelProbPct)
+      : modelProbPct;
+    let cleanModelProb = Number(Math.min(84.0, Math.max(18.0, calibratedRaw)).toFixed(1));
 
     // 👇 CORRECCIÓN CRÍTICA: Eliminamos el recorte aleatorio que estaba escondiendo apuestas reales 👇
     const baseEdgeBeforeLive = calculateUnifiedEdgePct(cleanModelProb, baseSafeOdds);
@@ -606,6 +697,7 @@ export function generateAllMarketRecommendations(
       kellyFraction,
       suggestedStake,
       confidenceScore: rawConfPct,
+      hasRealOdds: hasRealOddsFlag || Boolean(liveMarketBooks?.bestOdds),
       factors: commonFactors,
       bookmakers: {
         pinnacle: pinOdds,
@@ -636,7 +728,7 @@ export function generateAllMarketRecommendations(
     });
   };
 
-  // 1. MONEYLINE (Distribución Normal sobre el margen de los últimos 10 partidos)
+  // 1. MONEYLINE (Distribución Normal sobre el margen real L10)
   const marginL10Mean = Number((homeL10.mean - awayL10.mean).toFixed(2));
   const marginL10Std = Number(
     Math.max(8.5, Math.sqrt(Math.pow(homeL10.stdDev, 2) + Math.pow(awayL10.stdDev, 2))).toFixed(2)
@@ -646,8 +738,8 @@ export function generateAllMarketRecommendations(
   );
   const rawAwayFairProb = Number((100 - rawHomeFairProb).toFixed(1));
 
-  addRec('MONEYLINE', 'Moneyline', `${homeName} (Local)`, undefined, rawHomeML, rawHomeFairProb, liveBooks?.moneylineHome);
-  addRec('MONEYLINE', 'Moneyline', `${awayName} (Visitante)`, undefined, rawAwayML, rawAwayFairProb, liveBooks?.moneylineAway);
+  addRec('MONEYLINE', 'Moneyline', `${homeName} (Local)`, undefined, rawHomeML, rawHomeFairProb, liveBooks?.moneylineHome, hasRealMoneylineOdds);
+  addRec('MONEYLINE', 'Moneyline', `${awayName} (Visitante)`, undefined, rawAwayML, rawAwayFairProb, liveBooks?.moneylineAway, hasRealMoneylineOdds);
 
   // 2. SPREAD / HANDICAP (Distribución Normal con media y desviación estándar L10)
   const coverMarginL10 = marginL10Mean + marketSpreadLine;
@@ -659,18 +751,18 @@ export function generateAllMarketRecommendations(
   const awaySpreadVal = Number((-marketSpreadLine).toFixed(1));
   const awaySpreadStr = `${awaySpreadVal > 0 ? '+' : ''}${awaySpreadVal}`;
 
-  addRec('SPREAD', `Hándicap ${homeSpreadStr}`, `${homeName} ${homeSpreadStr}`, marketSpreadLine, 1.91, homeSpreadProb, liveBooks?.spreadHome);
-  addRec('SPREAD', `Hándicap ${awaySpreadStr}`, `${awayName} ${awaySpreadStr}`, awaySpreadVal, 1.91, awaySpreadProb, liveBooks?.spreadAway);
+  addRec('SPREAD', `Hándicap ${homeSpreadStr}`, `${homeName} ${homeSpreadStr}`, marketSpreadLine, espnSpreadHomeOdds, homeSpreadProb, liveBooks?.spreadHome, hasRealSpreadLine);
+  addRec('SPREAD', `Hándicap ${awaySpreadStr}`, `${awayName} ${awaySpreadStr}`, awaySpreadVal, espnSpreadAwayOdds, awaySpreadProb, liveBooks?.spreadAway, hasRealSpreadLine);
 
-  // 3. TOTAL DE PUNTOS (OVER / UNDER) - Regla 2: Distribución Normal con media y desviación estándar de los últimos 10 partidos
+  // 3. TOTAL DE PUNTOS (OVER / UNDER) - Distribución Normal L10
   const { overProbPct: overProb, underProbPct: underProb } = normalTotalProbFromL10(
     combinedTotalL10Mean,
     combinedTotalL10Std,
     marketOverUnder,
     sigmaScale
   );
-  addRec('TOTAL', `Total Puntos (${marketOverUnder})`, `Más de ${marketOverUnder} (Over)`, marketOverUnder, 1.91, overProb, liveBooks?.totalOver);
-  addRec('TOTAL', `Total Puntos (${marketOverUnder})`, `Menos de ${marketOverUnder} (Under)`, marketOverUnder, 1.91, underProb, liveBooks?.totalUnder);
+  addRec('TOTAL', `Total Puntos (${marketOverUnder})`, `Más de ${marketOverUnder} (Over)`, marketOverUnder, espnTotalOverOdds, overProb, liveBooks?.totalOver, hasRealTotalLine);
+  addRec('TOTAL', `Total Puntos (${marketOverUnder})`, `Menos de ${marketOverUnder} (Under)`, marketOverUnder, espnTotalUnderOdds, underProb, liveBooks?.totalUnder, hasRealTotalLine);
 
   // 4. TOTAL DE PUNTOS POR EQUIPO (TEAM TOTALS) - Regla 2: Distribución Normal con media y desviación estándar L10 del equipo
   const homeTeamTotalLine = Math.floor(homeL10.mean - 1.4 * sigmaScale) + 0.5;

@@ -92,10 +92,10 @@ export const ModelStatusCard: React.FC<ModelStatusCardProps> = ({
             Brier Score
           </span>
           <span className="text-lg font-extrabold text-purple-500 dark:text-purple-400">
-            {modelState?.brierScore || '0.184'}
+            {modelState?.brierScore ?? '0.000'}
           </span>
           <span className={`text-[10px] block ${isDark ? 'text-zinc-400' : 'text-slate-600'}`}>
-            Err. Calibración: {modelState?.calibrationErrorPct || '3.2'}%
+            Err. Calibración: {modelState?.calibrationErrorPct ?? '0.0'}%
           </span>
         </div>
 
@@ -106,10 +106,10 @@ export const ModelStatusCard: React.FC<ModelStatusCardProps> = ({
             Acierto Global
           </span>
           <span className="text-lg font-extrabold text-cyan-500 dark:text-cyan-400">
-            {modelState?.overallAccuracyPct || '67.8'}%
+            {modelState?.overallAccuracyPct ?? '0.0'}%
           </span>
           <span className={`text-[10px] block ${isDark ? 'text-zinc-400' : 'text-slate-600'}`}>
-            Muestra: {modelState?.sampleSize || 142} partidos
+            Muestra: {modelState?.sampleSize ?? 0} partidos
           </span>
         </div>
 
@@ -120,10 +120,10 @@ export const ModelStatusCard: React.FC<ModelStatusCardProps> = ({
             Platt Scaling
           </span>
           <span className={`text-sm font-extrabold ${isDark ? 'text-white' : 'text-slate-900'}`}>
-            Slope: {modelState?.plattSlope || '0.965'}
+            Slope: {modelState?.plattSlope ?? '1.000'}
           </span>
           <span className={`text-[10px] block ${isDark ? 'text-zinc-400' : 'text-slate-600'}`}>
-            Interc: {modelState?.plattIntercept || '0.042'}
+            Interc: {modelState?.plattIntercept ?? '0.000'}
           </span>
         </div>
 
