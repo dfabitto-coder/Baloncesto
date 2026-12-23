@@ -486,7 +486,7 @@ export async function getQualifiedCalibrationBetsFromUptash(limit?: number): Pro
           (b.resultStatus === 'WIN' || b.resultStatus === 'LOSS') &&
           b.passedFilter === true &&
           b.hasRealOdds === true &&
-          typeof b.modelProb === 'number'
+          (typeof b.rawModelProb === 'number' || typeof b.modelProb === 'number')
         ) {
           byId.set(b.id, b);
         }
@@ -499,7 +499,7 @@ export async function getQualifiedCalibrationBetsFromUptash(limit?: number): Pro
           h &&
           (h.status === 'ganado' || h.status === 'perdido') &&
           h.hasRealOdds === true &&
-          typeof h.modelProb === 'number' &&
+          (typeof h.rawModelProb === 'number' || typeof h.modelProb === 'number') &&
           !byId.has(h.id)
         ) {
           byId.set(h.id, {
@@ -509,7 +509,8 @@ export async function getQualifiedCalibrationBetsFromUptash(limit?: number): Pro
             bookOdds: h.odds,
             closingOdds: typeof h.closingOdds === 'number' && h.closingOdds > 1 ? h.closingOdds : undefined,
             impliedProb: typeof h.impliedProb === 'number' ? h.impliedProb : (h.odds > 1 ? Number(((1 / h.odds) * 100).toFixed(2)) : undefined),
-            modelProb: h.modelProb,
+            modelProb: h.modelProb ?? h.rawModelProb,
+            rawModelProb: typeof h.rawModelProb === 'number' ? h.rawModelProb : h.modelProb,
             resultStatus: h.status === 'ganado' ? 'WIN' : 'LOSS',
             hasRealOdds: true,
             passedFilter: true,

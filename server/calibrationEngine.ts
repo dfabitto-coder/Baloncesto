@@ -96,11 +96,15 @@ class CalibrationEngine {
    * Activates calibrated blending ONLY when sampleSize >= 200 and out-of-sample Brier Score improves.
    */
   public recalibrate(history: BetAuditLog[]): ModelCalibrationState {
+    const getRawModelProb = (bet: BetAuditLog): number =>
+      typeof bet.rawModelProb === 'number' ? bet.rawModelProb : bet.modelProb;
+
     const qualified = history.filter((h) => {
       if (h.resultStatus !== 'WIN' && h.resultStatus !== 'LOSS') return false;
       if (h.hasRealOdds === false) return false;
       if (h.passedFilter === false) return false;
-      return typeof h.modelProb === 'number' && h.modelProb > 0.5 && h.modelProb < 99.5;
+      const prob = getRawModelProb(h);
+      return typeof prob === 'number' && prob > 0.5 && prob < 99.5;
     });
 
     if (qualified.length === 0) {
@@ -128,7 +132,7 @@ class CalibrationEngine {
 
     for (const bet of qualified) {
       const outcome = bet.resultStatus === 'WIN' ? 1 : 0;
-      const pModel = clampLogitProb(bet.modelProb / 100);
+      const pModel = clampLogitProb(getRawModelProb(bet) / 100);
       const pMarket = getMarketProbDecimal(bet);
       modelBrierSum += Math.pow(pModel - outcome, 2);
       marketBrierSum += Math.pow(pMarket - outcome, 2);
@@ -193,7 +197,7 @@ class CalibrationEngine {
         let sumErr = 0;
         for (const bet of train) {
           const y = bet.resultStatus === 'WIN' ? 1 : 0;
-          const pPred = sigmoid(w * probToLogit(bet.modelProb / 100) + (1 - w) * probToLogit(getMarketProbDecimal(bet)) + intercept);
+          const pPred = sigmoid(w * probToLogit(getRawModelProb(bet) / 100) + (1 - w) * probToLogit(getMarketProbDecimal(bet)) + intercept);
           sumErr += Math.pow(pPred - y, 2);
         }
         const avgErr = sumErr / train.length;
@@ -211,7 +215,7 @@ class CalibrationEngine {
     let validCalBrier = 0;
     for (const bet of valid) {
       const y = bet.resultStatus === 'WIN' ? 1 : 0;
-      const pRaw = clampLogitProb(bet.modelProb / 100);
+      const pRaw = clampLogitProb(getRawModelProb(bet) / 100);
       const pMkt = getMarketProbDecimal(bet);
       const pCal = sigmoid(bestW * probToLogit(pRaw) + (1 - bestW) * probToLogit(pMkt) + bestIntercept);
       validRawBrier += Math.pow(pRaw - y, 2);

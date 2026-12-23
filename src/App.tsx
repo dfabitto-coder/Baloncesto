@@ -511,7 +511,7 @@ export default function App() {
     const newEntry: BetAuditLog = {
       id: `audit-${Date.now()}`, gameId: bet.gameId, gameDate: bet.gameDate ? bet.gameDate.split('T')[0] : new Date().toISOString().split('T')[0],
       match: `${bet.awayTeam?.name || 'Vis'} @ ${bet.homeTeam?.name || 'Local'}`, marketType: bet.marketType, marketLabel: bet.marketLabel, selection: bet.selection,
-      bookOdds: bet.bookOdds, modelProb: bet.modelProb, impliedProb: bet.bookImpliedProb, edge: bet.edge, suggestedStake: stake, actualStake: stake,
+      bookOdds: bet.bookOdds, modelProb: bet.modelProb, rawModelProb: typeof bet.rawModelProb === 'number' ? bet.rawModelProb : bet.modelProb, impliedProb: bet.bookImpliedProb, edge: bet.edge, suggestedStake: stake, actualStake: stake,
       line: typeof bet.line === 'number' ? bet.line : null,
       resultStatus: 'PENDING', pnl: 0, simulated: false, timestamp: new Date().toISOString()
     };

@@ -381,6 +381,7 @@ class AutoLearningEngine {
               bookmaker: rec.bookmakers?.bestBook || 'ESPN Consensus',
               bookOdds: rec.bookOdds,
               modelProb: rec.modelProb,
+              rawModelProb: typeof rec.rawModelProb === 'number' ? rec.rawModelProb : rec.modelProb,
               impliedProb: rec.bookImpliedProb,
               edge: rec.edge,
               suggestedStake: stake,

@@ -665,6 +665,7 @@ export interface TelegramHistoryRecord {
   closingOdds?: number;
   clvPct?: number;
   modelProb?: number;
+  rawModelProb?: number;
   impliedProb?: number;
   edge?: number;
   suggestedStake?: number;

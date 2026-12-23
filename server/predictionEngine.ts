@@ -691,6 +691,7 @@ export function generateAllMarketRecommendations(
       bookOdds: safeBookOdds,
       bookImpliedProb,
       modelProb: cleanModelProb,
+      rawModelProb,
       edge,
       evPct,
       isPositiveValue,

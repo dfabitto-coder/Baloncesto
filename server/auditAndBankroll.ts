@@ -72,6 +72,7 @@ class AuditAndBankrollManager {
     selection: string;
     bookOdds: number;
     modelProb: number;
+    rawModelProb?: number;
     impliedProb: number;
     edge: number;
     stake: number;
@@ -86,6 +87,7 @@ class AuditAndBankrollManager {
       selection: bet.selection,
       bookOdds: bet.bookOdds,
       modelProb: bet.modelProb,
+      rawModelProb: typeof bet.rawModelProb === 'number' ? bet.rawModelProb : bet.modelProb,
       impliedProb: bet.impliedProb,
       edge: bet.edge,
       suggestedStake: bet.stake,

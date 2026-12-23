@@ -43,6 +43,7 @@ export interface BetRecommendation {
   bookOdds: number; // Decimal (e.g. 1.95)
   bookImpliedProb: number; // Percentage (e.g. 51.28)
   modelProb: number; // Percentage (e.g. 63.4)
+  rawModelProb?: number; // Uncalibrated model probability %
   edge: number; // Percentage points (e.g. +12.12)
   evPct: number; // Expected Value %
   isPositiveValue: boolean;
@@ -214,6 +215,7 @@ export interface BetAuditLog {
   bookmaker?: string;
   bookOdds: number;
   modelProb: number;
+  rawModelProb?: number;
   impliedProb: number;
   edge: number;
   suggestedStake: number;
