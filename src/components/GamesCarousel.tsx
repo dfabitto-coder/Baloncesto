@@ -161,9 +161,6 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
           );
           if (!hasOutOrGtd) return false;
         }
-        if (filters.onlySharpMoney && !bet.sharpSignal?.isSharpAction) {
-          return false;
-        }
         if (filters.searchQuery && filters.searchQuery.trim()) {
           const q = filters.searchQuery.toLowerCase().trim();
           const matchSel = bet.selection.toLowerCase().includes(q);
@@ -548,11 +545,6 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
                                 </div>
 
                                 <div className="flex items-center space-x-1">
-                                  {bet.sharpSignal?.isSharpAction && (
-                                    <span className="rounded px-1.5 py-0.5 text-[9px] font-black bg-cyan-950 border border-cyan-500/40 text-cyan-300">
-                                      🐋 SHARP
-                                    </span>
-                                  )}
                                   {bet.bookmakers?.bestBook && (
                                     <span className="text-[10px] font-mono text-emerald-400 font-semibold">
                                       ★ {bet.bookmakers.bestBook}

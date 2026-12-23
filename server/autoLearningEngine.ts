@@ -43,6 +43,35 @@ class AutoLearningEngine {
    * ONLY evaluates markets where the final score is enough (Moneyline, Spread, Total, Team Total).
    * For other markets (Quarters, Player Props, Team Props), it returns 'PENDING' to avoid guessing.
    */
+  private matchesTeamInSelection(
+    selection: string,
+    team?: { abbrev?: string; name?: string; displayName?: string }
+  ): boolean {
+    if (!selection || !team) return false;
+    const sel = selection.toLowerCase();
+    const fullName = (team.displayName || '').toLowerCase().trim();
+    const shortName = (team.name || '').toLowerCase().trim();
+    const abbrev = (team.abbrev || '').toLowerCase().trim();
+
+    if (fullName && sel.includes(fullName)) return true;
+    if (shortName && shortName.length >= 4 && sel.includes(shortName)) return true;
+
+    // Exact whole-word boundary match for abbreviations so "SA" never matches "Sacramento"
+    if (abbrev && abbrev.length >= 2) {
+      const escaped = abbrev.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i');
+      if (re.test(selection)) return true;
+    }
+    return false;
+  }
+
+  private extractSavedLine(bet: BetRecommendation): number | null {
+    if (typeof bet.line === 'number' && !isNaN(bet.line)) {
+      return bet.line;
+    }
+    return null;
+  }
+
   public evaluatePredictionOutcome(
     bet: BetRecommendation,
     homeScore: number,
@@ -53,12 +82,16 @@ class AutoLearningEngine {
     const scoreStr = `${awayAbbrev} ${awayScore} - ${homeAbbrev} ${homeScore}`;
 
     const market = bet.marketType;
-    const sel = bet.selection.toLowerCase();
+    const sel = (bet.selection || '').toLowerCase();
 
     // 1. MONEYLINE
     if (market === 'MONEYLINE') {
-      const isPickHome = sel.includes(homeAbbrev.toLowerCase()) || sel.includes(bet.homeTeam?.name?.toLowerCase() || '') || sel.includes('local');
-      if (isPickHome) {
+      const matchHome = this.matchesTeamInSelection(bet.selection, bet.homeTeam) || sel.includes('(local)');
+      const matchAway = this.matchesTeamInSelection(bet.selection, bet.awayTeam) || sel.includes('(visitante)');
+      if (matchHome === matchAway) {
+        return { status: 'PENDING', scoreDetail: `No se pudo identificar el equipo de la selección "${bet.selection}".` };
+      }
+      if (matchHome) {
         return {
           status: homeScore > awayScore ? 'WIN' : 'LOSS',
           scoreDetail: scoreStr
@@ -74,10 +107,20 @@ class AutoLearningEngine {
     // 2. TOTAL (Over / Under)
     if (market === 'TOTAL') {
       const totalPoints = homeScore + awayScore;
-      const matchNumber = bet.selection.match(/(\d+\.?\d*)/);
-      const line = matchNumber ? parseFloat(matchNumber[1]) : (bet.factors?.paceProjected ? bet.factors.paceProjected * 2.2 : 225.5);
+      let line = this.extractSavedLine(bet);
+      if (line === null) {
+        const matchNumber = bet.selection.match(/(?:más de|menos de|over|under|>|<)\s*(\d+(?:\.\d+)?)/i);
+        line = matchNumber ? parseFloat(matchNumber[1]) : null;
+      }
+      if (line === null || isNaN(line)) {
+        return { status: 'PENDING', scoreDetail: `Falta línea guardada para liquidar "${bet.selection}".` };
+      }
 
       const isOver = sel.includes('más') || sel.includes('over') || sel.includes('>');
+      const isUnder = sel.includes('menos') || sel.includes('under') || sel.includes('<');
+      if (isOver === isUnder) {
+        return { status: 'PENDING', scoreDetail: `No se pudo determinar Over/Under en "${bet.selection}".` };
+      }
       if (totalPoints === line) {
         return { status: 'PUSH', scoreDetail: `${scoreStr} (Total: ${totalPoints})` };
       }
@@ -96,11 +139,22 @@ class AutoLearningEngine {
 
     // 3. SPREAD (Handicap)
     if (market === 'SPREAD') {
-      const matchSpread = bet.selection.match(/([+-]?\d+\.?\d*)/);
-      const spread = matchSpread ? parseFloat(matchSpread[1]) : -3.5;
-      const isPickHome = sel.includes(homeAbbrev.toLowerCase()) || sel.includes(bet.homeTeam?.name?.toLowerCase() || '');
+      let spread = this.extractSavedLine(bet);
+      if (spread === null) {
+        const matchSpread = bet.selection.match(/([+-]\d+(?:\.\d+)?)\s*$/);
+        spread = matchSpread ? parseFloat(matchSpread[1]) : null;
+      }
+      if (spread === null || isNaN(spread)) {
+        return { status: 'PENDING', scoreDetail: `Falta línea de hándicap guardada para "${bet.selection}".` };
+      }
 
-      const actualMargin = isPickHome ? (homeScore - awayScore) : (awayScore - homeScore);
+      const matchHome = this.matchesTeamInSelection(bet.selection, bet.homeTeam);
+      const matchAway = this.matchesTeamInSelection(bet.selection, bet.awayTeam);
+      if (matchHome === matchAway) {
+        return { status: 'PENDING', scoreDetail: `No se pudo identificar el equipo del hándicap "${bet.selection}".` };
+      }
+
+      const actualMargin = matchHome ? (homeScore - awayScore) : (awayScore - homeScore);
       const diff = actualMargin + spread;
 
       if (diff === 0) return { status: 'PUSH', scoreDetail: `${scoreStr} (Margen: ${actualMargin})` };
@@ -112,16 +166,30 @@ class AutoLearningEngine {
 
     // 4. TEAM TOTAL
     if (market === 'TEAM_TOTAL') {
-      const isHome = sel.includes(homeAbbrev.toLowerCase()) || sel.includes(bet.homeTeam?.name?.toLowerCase() || '') || sel.includes('local');
-      const teamScore = isHome ? homeScore : awayScore;
-      const matchLine = bet.selection.match(/(\d+\.?\d*)/);
-      const line = matchLine ? parseFloat(matchLine[1]) : 112.5;
-      const isOver = sel.includes('más') || sel.includes('over');
+      const matchHome = this.matchesTeamInSelection(bet.selection, bet.homeTeam) || sel.includes('(local)');
+      const matchAway = this.matchesTeamInSelection(bet.selection, bet.awayTeam) || sel.includes('(visitante)');
+      if (matchHome === matchAway) {
+        return { status: 'PENDING', scoreDetail: `No se pudo identificar el equipo en "${bet.selection}".` };
+      }
+      let line = this.extractSavedLine(bet);
+      if (line === null) {
+        const matchLine = bet.selection.match(/(?:más de|menos de|over|under|>|<)\s*(\d+(?:\.\d+)?)/i);
+        line = matchLine ? parseFloat(matchLine[1]) : null;
+      }
+      if (line === null || isNaN(line)) {
+        return { status: 'PENDING', scoreDetail: `Falta línea guardada para "${bet.selection}".` };
+      }
+      const teamScore = matchHome ? homeScore : awayScore;
+      const isOver = sel.includes('más') || sel.includes('over') || sel.includes('>');
+      const isUnder = sel.includes('menos') || sel.includes('under') || sel.includes('<');
+      if (isOver === isUnder) {
+        return { status: 'PENDING', scoreDetail: `No se pudo determinar Over/Under en "${bet.selection}".` };
+      }
 
       if (teamScore === line) return { status: 'PUSH', scoreDetail: `Puntos: ${teamScore}` };
       return {
         status: (isOver ? teamScore > line : teamScore < line) ? 'WIN' : 'LOSS',
-        scoreDetail: `${isHome ? homeAbbrev : awayAbbrev}: ${teamScore} pts vs línea ${line}`
+        scoreDetail: `${matchHome ? homeAbbrev : awayAbbrev}: ${teamScore} pts vs línea ${line}`
       };
     }
 
@@ -240,6 +308,7 @@ class AutoLearningEngine {
             marketType: pendingBet.marketType,
             marketLabel: pendingBet.marketLabel,
             selection: pendingBet.selection,
+            line: typeof pendingBet.line === 'number' ? pendingBet.line : undefined,
             homeTeam: game.homeTeam,
             awayTeam: game.awayTeam,
             bookOdds: pendingBet.bookOdds,
@@ -247,13 +316,12 @@ class AutoLearningEngine {
           } as unknown as BetRecommendation);
 
         const evalResult = this.evaluatePredictionOutcome(rec, homeScore, awayScore);
-        
-        // 👇 FIX: Si el resultado es PENDING, NO lo guardamos como apuesta liquidada. Lo dejamos pasar.
+
         if (evalResult.status === 'PENDING') {
           continue;
         }
 
-        const closingOdds = pendingBet.closingOdds || pendingBet.bookOdds;
+        const closingOdds = typeof pendingBet.closingOdds === 'number' && pendingBet.closingOdds > 1 ? pendingBet.closingOdds : undefined;
 
         const settled = auditManager.settleBet(pendingBet.id, evalResult.status, evalResult.scoreDetail, closingOdds);
         if (settled) {
@@ -292,8 +360,8 @@ class AutoLearningEngine {
             }
 
             const stake = rec.suggestedStake > 0 ? rec.suggestedStake : 25;
-            const closingOdds = rec.closingOdds || rec.bookOdds;
-            const clvPct = closingOdds > 1 ? Number(((rec.bookOdds / closingOdds - 1) * 100).toFixed(2)) : 0;
+            const closingOdds = typeof rec.closingOdds === 'number' && rec.closingOdds > 1 ? rec.closingOdds : undefined;
+            const clvPct = closingOdds ? Number(((rec.bookOdds / closingOdds - 1) * 100).toFixed(2)) : undefined;
             const pnl =
               evalResult.status === 'WIN'
                 ? Number((stake * (rec.bookOdds - 1)).toFixed(2))
@@ -310,7 +378,7 @@ class AutoLearningEngine {
               marketLabel: rec.marketLabel,
               selection: rec.selection,
               line: typeof rec.line === 'number' ? rec.line : null,
-              bookmaker: rec.bookmakers?.bestBook || 'DraftKings',
+              bookmaker: rec.bookmakers?.bestBook || 'ESPN Consensus',
               bookOdds: rec.bookOdds,
               modelProb: rec.modelProb,
               impliedProb: rec.bookImpliedProb,

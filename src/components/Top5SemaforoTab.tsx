@@ -47,7 +47,6 @@ export const Top5SemaforoTab: React.FC<Top5SemaforoTabProps> = ({
 
     // Calcular puntuación compuesta (Probabilidad + Edge + EV + Confianza) en escala 0-100
     const scored = recommendations.map((bet) => {
-      const sharpBonus = bet.sharpSignal?.isSharpAction ? 4.0 : bet.sharpSignal?.isTrapLine ? -6.0 : 0;
       const confNorm = (bet.confidenceScore || 75) * 0.25;
       const quantScore = Number(
         Math.min(
@@ -57,8 +56,7 @@ export const Top5SemaforoTab: React.FC<Top5SemaforoTabProps> = ({
             bet.modelProb * 0.55 +
               bet.edge * 2.2 +
               bet.evPct * 0.4 +
-              confNorm +
-              sharpBonus
+              confNorm
           )
         ).toFixed(1)
       );
@@ -92,11 +90,7 @@ export const Top5SemaforoTab: React.FC<Top5SemaforoTabProps> = ({
 
     return selectedFive.map((item, idx) => {
       const rank = idx + 1;
-      const rationale = `Convergencia matemática (${item.bet.modelProb.toFixed(1)}% Prob. Real, +${item.bet.edge.toFixed(2)}% Edge, Ritmo ${item.bet.factors.paceProjected} poss). ${
-        item.bet.sharpSignal?.isSharpAction
-          ? 'Respaldada por flujo de dinero inteligente (Sharp).'
-          : 'Eficiencia ofensiva/defensiva y descanso ponderados.'
-      }`;
+      const rationale = `Convergencia matemática (${item.bet.modelProb.toFixed(1)}% Prob. Real, +${item.bet.edge.toFixed(2)}% Edge, Ritmo ${item.bet.factors.paceProjected} poss). Eficiencia ofensiva/defensiva y descanso ponderados.`;
 
       return {
         rank,
@@ -131,7 +125,7 @@ export const Top5SemaforoTab: React.FC<Top5SemaforoTabProps> = ({
               Top 5
             </h2>
             <p className={`text-xs ${isDark ? 'text-zinc-400' : 'text-slate-600'}`}>
-              Las 5 mejores propuestas del día según Probabilidad del Modelo, Ventaja (+EV), Flujo Sharp y filtros globales activos.
+              Las 5 mejores propuestas del día según Probabilidad del Modelo, Ventaja (+EV) y filtros globales activos.
             </p>
           </div>
         </div>
@@ -209,12 +203,6 @@ export const Top5SemaforoTab: React.FC<Top5SemaforoTabProps> = ({
                         >
                           {bet.marketLabel}
                         </span>
-
-                        {bet.sharpSignal?.isSharpAction && (
-                          <span className="rounded-md bg-cyan-950 border border-cyan-500/40 px-2 py-0.5 text-[10px] font-black text-cyan-300">
-                            🐋 DINERO SHARP
-                          </span>
-                        )}
 
                         {bet.bookmakers?.bestBook && (
                           <span className="text-[10px] font-mono text-emerald-400 font-semibold">

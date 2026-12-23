@@ -157,13 +157,8 @@ app.get('/api/nba/overview', async (req, res) => {
       }
     }
 
-    let events = scoreboard.events || [];
-    let effectiveSource = source;
-    if (!events || events.length === 0) {
-      const fallbackPayload = espnClient.generateFallbackScoreboard();
-      events = fallbackPayload.events || [];
-      effectiveSource = 'FALLBACK';
-    }
+    const events = scoreboard.events || [];
+    const effectiveSource = source;
     const bankroll = auditManager.getBankroll();
     const queryBankroll = Number(req.query.bankroll);
     const activeBankroll = !isNaN(queryBankroll) && queryBankroll > 0 ? queryBankroll : bankroll.currentBankroll;
@@ -338,8 +333,6 @@ app.post('/api/model/factors', (req, res) => {
     const bestBook = bet.bookmakers?.bestBook || 'Consenso';
     const bestOdds = bet.bookmakers?.bestOdds || bet.bookOdds;
     const extraEv = bet.bookmakers?.extraEvPct || 0;
-    const sharpNote = bet.sharpSignal?.divergenceNote || 'Flujo de volumen equilibrado.';
-
     const b = bet.bookOdds - 1;
     const p = bet.modelProb / 100;
     const q = 1 - p;
@@ -351,7 +344,7 @@ app.post('/api/model/factors', (req, res) => {
       summary: `Edge (+EV) cuantificado en +${bet.edge}%: Fórmula unificada Edge = (Probabilidad Real × (Cuota - 1)) - (1 - Probabilidad Real) con Probabilidad Real de ${bet.modelProb}% y Cuota ${bet.bookOdds} (${bestBook}).`,
       edgeRationale: `Ajuste dinámico L5/L10: Local NetRtg (${l5NetHome}) vs Visitante (${l5NetAway}). Ritmo proyectado a ${pace} posesiones/48m con impacto de descanso/fatiga de ${fatigueAdv > 0 ? `+${fatigueAdv}` : fatigueAdv} pts y ajuste de bajas de ${injuryShift > 0 ? `+${injuryShift}` : injuryShift} pts.`,
       riskRating: bet.edge >= 6.0 ? 'Bajo' : bet.edge >= 3.0 ? 'Medio' : 'Alto',
-      matchupKey: `${sharpNote}`,
+      matchupKey: `Mejor cuota disponible en misma línea: ${bestBook} @ ${bestOdds}${extraEv ? ` (EV ${extraEv > 0 ? '+' : ''}${extraEv}%)` : ''}.`,
       tacticalInsight: `Criterio de Kelly (25% fraccional, tope máx 3%): $f^* = \\min(3\\%, \\frac{b \\cdot p - q}{b} \\times 0.25) = ${fractionalKelly}\\%$ del bankroll actual ($${bet.suggestedStake}).`
     };
 
@@ -446,7 +439,7 @@ app.post('/api/audit/reset', async (req, res) => {
 
 // API Route: Self-Calibration Engine Recalibration Trigger
 app.post('/api/calibration/recalibrate', async (req, res) => {
-  const cloudQualified = await getQualifiedCalibrationBetsFromUptash(500);
+  const cloudQualified = await getQualifiedCalibrationBetsFromUptash();
   const localLogs = auditManager.getAuditLogs();
   const seenIds = new Set(cloudQualified.map((b) => b.id));
   const combined = [...cloudQualified, ...localLogs.filter((l) => !seenIds.has(l.id))];
@@ -459,7 +452,7 @@ app.post('/api/calibration/recalibrate', async (req, res) => {
 app.post('/api/learning/simulate', async (req, res) => {
   try {
     const { data: scoreboard } = await espnClient.getScoreboard();
-    const events = scoreboard.events || espnClient.generateFallbackScoreboard().events || [];
+    const events = scoreboard.events || [];
     const bankroll = auditManager.getBankroll();
     const allRecs: any[] = [];
     const gamesList: any[] = [];
@@ -493,10 +486,14 @@ app.get('/api/learning/logs', (req, res) => {
   });
 });
 
-// API Route: Historical Backtesting Engine
-app.post('/api/backtest', (req, res) => {
+// API Route: Historical Backtesting Engine (strictly real settled history)
+app.post('/api/backtest', async (req, res) => {
   try {
-    const result = runBacktestSimulation(req.body);
+    const cloudQualified = await getQualifiedCalibrationBetsFromUptash();
+    const localLogs = auditManager.getAuditLogs();
+    const seenIds = new Set(cloudQualified.map((b) => b.id));
+    const realHistory = [...cloudQualified, ...localLogs.filter((l) => !seenIds.has(l.id))];
+    const result = runBacktestSimulation({ ...(req.body || {}), realHistory });
     res.json({ success: true, result });
   } catch (err: any) {
     res.status(500).json({ success: false, error: err.message });

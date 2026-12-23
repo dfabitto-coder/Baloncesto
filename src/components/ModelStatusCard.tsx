@@ -61,11 +61,11 @@ export const ModelStatusCard: React.FC<ModelStatusCardProps> = ({
               <span className={`rounded px-2 py-0.5 font-mono text-[10px] font-bold border ${
                 isDark ? 'bg-purple-500/20 text-purple-300 border-purple-500/30' : 'bg-purple-100 text-purple-800 border-purple-300'
               }`}>
-                {modelState?.version || 'v2.4-PlattCalibrated'}
+                {modelState?.version || 'v3.0-CollectingEvidence'}
               </span>
             </h3>
             <p className={`text-[11px] ${isDark ? 'text-zinc-400' : 'text-slate-500'}`}>
-              Bucle continuo de minimización de Brier Score mediante Platt Scaling
+              Comparación continua Modelo vs Mercado (se calibra al alcanzar 200 resultados liquidados)
             </p>
           </div>
         </div>
@@ -89,13 +89,15 @@ export const ModelStatusCard: React.FC<ModelStatusCardProps> = ({
           isDark ? 'bg-zinc-950/80 border-zinc-800' : 'bg-slate-50 border-slate-200 shadow-sm'
         }`}>
           <span className={`text-[10px] block uppercase font-sans font-bold ${isDark ? 'text-zinc-500' : 'text-slate-500'}`}>
-            Brier Score
+            Brier Modelo / Mercado
           </span>
           <span className="text-lg font-extrabold text-purple-500 dark:text-purple-400">
             {modelState?.brierScore ?? '0.000'}
           </span>
           <span className={`text-[10px] block ${isDark ? 'text-zinc-400' : 'text-slate-600'}`}>
-            Err. Calibración: {modelState?.calibrationErrorPct ?? '0.0'}%
+            {typeof modelState?.marketBrierScore === 'number'
+              ? `Mkt: ${modelState.marketBrierScore.toFixed(4)} (${(modelState.brierDiffVsMarket ?? 0) > 0 ? '+' : ''}${(modelState.brierDiffVsMarket ?? 0).toFixed(4)})`
+              : `Err. Calibración: ${modelState?.calibrationErrorPct ?? '0.0'}%`}
           </span>
         </div>
 
@@ -117,13 +119,13 @@ export const ModelStatusCard: React.FC<ModelStatusCardProps> = ({
           isDark ? 'bg-zinc-950/80 border-zinc-800' : 'bg-slate-50 border-slate-200 shadow-sm'
         }`}>
           <span className={`text-[10px] block uppercase font-sans font-bold ${isDark ? 'text-zinc-500' : 'text-slate-500'}`}>
-            Platt Scaling
+            Mezcla vs Mercado
           </span>
           <span className={`text-sm font-extrabold ${isDark ? 'text-white' : 'text-slate-900'}`}>
-            Slope: {modelState?.plattSlope ?? '1.000'}
+            Peso: {typeof modelState?.marketBlendWeight === 'number' ? `${Math.round(modelState.marketBlendWeight * 100)}%` : 'Sin calibrar'}
           </span>
           <span className={`text-[10px] block ${isDark ? 'text-zinc-400' : 'text-slate-600'}`}>
-            Interc: {modelState?.plattIntercept ?? '0.000'}
+            {(modelState?.sampleSize ?? 0) >= 200 ? `Interc: ${modelState?.plattIntercept ?? '0.000'}` : `${modelState?.sampleSize ?? 0}/200 muestras`}
           </span>
         </div>
 

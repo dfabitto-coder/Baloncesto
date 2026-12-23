@@ -91,8 +91,6 @@ class AuditAndBankrollManager {
       suggestedStake: bet.stake,
       actualStake: bet.stake,
       resultStatus: 'PENDING',
-      closingOdds: bet.bookOdds,
-      clvPct: 0,
       pnl: 0,
       simulated: this.bankroll.isPaperTrading,
       timestamp: new Date().toISOString()

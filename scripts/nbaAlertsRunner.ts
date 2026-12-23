@@ -39,16 +39,38 @@ function parseEspnAmericanOdds(val: unknown): number | null {
   return num > 0 ? Number((num / 100 + 1).toFixed(2)) : Number((100 / Math.abs(num) + 1).toFixed(2));
 }
 
+function matchesTeamStrict(
+  selection: string,
+  team?: { abbreviation?: string; name?: string; displayName?: string }
+): boolean {
+  if (!selection || !team) return false;
+  const sel = selection.toLowerCase();
+  const displayName = (team.displayName || '').toLowerCase().trim();
+  const name = (team.name || '').toLowerCase().trim();
+  const abbrev = (team.abbreviation || '').toLowerCase().trim();
+
+  if (displayName && sel.includes(displayName)) return true;
+  if (name && name.length >= 4 && sel.includes(name)) return true;
+  if (abbrev && abbrev.length >= 2) {
+    const escaped = abbrev.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i');
+    if (re.test(selection)) return true;
+  }
+  return false;
+}
+
 function extractClosingOddsFromEspnEvent(gameEvent: any, marketType: string, selection: string): number | null {
   const oddsObj = gameEvent?.competitions?.[0]?.odds?.[0];
   if (!oddsObj) return null;
   const homeComp = gameEvent.competitions?.[0]?.competitors?.find((c: any) => c.homeAway === 'home');
-  const homeName = (homeComp?.team?.displayName || homeComp?.team?.name || '').toLowerCase();
-  const homeAbbrev = (homeComp?.team?.abbreviation || '').toLowerCase();
+  const awayComp = gameEvent.competitions?.[0]?.competitors?.find((c: any) => c.homeAway === 'away');
   const sel = (selection || '').toLowerCase();
-  const isHome = Boolean((homeName && sel.includes(homeName)) || (homeAbbrev && sel.includes(homeAbbrev)) || sel.includes('local'));
+  const matchHome = matchesTeamStrict(selection, homeComp?.team) || sel.includes('(local)');
+  const matchAway = matchesTeamStrict(selection, awayComp?.team) || sel.includes('(visitante)');
+  const isHome = matchHome && !matchAway ? true : matchAway && !matchHome ? false : null;
 
   if (marketType === 'MONEYLINE') {
+    if (isHome === null) return null;
     return (
       parseEspnAmericanOdds(isHome ? oddsObj?.moneyline?.home?.close?.odds : oddsObj?.moneyline?.away?.close?.odds) ||
       (isHome ? oddsObj?.homeTeamOdds?.decimalOdds : oddsObj?.awayTeamOdds?.decimalOdds) ||
@@ -56,10 +78,13 @@ function extractClosingOddsFromEspnEvent(gameEvent: any, marketType: string, sel
     );
   }
   if (marketType === 'SPREAD') {
+    if (isHome === null) return null;
     return parseEspnAmericanOdds(isHome ? oddsObj?.pointSpread?.home?.close?.odds : oddsObj?.pointSpread?.away?.close?.odds);
   }
   if (marketType === 'TOTAL') {
     const isOver = sel.includes('más') || sel.includes('over') || sel.includes('>');
+    const isUnder = sel.includes('menos') || sel.includes('under') || sel.includes('<');
+    if (isOver === isUnder) return null;
     return parseEspnAmericanOdds(isOver ? oddsObj?.total?.over?.close?.odds : oddsObj?.total?.under?.close?.odds);
   }
   return null;
@@ -93,29 +118,30 @@ async function syncTelegramHistory(evaluatedBets: any[], allEvents: any[] = []):
         const isWin = matchedBet.resultStatus === 'WIN';
         const stake = Number(hist.suggestedStake || matchedBet.actualStake || matchedBet.suggestedStake) || 10;
         const pnl = isWin ? Number((stake * (hist.odds - 1)).toFixed(2)) : -stake;
-        const closingOdds = Number(matchedBet.closingOdds || hist.closingOdds || hist.odds);
-        const clvPct = closingOdds > 1 ? Number(((hist.odds / closingOdds - 1) * 100).toFixed(2)) : 0;
+        const closingOdds = Number(matchedBet.closingOdds || hist.closingOdds) || undefined;
+        const clvPct = closingOdds && closingOdds > 1 ? Number(((hist.odds / closingOdds - 1) * 100).toFixed(2)) : undefined;
 
         return {
           ...hist,
           status: isWin ? 'ganado' : 'perdido',
           pnl,
-          closingOdds,
-          clvPct,
+          ...(closingOdds ? { closingOdds, clvPct } : {}),
           actualScore: matchedBet.actualScore || hist.actualScore,
           settledAt: new Date().toISOString()
         };
       }
 
-      // Respaldo directo contra ESPN por gameId o nombre del partido si ya rotó fuera de nba:pending_bets
+      // Respaldo directo contra ESPN por gameId o nombre completo del partido si ya rotó fuera de nba:pending_bets
       if (allEvents.length > 0) {
         const gameEvent = allEvents.find((e: any) => {
           if (hist.gameId && String(e.id) === String(hist.gameId)) return true;
           const comp = e.competitions?.[0];
-          const homeName = comp?.competitors?.find((c: any) => c.homeAway === 'home')?.team?.name?.toLowerCase() || '';
-          const awayName = comp?.competitors?.find((c: any) => c.homeAway === 'away')?.team?.name?.toLowerCase() || '';
+          const homeCompTeam = comp?.competitors?.find((c: any) => c.homeAway === 'home')?.team;
+          const awayCompTeam = comp?.competitors?.find((c: any) => c.homeAway === 'away')?.team;
+          const homeFull = (homeCompTeam?.displayName || homeCompTeam?.name || '').toLowerCase();
+          const awayFull = (awayCompTeam?.displayName || awayCompTeam?.name || '').toLowerCase();
           const mName = (hist.matchName || '').toLowerCase();
-          return Boolean(homeName && awayName && mName.includes(homeName) && mName.includes(awayName));
+          return Boolean(homeFull && awayFull && mName.includes(homeFull) && mName.includes(awayFull));
         });
 
         const isFinal = Boolean(
@@ -135,8 +161,17 @@ async function syncTelegramHistory(evaluatedBets: any[], allEvents: any[] = []):
                 gameId: String(gameEvent.id),
                 marketType: inferredMarket,
                 selection: hist.selectionName,
-                homeTeam: { abbrev: homeComp?.team?.abbreviation, name: homeComp?.team?.name },
-                awayTeam: { abbrev: awayComp?.team?.abbreviation, name: awayComp?.team?.name },
+                line: typeof hist.line === 'number' ? hist.line : undefined,
+                homeTeam: {
+                  abbrev: homeComp?.team?.abbreviation,
+                  name: homeComp?.team?.name,
+                  displayName: homeComp?.team?.displayName
+                },
+                awayTeam: {
+                  abbrev: awayComp?.team?.abbreviation,
+                  name: awayComp?.team?.name,
+                  displayName: awayComp?.team?.displayName
+                },
                 bookOdds: hist.odds
               } as any,
               homeScore,
@@ -150,16 +185,14 @@ async function syncTelegramHistory(evaluatedBets: any[], allEvents: any[] = []):
               const pnl = isWin ? Number((stake * (hist.odds - 1)).toFixed(2)) : -stake;
               const closingOdds =
                 extractClosingOddsFromEspnEvent(gameEvent, inferredMarket, hist.selectionName) ||
-                hist.closingOdds ||
-                hist.odds;
-              const clvPct = closingOdds > 1 ? Number(((hist.odds / closingOdds - 1) * 100).toFixed(2)) : 0;
+                (typeof hist.closingOdds === 'number' && hist.closingOdds > 1 ? hist.closingOdds : undefined);
+              const clvPct = closingOdds && closingOdds > 1 ? Number(((hist.odds / closingOdds - 1) * 100).toFixed(2)) : undefined;
 
               return {
                 ...hist,
                 status: isWin ? 'ganado' : 'perdido',
                 pnl,
-                closingOdds,
-                clvPct,
+                ...(closingOdds ? { closingOdds, clvPct } : {}),
                 actualScore: evalResult.scoreDetail,
                 settledAt: new Date().toISOString()
               };
@@ -197,7 +230,7 @@ async function autoSettlePendingBets(forceCalibrationCheck = false) {
     if (pendingBets.length === 0 && !hasPendingTelegram) {
       console.log('✅ No hay apuestas pendientes en Upstash ni en Telegram.');
       if (forceCalibrationCheck) {
-        const qualifiedBets = await getQualifiedCalibrationBetsFromUptash(500);
+        const qualifiedBets = await getQualifiedCalibrationBetsFromUptash();
         if (qualifiedBets.length > 0) {
           const calState = calibrationEngine.recalibrate(qualifiedBets);
           await saveModelCalibrationToUptash(calState);
@@ -209,10 +242,10 @@ async function autoSettlePendingBets(forceCalibrationCheck = false) {
     console.log(`📦 Encontradas ${pendingBets.length} apuestas en Upstash.`);
 
     const { data: scoreboard } = await espnClient.getScoreboard(undefined, true);
-    const recentEvents = await espnClient.getRecentFinishedEvents();
+    const recentEvents = await espnClient.getRecentFinishedEvents(7);
     const allEvents = [...(scoreboard.events || []), ...(recentEvents || [])];
 
-    console.log(`🏀 ESPN devolvió ${allEvents.length} partidos (hoy + recientes) para evaluar.`);
+    console.log(`🏀 ESPN devolvió ${allEvents.length} partidos (hoy + últimos 7 días) para evaluar.`);
 
     let settledCount = 0;
     const updatedBets = [];
@@ -248,8 +281,17 @@ async function autoSettlePendingBets(forceCalibrationCheck = false) {
       try {
         const mockRec: any = {
           ...bet,
-          homeTeam: { abbrev: homeComp?.team?.abbreviation, name: homeComp?.team?.name },
-          awayTeam: { abbrev: awayComp?.team?.abbreviation, name: awayComp?.team?.name }
+          line: typeof bet.line === 'number' ? bet.line : undefined,
+          homeTeam: {
+            abbrev: homeComp?.team?.abbreviation,
+            name: homeComp?.team?.name,
+            displayName: homeComp?.team?.displayName
+          },
+          awayTeam: {
+            abbrev: awayComp?.team?.abbreviation,
+            name: awayComp?.team?.name,
+            displayName: awayComp?.team?.displayName
+          }
         };
 
         const evalResult = autoLearningEngine.evaluatePredictionOutcome(mockRec, homeScore, awayScore);
@@ -272,10 +314,11 @@ async function autoSettlePendingBets(forceCalibrationCheck = false) {
 
         const realClosing =
           extractClosingOddsFromEspnEvent(gameEvent, bet.marketType, bet.selection) ||
-          bet.closingOdds ||
-          bet.bookOdds;
-        bet.closingOdds = realClosing;
-        bet.clvPct = realClosing > 1 ? Number(((bet.bookOdds / realClosing - 1) * 100).toFixed(2)) : 0;
+          (typeof bet.closingOdds === 'number' && bet.closingOdds > 1 ? bet.closingOdds : undefined);
+        if (realClosing && realClosing > 1) {
+          bet.closingOdds = realClosing;
+          bet.clvPct = Number(((bet.bookOdds / realClosing - 1) * 100).toFixed(2));
+        }
 
         updatedBets.push(bet);
         settledCount++;
@@ -296,11 +339,11 @@ async function autoSettlePendingBets(forceCalibrationCheck = false) {
     const telegramSettled = await syncTelegramHistory(updatedBets, allEvents);
 
     if (settledCount > 0 || telegramSettled > 0 || forceCalibrationCheck) {
-      const qualifiedBets = await getQualifiedCalibrationBetsFromUptash(500);
+      const qualifiedBets = await getQualifiedCalibrationBetsFromUptash();
       const calState = calibrationEngine.recalibrate(qualifiedBets);
       await saveModelCalibrationToUptash(calState);
       console.log(
-        `📐 Calibración guardada (${calState.version}): ${calState.sampleSize} muestras reales calificadas | activa=${Boolean(calState.calibrated)}`
+        `📐 Calibración guardada (${calState.version}): ${calState.sampleSize} muestras reales calificadas | Modelo BS=${calState.brierScore} vs Mercado BS=${calState.marketBrierScore ?? 'N/A'} | activa=${Boolean(calState.calibrated)}`
       );
     }
   } catch (error) {
@@ -419,8 +462,8 @@ async function main() {
   // 1️⃣ PRIMERO: Auto-liquidamos partidos finalizados, sincronizamos Telegram y actualizamos calibración
   await autoSettlePendingBets(!savedCalibration);
 
-  // Memoria exclusiva de Telegram para ajuste suave por segmento
-  const telegramMemory = await getSettledTelegramHistoryFromUptash(1000);
+  // Memoria exclusiva de Telegram para ajuste suave por segmento (sin límite)
+  const telegramMemory = await getSettledTelegramHistoryFromUptash();
   console.log(`🧠 Memoria Telegram cargada: ${telegramMemory.length} picks liquidados disponibles para pesos por segmento.`);
 
   // 2️⃣ SEGUNDO: Buscamos partidos nuevos y enviamos el Top 2 deduplicado

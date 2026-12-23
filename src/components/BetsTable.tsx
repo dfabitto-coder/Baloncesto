@@ -173,22 +173,11 @@ export const BetsTable: React.FC<BetsTableProps> = ({
                   </span>
                 </div>
 
-                {/* Selection Pick & IDEA 3 Sharp Signals */}
+                {/* Selection Pick */}
                 <div className="flex items-start justify-between gap-1 mb-2">
                   <div className="text-sm font-extrabold">
                     {bet.selection}
                   </div>
-                  {/* IDEA 3: Sharp Action Badge */}
-                  {bet.sharpSignal?.isSharpAction && (
-                    <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded font-black bg-cyan-950 border border-cyan-500/50 text-cyan-300 animate-pulse">
-                      🐋 SHARP
-                    </span>
-                  )}
-                  {bet.sharpSignal?.isTrapLine && (
-                    <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded font-black bg-rose-950 border border-rose-500/50 text-rose-300">
-                      ⚠️ TRAMPA
-                    </span>
-                  )}
                 </div>
 
                 {/* IDEA 2: Line Shopping Mini-Bar */}
@@ -225,17 +214,11 @@ export const BetsTable: React.FC<BetsTableProps> = ({
                   </div>
                 </div>
 
-                {/* Kelly Stake & IDEA 3 CLV */}
+                {/* Kelly Stake */}
                 <div className="flex items-center justify-between text-xs mb-3 font-mono">
                   <span className={`text-[11px] ${isDark ? 'text-zinc-400' : 'text-slate-600'}`}>
                     Stake Kelly: <strong className={isDark ? 'text-white' : 'text-slate-900 font-bold'}>{formatStake(bet.suggestedStake, currency)}</strong> ({(bet.kellyFraction * 100).toFixed(2)}%)
                   </span>
-
-                  {bet.sharpSignal?.expectedClvPct ? (
-                    <span className="rounded bg-purple-500/10 px-1.5 py-0.5 text-[10px] text-purple-400 font-semibold border border-purple-500/20">
-                      CLV: +{bet.sharpSignal.expectedClvPct}%
-                    </span>
-                  ) : null}
                 </div>
 
                 {/* Touch Action: Statistical Breakdown (No Betting Buttons) */}
@@ -267,41 +250,22 @@ export const BetsTable: React.FC<BetsTableProps> = ({
                   <div className={`mt-2 p-2.5 rounded-lg text-[11px] font-mono space-y-2 border ${
                     isDark ? 'bg-zinc-950 border-zinc-800 text-zinc-400' : 'bg-slate-50 border-slate-200 text-slate-600'
                   }`}>
-                    {/* IDEA 2: Line Shopping All Books */}
-                    {bet.bookmakers && (
+                    {/* Line Shopping: Real quotes on the exact same line */}
+                    {bet.bookmakers && (bet.bookmakers.quotes?.length || 0) > 0 && (
                       <div className="space-y-1">
-                        <span className="text-[10px] text-zinc-500 uppercase block font-bold">Comparativa Multicasa de Cuotas:</span>
-                        <div className="grid grid-cols-4 gap-1 text-center">
-                          <div className={`p-1 rounded border ${bet.bookmakers.bestBook === 'Pinnacle' ? 'border-emerald-500 bg-emerald-500/10 text-emerald-400 font-bold' : 'border-zinc-800 bg-zinc-900'}`}>
-                            <span className="text-[9px] block text-zinc-500">Pinnacle</span>
-                            {bet.bookmakers.pinnacle.toFixed(2)}
-                          </div>
-                          <div className={`p-1 rounded border ${bet.bookmakers.bestBook === 'Bet365' ? 'border-emerald-500 bg-emerald-500/10 text-emerald-400 font-bold' : 'border-zinc-800 bg-zinc-900'}`}>
-                            <span className="text-[9px] block text-zinc-500">Bet365</span>
-                            {bet.bookmakers.bet365.toFixed(2)}
-                          </div>
-                          <div className={`p-1 rounded border ${bet.bookmakers.bestBook === 'DraftKings' ? 'border-emerald-500 bg-emerald-500/10 text-emerald-400 font-bold' : 'border-zinc-800 bg-zinc-900'}`}>
-                            <span className="text-[9px] block text-zinc-500">DraftKings</span>
-                            {bet.bookmakers.draftkings.toFixed(2)}
-                          </div>
-                          <div className={`p-1 rounded border ${bet.bookmakers.bestBook === 'FanDuel' ? 'border-emerald-500 bg-emerald-500/10 text-emerald-400 font-bold' : 'border-zinc-800 bg-zinc-900'}`}>
-                            <span className="text-[9px] block text-zinc-500">FanDuel</span>
-                            {bet.bookmakers.fanduel.toFixed(2)}
-                          </div>
+                        <span className="text-[10px] text-zinc-500 uppercase block font-bold">Comparativa Multicasa (Misma línea):</span>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 text-center">
+                          {bet.bookmakers.quotes!.map((q, idx) => (
+                            <div
+                              key={`${q.bookmaker}-${idx}`}
+                              className={`p-1 rounded border ${bet.bookmakers!.bestBook === q.bookmaker ? 'border-emerald-500 bg-emerald-500/10 text-emerald-400 font-bold' : 'border-zinc-800 bg-zinc-900'}`}
+                            >
+                              <span className="text-[9px] block text-zinc-500 truncate">{q.bookmaker}</span>
+                              {q.odds.toFixed(2)}
+                              {typeof q.line === 'number' && <span className="text-[8px] block text-zinc-500">({q.line > 0 ? `+${q.line}` : q.line})</span>}
+                            </div>
+                          ))}
                         </div>
-                      </div>
-                    )}
-
-                    {/* IDEA 3: Sharp vs Public Volume Breakdown */}
-                    {bet.sharpSignal && (
-                      <div className="space-y-1 pt-1 border-t border-zinc-800">
-                        <div className="flex justify-between text-[10px]">
-                          <span>Boletos del Público: <strong className="text-zinc-200">{bet.sharpSignal.publicTicketsPct}%</strong></span>
-                          <span>Volumen Sharp: <strong className="text-cyan-400">{bet.sharpSignal.sharpMoneyPct}%</strong></span>
-                        </div>
-                        <p className="text-[10px] text-zinc-400 font-sans leading-tight">
-                          {bet.sharpSignal.divergenceNote}
-                        </p>
                       </div>
                     )}
 
@@ -481,31 +445,9 @@ export const BetsTable: React.FC<BetsTableProps> = ({
                           <span className={`font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
                             {bet.selection}
                           </span>
-                          {/* IDEA 3: Sharp Action Badge */}
-                          {bet.sharpSignal?.isSharpAction && (
-                            <span
-                              className="rounded px-1.5 py-0.2 text-[9px] font-black bg-cyan-950 border border-cyan-500/50 text-cyan-300 animate-pulse"
-                              title={bet.sharpSignal.divergenceNote}
-                            >
-                              🐋 SHARP
-                            </span>
-                          )}
-                          {bet.sharpSignal?.isTrapLine && (
-                            <span
-                              className="rounded px-1.5 py-0.2 text-[9px] font-black bg-rose-950 border border-rose-500/50 text-rose-300"
-                              title={bet.sharpSignal.divergenceNote}
-                            >
-                              ⚠️ TRAMPA
-                            </span>
-                          )}
                         </div>
                         <div className="flex items-center space-x-2 text-[10px] text-zinc-500">
                           <span>{bet.marketLabel}</span>
-                          {bet.sharpSignal?.expectedClvPct ? (
-                            <span className="text-purple-400 font-mono">
-                              CLV: +{bet.sharpSignal.expectedClvPct}%
-                            </span>
-                          ) : null}
                         </div>
                       </td>
 
@@ -601,28 +543,25 @@ export const BetsTable: React.FC<BetsTableProps> = ({
                         <td colSpan={8} className={`px-6 py-4 border-y font-mono text-xs space-y-3 ${
                           isDark ? 'border-zinc-800 text-zinc-300' : 'border-slate-200 text-slate-700'
                         }`}>
-                          {/* Row 1: Line Shopping All Books */}
-                          {bet.bookmakers && (
-                            <div className="p-2.5 rounded-xl border border-zinc-800 bg-zinc-900/60 flex items-center justify-between">
+                          {/* Row 1: Line Shopping All Real Books on the Same Line */}
+                          {bet.bookmakers && (bet.bookmakers.quotes?.length || 0) > 0 && (
+                            <div className="p-2.5 rounded-xl border border-zinc-800 bg-zinc-900/60 flex flex-wrap items-center justify-between gap-2">
                               <div className="flex items-center space-x-2">
                                 <Scale className="h-4 w-4 text-emerald-400" />
                                 <span className="font-sans font-bold text-[11px] uppercase tracking-wider text-zinc-300">
-                                  Comparador Multicasa de Cuotas (Line Shopping):
+                                  Comparador Multicasa (Misma línea):
                                 </span>
                               </div>
-                              <div className="flex items-center space-x-3 text-xs">
-                                <span className={`px-2 py-1 rounded border ${bet.bookmakers.bestBook === 'Pinnacle' ? 'border-emerald-500 bg-emerald-500/20 text-emerald-400 font-bold' : 'border-zinc-800 bg-zinc-900'}`}>
-                                  Pinnacle: <strong>{bet.bookmakers.pinnacle.toFixed(2)}</strong>
-                                </span>
-                                <span className={`px-2 py-1 rounded border ${bet.bookmakers.bestBook === 'Bet365' ? 'border-emerald-500 bg-emerald-500/20 text-emerald-400 font-bold' : 'border-zinc-800 bg-zinc-900'}`}>
-                                  Bet365: <strong>{bet.bookmakers.bet365.toFixed(2)}</strong>
-                                </span>
-                                <span className={`px-2 py-1 rounded border ${bet.bookmakers.bestBook === 'DraftKings' ? 'border-emerald-500 bg-emerald-500/20 text-emerald-400 font-bold' : 'border-zinc-800 bg-zinc-900'}`}>
-                                  DraftKings: <strong>{bet.bookmakers.draftkings.toFixed(2)}</strong>
-                                </span>
-                                <span className={`px-2 py-1 rounded border ${bet.bookmakers.bestBook === 'FanDuel' ? 'border-emerald-500 bg-emerald-500/20 text-emerald-400 font-bold' : 'border-zinc-800 bg-zinc-900'}`}>
-                                  FanDuel: <strong>{bet.bookmakers.fanduel.toFixed(2)}</strong>
-                                </span>
+                              <div className="flex flex-wrap items-center gap-2 text-xs">
+                                {bet.bookmakers.quotes!.map((q, idx) => (
+                                  <span
+                                    key={`${q.bookmaker}-${idx}`}
+                                    className={`px-2 py-1 rounded border ${bet.bookmakers!.bestBook === q.bookmaker ? 'border-emerald-500 bg-emerald-500/20 text-emerald-400 font-bold' : 'border-zinc-800 bg-zinc-900'}`}
+                                  >
+                                    {q.bookmaker}: <strong>{q.odds.toFixed(2)}</strong>
+                                    {typeof q.line === 'number' && <span className="text-[10px] text-zinc-400 ml-1">({q.line > 0 ? `+${q.line}` : q.line})</span>}
+                                  </span>
+                                ))}
                                 <span className="text-emerald-400 font-bold font-sans text-[11px]">
                                   {bet.edge > 0 ? `+${bet.edge.toFixed(2)}%` : `${bet.edge.toFixed(2)}%`} EV
                                 </span>
@@ -630,23 +569,8 @@ export const BetsTable: React.FC<BetsTableProps> = ({
                             </div>
                           )}
 
-                          {/* Row 2: Sharp Money & Factors Grid */}
-                          <div className="grid grid-cols-4 gap-4">
-                            {bet.sharpSignal ? (
-                              <div className="col-span-2 p-2 rounded-lg bg-zinc-900/40 border border-zinc-800 font-sans">
-                                <span className="text-[10px] text-zinc-500 uppercase block font-bold font-mono mb-1">
-                                  Flujo de Apuestas y Dinero Inteligente (Sharp Action):
-                                </span>
-                                <div className="flex items-center justify-between text-xs font-mono mb-1">
-                                  <span>Boletos: <strong>{bet.sharpSignal.publicTicketsPct}%</strong></span>
-                                  <span>Volumen Real: <strong className="text-cyan-400">{bet.sharpSignal.sharpMoneyPct}%</strong></span>
-                                  <span className="text-purple-400">CLV: +{bet.sharpSignal.expectedClvPct}%</span>
-                                </div>
-                                <p className="text-[11px] text-zinc-300 leading-tight">
-                                  {bet.sharpSignal.divergenceNote}
-                                </p>
-                              </div>
-                            ) : null}
+                          {/* Row 2: Factors Grid */}
+                          <div className="grid grid-cols-2 gap-4">
 
                             <div className="p-2 rounded-lg bg-zinc-900/40 border border-zinc-800">
                               <span className="text-zinc-500 block text-[10px]">Racha L5 & Momentum:</span>

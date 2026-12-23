@@ -32,20 +32,11 @@ export function recalculateRecommendationsForBankroll(
   const safeBankroll = currentBankroll > 0 ? currentBankroll : 12.5;
   return recommendations.map((r) => {
     const b = r.bookOdds - 1;
-    let cleanProb = r.modelProb;
-    let p = cleanProb / 100;
-    let q = 1 - p;
-    let edgeDecimal = p * b - q;
-    let unifiedEdgePct = Number((edgeDecimal * 100).toFixed(2));
-
-    if (unifiedEdgePct > 10.0) {
-      const maxProb = ((1 + 9.8 / 100) / r.bookOdds) * 100;
-      cleanProb = Number(Math.min(84.0, Math.max(18.0, Math.floor(maxProb * 10) / 10)).toFixed(1));
-      p = cleanProb / 100;
-      q = 1 - p;
-      edgeDecimal = p * b - q;
-      unifiedEdgePct = Number((edgeDecimal * 100).toFixed(2));
-    }
+    const cleanProb = r.modelProb;
+    const p = cleanProb / 100;
+    const q = 1 - p;
+    const edgeDecimal = p * b - q;
+    const unifiedEdgePct = Number((edgeDecimal * 100).toFixed(2));
 
     const rawKelly = b > 0 && edgeDecimal > 0 ? edgeDecimal / b : 0;
     const quarterKelly = Math.min(0.03, Math.max(0, Number((rawKelly * 0.25).toFixed(4))));
@@ -167,14 +158,17 @@ export function computeDynamicMetrics(
       : 0;
 
   let brierSum = 0;
+  let brierCount = 0;
   for (const l of settledLogs) {
-    const p = Math.min(0.99, Math.max(0.01, (l.modelProb || 55) / 100));
+    if (typeof l.modelProb !== 'number' || !Number.isFinite(l.modelProb)) continue;
+    const p = Math.min(0.995, Math.max(0.005, l.modelProb / 100));
     const o = l.resultStatus === 'WIN' ? 1 : 0;
     brierSum += Math.pow(p - o, 2);
+    brierCount += 1;
   }
   const brierScore =
-    settledLogs.length > 0
-      ? Number((brierSum / settledLogs.length).toFixed(4))
+    brierCount > 0
+      ? Number((brierSum / brierCount).toFixed(4))
       : 0;
 
   const dynamicModelState: ModelCalibrationState = {
@@ -188,6 +182,9 @@ export function computeDynamicMetrics(
     overallAccuracyPct: baseModelState?.sampleSize ? baseModelState.overallAccuracyPct : overallAccuracyPct,
     roiSimulatedPct: realizedRoiPct,
     calibrated: baseModelState?.calibrated ?? false,
+    marketBrierScore: baseModelState?.marketBrierScore,
+    brierDiffVsMarket: baseModelState?.brierDiffVsMarket,
+    marketBlendWeight: baseModelState?.marketBlendWeight,
     historyPoints: baseModelState?.historyPoints ?? []
   };
 
@@ -354,13 +351,8 @@ export async function fetchOverviewHybrid(
     }
   }
 
-  let events = scoreboard.events || [];
-  let effectiveSource = source;
-  if (!events || events.length === 0) {
-    const fallbackPayload = espnClient.generateFallbackScoreboard();
-    events = fallbackPayload.events || [];
-    effectiveSource = 'FALLBACK';
-  }
+  const events = scoreboard.events || [];
+  const effectiveSource = events.length === 0 ? 'FALLBACK' : source;
 
   const allRecommendations: BetRecommendation[] = [];
   const gamesList: any[] = [];

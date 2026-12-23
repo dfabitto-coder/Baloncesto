@@ -6,7 +6,6 @@ import { FilterPanel } from './components/FilterPanel.tsx';
 import { BetsTable } from './components/BetsTable.tsx';
 import { StatisticalBreakdownModal } from './components/StatisticalBreakdownModal.tsx';
 import { HistoricalAuditModal } from './components/HistoricalAuditModal.tsx';
-import { BacktestModal } from './components/BacktestModal.tsx';
 import { SettingsAndAlertsModal } from './components/SettingsAndAlertsModal.tsx';
 import { CorrelatedParlaySlip } from './components/CorrelatedParlaySlip.tsx';
 import { TopMarketsTab } from './components/TopMarketsTab.tsx';
@@ -39,7 +38,7 @@ import { computeDynamicMetrics, recalculateRecommendationsForBankroll, fetchOver
 const DEFAULT_FILTERS: FilterSettings = {
   mode: 'VALUE', minEdge: 1.5, minProb: 58.0, minOdds: 1.15, maxOdds: 5.50,
   selectedMarkets: ['MONEYLINE', 'SPREAD', 'TOTAL', 'TEAM_TOTAL', 'QUARTERS_HALVES', 'PLAYER_PROPS', 'TEAM_PROPS'],
-  includedTeams: [], excludedTeams: [], minConfidence: 45, onlyInjuryGames: false, onlySharpMoney: false,
+  includedTeams: [], excludedTeams: [], minConfidence: 45, onlyInjuryGames: false,
   preferredBookmaker: 'ALL', dateFilter: 'all', searchQuery: '', sortField: 'edge', sortDirection: 'desc'
 };
 
@@ -287,7 +286,6 @@ export default function App() {
   const toggleCurrency = () => handleChangeCurrency(currency === 'USD' ? 'COP' : 'USD');
 
   const [analyzingBet, setAnalyzingBet] = useState<BetRecommendation | null>(null);
-  const [showBacktestModal, setShowBacktestModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'general' | 'notifications'>('general');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -438,13 +436,13 @@ export default function App() {
             }
             const finGame = finalGamesById.get(existingLog.gameId);
             if (finGame) {
-              const evalRes = autoLearningEngine.evaluatePredictionOutcome({ gameId: finGame.id, marketType: existingLog.marketType, marketLabel: existingLog.marketLabel, selection: existingLog.selection, homeTeam: finGame.homeTeam, awayTeam: finGame.awayTeam, bookOdds: existingLog.bookOdds, modelProb: existingLog.modelProb } as unknown as BetRecommendation, finGame.homeTeam.score, finGame.awayTeam.score);
+              const evalRes = autoLearningEngine.evaluatePredictionOutcome({ gameId: finGame.id, marketType: existingLog.marketType, marketLabel: existingLog.marketLabel, selection: existingLog.selection, line: existingLog.line ?? undefined, homeTeam: finGame.homeTeam, awayTeam: finGame.awayTeam, bookOdds: existingLog.bookOdds, modelProb: existingLog.modelProb } as unknown as BetRecommendation, finGame.homeTeam.score, finGame.awayTeam.score);
               const stake = existingLog.actualStake || existingLog.suggestedStake || 25;
-              const closingOdds = existingLog.bookOdds > 1.8 ? Number((existingLog.bookOdds - 0.06).toFixed(2)) : existingLog.bookOdds;
-              const clvPct = Number(((existingLog.bookOdds / closingOdds - 1) * 100).toFixed(2));
+              const realClosingOdds = typeof existingLog.closingOdds === 'number' && existingLog.closingOdds > 1 ? existingLog.closingOdds : undefined;
+              const clvPct = realClosingOdds ? Number(((existingLog.bookOdds / realClosingOdds - 1) * 100).toFixed(2)) : undefined;
               const pnl = evalRes.status === 'WIN' ? Number((stake * (existingLog.bookOdds - 1)).toFixed(2)) : evalRes.status === 'LOSS' ? -stake : 0;
               changed = true;
-              return { ...existingLog, resultStatus: evalRes.status, actualScore: evalRes.scoreDetail, closingOdds, clvPct, pnl };
+              return { ...existingLog, resultStatus: evalRes.status, actualScore: evalRes.scoreDetail, closingOdds: realClosingOdds, clvPct, pnl };
             }
             return existingLog;
           });
@@ -514,6 +512,7 @@ export default function App() {
       id: `audit-${Date.now()}`, gameId: bet.gameId, gameDate: bet.gameDate ? bet.gameDate.split('T')[0] : new Date().toISOString().split('T')[0],
       match: `${bet.awayTeam?.name || 'Vis'} @ ${bet.homeTeam?.name || 'Local'}`, marketType: bet.marketType, marketLabel: bet.marketLabel, selection: bet.selection,
       bookOdds: bet.bookOdds, modelProb: bet.modelProb, impliedProb: bet.bookImpliedProb, edge: bet.edge, suggestedStake: stake, actualStake: stake,
+      line: typeof bet.line === 'number' ? bet.line : null,
       resultStatus: 'PENDING', pnl: 0, simulated: false, timestamp: new Date().toISOString()
     };
     try {
@@ -566,9 +565,9 @@ export default function App() {
       prev.map((log) => {
         if (log.id !== betId) return log;
         let pnl = status === 'WIN' ? Number((log.actualStake * (log.bookOdds - 1)).toFixed(2)) : status === 'LOSS' ? -log.actualStake : 0;
-        const close = closingOdds || Number((log.bookOdds - 0.05).toFixed(2));
-        const clvPct = Number((((log.bookOdds / close) - 1) * 100).toFixed(2));
-        const updated: BetAuditLog = { ...log, resultStatus: status, actualScore: score, closingOdds: close, clvPct, pnl };
+        const realClose = typeof closingOdds === 'number' && closingOdds > 1 ? closingOdds : (typeof log.closingOdds === 'number' && log.closingOdds > 1 ? log.closingOdds : undefined);
+        const clvPct = realClose ? Number((((log.bookOdds / realClose) - 1) * 100).toFixed(2)) : undefined;
+        const updated: BetAuditLog = { ...log, resultStatus: status, actualScore: score, closingOdds: realClose, clvPct, pnl };
         settledItem = updated; return updated;
       })
     );
@@ -735,11 +734,11 @@ export default function App() {
         const injs = bet.injuries && bet.injuries.length > 0 ? bet.injuries : bet.factors?.keyInjuries || [];
         if (!injs.some((i) => i.status === 'Out' || i.status === 'GTD' || i.status === 'Day-To-Day')) return false;
       }
-      if (filters.onlySharpMoney && !bet.sharpSignal?.isSharpAction) return false;
       if (filters.preferredBookmaker && filters.preferredBookmaker !== 'ALL') {
-        const prefKey = filters.preferredBookmaker.toLowerCase() as keyof NonNullable<BetRecommendation['bookmakers']>;
-        const prefOdds = bet.bookmakers ? (bet.bookmakers[prefKey] as number | undefined) : undefined;
-        if (bet.bookmakers?.bestBook !== filters.preferredBookmaker && !(typeof prefOdds === 'number' && prefOdds >= bet.bookOdds)) return false;
+        const hasPreferredQuote = bet.bookmakers?.quotes?.some(
+          (q) => q.bookmaker === filters.preferredBookmaker && q.odds >= bet.bookOdds
+        );
+        if (bet.bookmakers?.bestBook !== filters.preferredBookmaker && !hasPreferredQuote) return false;
       }
       if (filters.searchQuery && filters.searchQuery.trim()) {
         const q = filters.searchQuery.toLowerCase().trim();
@@ -784,7 +783,7 @@ export default function App() {
       <Header
         activeSource={activeSource} isRefreshing={isRefreshing} onRefresh={() => loadData(false, true)} lastUpdated={lastUpdated} bankroll={bankroll}
         activeView={activeView} onChangeView={handleChangeView} gamesCount={games.length} liveGamesCount={liveGamesCount} picksCount={filteredBets.length}
-        auditLogsCount={filteredAuditLogs.length} onOpenBacktest={() => setShowBacktestModal(true)} onOpenSettings={() => { setSettingsTab('general'); setShowSettingsModal(true); }}
+        auditLogsCount={filteredAuditLogs.length} onOpenSettings={() => { setSettingsTab('general'); setShowSettingsModal(true); }}
         onOpenNotifications={() => { setSettingsTab('notifications'); setShowSettingsModal(true); }} onOpenCloud={() => setShowCloudModal(true)} cloudUser={activeUser}
         theme={theme} onToggleTheme={toggleTheme} currency={currency} onToggleCurrency={toggleCurrency} showLiveOnly={showLiveOnly} onToggleLiveOnly={() => setShowLiveOnly((prev) => !prev)}
         oddsApiCredits={oddsApiCredits}
@@ -842,7 +841,6 @@ export default function App() {
 
       {toastMessage && (<div className={`fixed bottom-5 right-4 z-50 flex items-center space-x-2 rounded-xl border px-4 py-3 text-xs font-semibold shadow-2xl backdrop-blur-md ${theme === 'dark' ? 'border-emerald-500/40 bg-zinc-900/95 text-emerald-300' : 'border-emerald-500/50 bg-white/95 text-emerald-800 shadow-emerald-500/10'}`}><span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span><span>{toastMessage}</span></div>)}
       {analyzingBet && <StatisticalBreakdownModal bet={analyzingBet} onClose={() => setAnalyzingBet(null)} onPlaceBet={handlePlaceBet} theme={theme} currency={currency} />}
-      {showBacktestModal && <BacktestModal onClose={() => setShowBacktestModal(false)} theme={theme} currency={currency} />}
       {showSettingsModal && <SettingsAndAlertsModal bankroll={bankroll} onUpdateBankroll={handleUpdateBankroll} onResetBankroll={handleResetBankroll} onResetAuditHistory={handleResetAuditHistory} oddsApiKey={oddsApiKey} onSaveOddsApiKey={handleSaveOddsApiKey} onClose={() => setShowSettingsModal(false)} theme={theme} currency={currency} onChangeCurrency={handleChangeCurrency} userId={activeUser?.email} defaultTab={settingsTab} onShowToast={showToast} />}
       {showCloudModal && <UptashCloudModal currentUser={activeUser} onUserChanged={setActiveUser} onClose={() => setShowCloudModal(false)} theme={theme} currency={currency} onChangeCurrency={handleChangeCurrency} bankroll={bankroll} onUpdateBankroll={handleUpdateBankroll} modelState={modelState} onUpdateModelState={setBaseModelState} auditLogs={auditLogs} onUpdateAuditLogs={setAuditLogs} onShowToast={showToast} />}
     </div>

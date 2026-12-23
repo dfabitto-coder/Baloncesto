@@ -199,77 +199,39 @@ export const StatisticalBreakdownModal: React.FC<StatisticalBreakdownModalProps>
           </div>
         </div>
 
-        {/* IDEA 2: Comparador Multicasa de Cuotas (Line Shopping) */}
-        {bet.bookmakers && (
+        {/* IDEA 2: Comparador Multicasa de Cuotas (Misma línea) */}
+        {bet.bookmakers && (bet.bookmakers.quotes?.length || 0) > 0 && (
           <div className={`rounded-xl border p-4 mb-4 ${
             isDark ? 'border-zinc-800 bg-zinc-900/60' : 'border-slate-200 bg-white'
           }`}>
-            <div className="flex items-center justify-between mb-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center">
                 <BarChart3 className="h-3.5 w-3.5 mr-1.5" />
-                Line Shopping Multicasa (Idea 2)
+                Comparador Multicasa (Misma línea)
               </h4>
               <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] font-mono font-bold text-emerald-400 border border-emerald-500/30">
-                Mejor Cuota: {bet.bookmakers.bestBook} @{bet.bookmakers.bestOdds.toFixed(2)} (+{bet.edge.toFixed(2)}% EV)
+                Mejor Cuota: {bet.bookmakers.bestBook} @{bet.bookmakers.bestOdds.toFixed(2)} ({bet.edge > 0 ? `+${bet.edge.toFixed(2)}%` : `${bet.edge.toFixed(2)}%`} EV)
               </span>
             </div>
 
             <p className="text-xs text-zinc-400 mb-3 font-sans">
-              Comprar la línea al mejor precio disponible en el mercado incrementa de forma directa la rentabilidad matemática a largo plazo:
+              Cuotas reales verificadas para la misma línea entre casas disponibles:
             </p>
 
-            <div className="grid grid-cols-4 gap-2 text-center font-mono text-xs">
-              <div className={`p-2 rounded-lg border ${bet.bookmakers.bestBook === 'Pinnacle' ? 'border-emerald-500 bg-emerald-500/10 text-emerald-400 font-bold' : 'border-zinc-800 bg-zinc-950 text-zinc-300'}`}>
-                <span className="text-[10px] text-zinc-500 block">Pinnacle</span>
-                {bet.bookmakers.pinnacle.toFixed(2)}
-              </div>
-              <div className={`p-2 rounded-lg border ${bet.bookmakers.bestBook === 'Bet365' ? 'border-emerald-500 bg-emerald-500/10 text-emerald-400 font-bold' : 'border-zinc-800 bg-zinc-950 text-zinc-300'}`}>
-                <span className="text-[10px] text-zinc-500 block">Bet365</span>
-                {bet.bookmakers.bet365.toFixed(2)}
-              </div>
-              <div className={`p-2 rounded-lg border ${bet.bookmakers.bestBook === 'DraftKings' ? 'border-emerald-500 bg-emerald-500/10 text-emerald-400 font-bold' : 'border-zinc-800 bg-zinc-950 text-zinc-300'}`}>
-                <span className="text-[10px] text-zinc-500 block">DraftKings</span>
-                {bet.bookmakers.draftkings.toFixed(2)}
-              </div>
-              <div className={`p-2 rounded-lg border ${bet.bookmakers.bestBook === 'FanDuel' ? 'border-emerald-500 bg-emerald-500/10 text-emerald-400 font-bold' : 'border-zinc-800 bg-zinc-950 text-zinc-300'}`}>
-                <span className="text-[10px] text-zinc-500 block">FanDuel</span>
-                {bet.bookmakers.fanduel.toFixed(2)}
-              </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center font-mono text-xs">
+              {bet.bookmakers.quotes!.map((q, idx) => (
+                <div
+                  key={`${q.bookmaker}-${idx}`}
+                  className={`p-2 rounded-lg border ${bet.bookmakers!.bestBook === q.bookmaker ? 'border-emerald-500 bg-emerald-500/10 text-emerald-400 font-bold' : 'border-zinc-800 bg-zinc-950 text-zinc-300'}`}
+                >
+                  <span className="text-[10px] text-zinc-500 block truncate">{q.bookmaker}</span>
+                  <span>{q.odds.toFixed(2)}</span>
+                  {typeof q.line === 'number' && (
+                    <span className="text-[9px] text-zinc-500 block">Línea {q.line > 0 ? `+${q.line}` : q.line}</span>
+                  )}
+                </div>
+              ))}
             </div>
-          </div>
-        )}
-
-        {/* IDEA 3: Dinero Inteligente (Sharp Action) & CLV */}
-        {bet.sharpSignal && (
-          <div className={`rounded-xl border p-4 mb-4 ${
-            bet.sharpSignal.isSharpAction
-              ? isDark ? 'border-cyan-500/30 bg-cyan-950/20' : 'border-cyan-500/30 bg-cyan-50'
-              : isDark ? 'border-zinc-800 bg-zinc-900/60' : 'border-slate-200 bg-white'
-          }`}>
-            <div className="flex items-center justify-between mb-2">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-cyan-400 flex items-center">
-                <ShieldCheck className="h-3.5 w-3.5 mr-1.5" />
-                Flujo de Dinero Inteligente & CLV (Idea 3)
-              </h4>
-              <span className="text-xs font-mono font-bold text-purple-400">
-                CLV Esperado: +{bet.sharpSignal.expectedClvPct}%
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 mb-2 font-mono text-xs">
-              <div className="p-2 rounded-lg bg-zinc-950/50 border border-zinc-800">
-                <span className="text-[10px] text-zinc-500 block">Boletos del Público (Tickets)</span>
-                <strong className="text-sm text-zinc-200">{bet.sharpSignal.publicTicketsPct}%</strong>
-              </div>
-              <div className="p-2 rounded-lg bg-zinc-950/50 border border-zinc-800">
-                <span className="text-[10px] text-zinc-500 block">Volumen Dinero Sharp (Handle)</span>
-                <strong className="text-sm text-cyan-400">{bet.sharpSignal.sharpMoneyPct}%</strong>
-              </div>
-            </div>
-
-            <p className="text-xs text-zinc-300 font-sans leading-relaxed">
-              {bet.sharpSignal.divergenceNote}
-            </p>
           </div>
         )}
 

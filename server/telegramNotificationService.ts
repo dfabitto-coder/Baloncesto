@@ -8,7 +8,9 @@ import {
   savePendingBetsToUptash,
   getSettledTelegramHistoryFromUptash,
   getTelegramHistoryFromUptash,
-  saveTelegramHistoryToUptash
+  saveTelegramHistoryToUptash,
+  claimDispatchedSlotInUptash,
+  releaseDispatchedSlotInUptash
 } from './uptashService.ts';
 
 export interface TelegramAlertConfig {
@@ -171,11 +173,7 @@ export function formatPickForTelegram(
   const stakeCOP = formatStake(bet.suggestedStake, 'COP');
   const kellyPct = (bet.kellyFraction * 100).toFixed(2);
 
-  const sharpNote = bet.sharpSignal?.isSharpAction
-    ? '🔥 <i>Flujo Sharp detectado: dinero institucional respaldando esta cuota.</i>'
-    : '⚖️ <i>Volumen de mercado balanceado.</i>';
-
-  const paceProjected = bet.factors?.paceProjected || 99;
+  const paceProjected = bet.factors?.paceProjected || 0;
   const restAdv = bet.factors?.fatigueAdvantagePts || 0;
   const restNote = restAdv !== 0 ? `• Ventaja descanso/fatiga: ${restAdv > 0 ? `+${restAdv}` : restAdv} pts\n` : '';
   const rankTitle = rank ? `🏀 <b>TOP #${rank}  NBA </b>` : `🟢 <b> NBA </b>`;
@@ -185,7 +183,7 @@ export function formatPickForTelegram(
       : `Peso Mercado: x${marketWeight}`;
   const scoreLine = quantScore !== undefined ? `• Score Cuantitativo: <b>${quantScore}</b> (${weightMeta})\n` : '';
 
-  const sourceLabel = useOddsApi ? 'The Odds API (Multicasa)' : 'ESPN / Consenso Real';
+  const sourceLabel = useOddsApi ? 'The Odds API (En Vivo)' : 'ESPN (Real)';
 
   return `${rankTitle}
 
@@ -197,15 +195,15 @@ export function formatPickForTelegram(
 📡 <b>Fuente de Cuotas:</b> ${sourceLabel}
 📊 <b>Cuota de Valor:</b> ${bestOdds.toFixed(2)} (${bestBook})
 📈 <b>Probabilidad Real Modelo:</b> ${bet.modelProb.toFixed(1)}% (Implícita Casa: ${bet.bookImpliedProb.toFixed(1)}%)
-💎 <b>Edge (+EV):</b> +${bet.edge.toFixed(2)}%
+💎 <b>Edge (+EV):</b> ${bet.edge >= 0 ? `+${bet.edge.toFixed(2)}%` : `${bet.edge.toFixed(2)}%`}
 
 💰 <b>Dimensionamiento Kelly (25% Fraccional, tope 3%):</b>
 • Stake sugerido: <b>${stakeCOP}</b> / <b>${stakeUSD}</b> (${kellyPct}% del Bankroll)
 
 🔍 <b>Factores Cuantitativos Clave:</b>
 ${scoreLine}• Ritmo proyectado: ${paceProjected} posesiones/48m
-${restNote}• Confianza matemática: ${bet.confidenceScore || 75}/100
-${sharpNote}`;
+${restNote}• Fuente stats: ${bet.factors?.statsSource || 'N/A'}
+• Confianza matemática: ${bet.confidenceScore || 75}/100`;
 }
 
 export const MIN_SEGMENT_SAMPLES = 25;
@@ -303,18 +301,16 @@ export function selectTopPicksFromPool(
     return { weight: clampedWeight, sampleCount: total, segmentLabel: chosenLabel };
   };
 
-  // 3. Calcular QuantScore aplicando el peso suave por segmento
+  // 3. Calcular QuantScore aplicando el peso suave por segmento (sin señales Sharp/Trampa inventadas)
   const scored = recommendations.map((bet) => {
     const { weight, sampleCount, segmentLabel } = getSegmentWeight(bet.marketType, bet.bookOdds);
-    const sharpBonus = bet.sharpSignal?.isSharpAction ? 4.0 : bet.sharpSignal?.isTrapLine ? -6.0 : 0;
     const confNorm = (bet.confidenceScore || 75) * 0.25;
 
     const baseScore =
       bet.modelProb * 0.55 +
       bet.edge * 2.2 +
       bet.evPct * 0.4 +
-      confNorm +
-      sharpBonus;
+      confNorm;
 
     const quantScore = Number(Math.min(99.5, Math.max(25.0, baseScore * weight)).toFixed(1));
 
@@ -410,10 +406,12 @@ export function isCurrentHourScheduled(
         continue;
       }
 
-      const currentMin = Number(minuteStr);
-      const targetMin = Number(tMin);
+      const currentTotalMin = Number(hourStr) * 60 + Number(minuteStr);
+      const targetTotalMin = Number(tHour) * 60 + Number(tMin);
+      const diffMinutes = (currentTotalMin - targetTotalMin + 1440) % 1440;
 
-      if (tHour === hourStr && currentMin >= targetMin && currentMin <= (targetMin + 10)) {
+      // Margen amplio de 55 minutos para absorber retrasos de GitHub Actions (sin duplicar gracias a Upstash)
+      if (diffMinutes >= 0 && diffMinutes <= 55) {
         return {
           isMatch: true,
           matchedSlot: normSlot,
@@ -491,10 +489,22 @@ export async function runAutomatedTelegramCheck(options?: {
       return { executed: false, reason: `La hora actual no coincide.`, scheduledHours: timesList, currentLocalTime, gamesEvaluated: 0, picksCount: 0, sentCount: 0, picksSent: [] };
     }
 
+    if (effectiveSlotKey && !options?.force) {
+      const claimStatus = await claimDispatchedSlotInUptash(effectiveSlotKey);
+      if (claimStatus === 'exists') {
+        dispatchedSlots.add(effectiveSlotKey);
+        return { executed: false, alreadyDispatched: true, reason: `Horario ya enviado (verificado en Upstash).`, scheduledHours: timesList, currentLocalTime, gamesEvaluated: 0, picksCount: 0, sentCount: 0, picksSent: [] };
+      }
+    }
+
     if (effectiveSlotKey) dispatchedSlots.add(effectiveSlotKey);
 
-    // Memoria de aprendizaje exclusiva de picks liquidados enviados a Telegram
-    const historicalTelegramBets = await getSettledTelegramHistoryFromUptash(1000);
+    // Memoria de aprendizaje exclusiva de picks liquidados enviados a Telegram (sin límite artificial)
+    const [historicalTelegramBets, allTelegramHistory] = await Promise.all([
+      getSettledTelegramHistoryFromUptash(),
+      getTelegramHistoryFromUptash()
+    ]);
+    const alreadySentIds = new Set<string>(allTelegramHistory.map((h: any) => String(h?.id || '')));
     console.log(`🧠 Memoria Telegram cargada: ${historicalTelegramBets.length} picks liquidados.`);
 
     const { data: scoreboard } = await espnClient.getScoreboard(undefined, false);
@@ -505,8 +515,25 @@ export async function runAutomatedTelegramCheck(options?: {
       for (const inj of injs) allInjuries.push({ ...inj, team: teamAbbrev });
     }
 
-    const events = scoreboard.events || espnClient.generateFallbackScoreboard().events || [];
-    
+    // Nunca usar partidos inventados de contingencia si ESPN no devuelve datos reales
+    const events = Array.isArray(scoreboard?.events) ? scoreboard.events : [];
+    if (events.length === 0) {
+      if (effectiveSlotKey && !options?.force) {
+        await releaseDispatchedSlotInUptash(effectiveSlotKey);
+        dispatchedSlots.delete(effectiveSlotKey);
+      }
+      return {
+        executed: true,
+        reason: 'Sin partidos reales de ESPN disponibles; no se envió ningún pick.',
+        scheduledHours: timesList,
+        currentLocalTime,
+        gamesEvaluated: 0,
+        picksCount: 0,
+        sentCount: 0,
+        picksSent: []
+      };
+    }
+
     const bankrollAmount = cfg.bankroll || 12.5;
     const bankroll = { currentBankroll: bankrollAmount, initialBankroll: bankrollAmount };
 
@@ -556,12 +583,15 @@ export async function runAutomatedTelegramCheck(options?: {
         return false;
       }
 
-      // Solo mercados 100% evaluables y con cuotas reales de casa (sin líneas sintéticas)
+      // Solo mercados 100% evaluables, con datos reales de ESPN y cuotas reales de casa
       const safeTelegramMarkets = ['MONEYLINE', 'SPREAD', 'TOTAL', 'TEAM_TOTAL'];
       if (!safeTelegramMarkets.includes(b.marketType)) {
         return false;
       }
-      if (b.hasRealOdds === false) {
+      if (b.hasRealOdds !== true) {
+        return false;
+      }
+      if (!b.factors?.statsSource || b.factors.statsSource === 'FALLBACK') {
         return false;
       }
 
@@ -586,7 +616,6 @@ export async function runAutomatedTelegramCheck(options?: {
         const hasOutOrGtd = injs.some((i) => i.status === 'Out' || i.status === 'GTD' || i.status === 'Day-To-Day');
         if (!hasOutOrGtd) return false;
       }
-      if (activeFilters?.onlySharpMoney && !b.sharpSignal?.isSharpAction) return false;
       if (activeFilters?.preferredBookmaker && activeFilters.preferredBookmaker !== 'ALL') {
         const prefKey = activeFilters.preferredBookmaker.toLowerCase() as keyof NonNullable<BetRecommendation['bookmakers']>;
         const prefOdds = b.bookmakers ? (b.bookmakers[prefKey] as number | undefined) : undefined;
@@ -610,7 +639,7 @@ export async function runAutomatedTelegramCheck(options?: {
         marketLabel: bet.marketLabel,
         selection: bet.selection,
         line: typeof bet.line === 'number' ? bet.line : null,
-        bookmaker: bet.bookmakers?.bestBook || 'DraftKings',
+        bookmaker: bet.bookmakers?.bestBook || 'ESPN Consensus',
         bookOdds: bet.bookOdds,
         modelProb: bet.modelProb,
         impliedProb: bet.bookImpliedProb || 50,
@@ -618,8 +647,6 @@ export async function runAutomatedTelegramCheck(options?: {
         suggestedStake: bet.suggestedStake,
         actualStake: bet.suggestedStake,
         resultStatus: 'PENDING',
-        closingOdds: bet.bookOdds,
-        clvPct: 0,
         pnl: 0,
         simulated: true,
         hasRealOdds: Boolean(bet.hasRealOdds),
@@ -631,12 +658,17 @@ export async function runAutomatedTelegramCheck(options?: {
       await savePendingBetsToUptash(betsToSave);
     }
 
+    // Excluir picks que ya fueron enviados anteriormente en Upstash
+    const unsentFilteredPool = filteredPool.filter((bet) => {
+      const detId = `${bet.gameId}-${bet.marketType}-${bet.selection.replace(/[^a-zA-Z0-9]/g, '')}`;
+      return !alreadySentIds.has(detId);
+    });
+
     // Selección Top 2 deduplicada por partido usando memoria exclusiva de Telegram
-    const topPicksToSend = selectTopPicksFromPool(filteredPool, historicalTelegramBets, 2);
+    const topPicksToSend = selectTopPicksFromPool(unsentFilteredPool, historicalTelegramBets, 2);
 
     if (topPicksToSend.length === 0) {
-      await sendTelegramMessage(cfg.telegramBotToken, cfg.telegramChatId, `ℹ️ <b>NBA Quant Analytics (${matchedSlot || currentLocalTime})</b>\n\nNo se detectaron propuestas para los partidos de HOY que superen tus filtros actuales.`);
-      return { executed: true, reason: 'No hay propuestas.', scheduledHours: timesList, currentLocalTime, gamesEvaluated: evaluatedGamesCount, picksCount: 0, sentCount: 1, picksSent: [] };
+      return { executed: true, reason: 'No hay nuevas propuestas con datos y cuotas reales.', scheduledHours: timesList, currentLocalTime, gamesEvaluated: evaluatedGamesCount, picksCount: 0, sentCount: 0, picksSent: [] };
     }
 
     const picksSent: string[] = [];
@@ -673,16 +705,13 @@ export async function runAutomatedTelegramCheck(options?: {
             marketType: item.bet.marketType,
             marketLabel: item.bet.marketLabel,
             line: typeof item.bet.line === 'number' ? item.bet.line : null,
-            bookmaker: item.bet.bookmakers?.bestBook || 'DraftKings',
+            bookmaker: item.bet.bookmakers?.bestBook || 'ESPN Consensus',
             odds: item.bet.bookOdds,
-            closingOdds: item.bet.bookOdds,
-            clvPct: 0,
             modelProb: item.bet.modelProb,
             impliedProb: item.bet.bookImpliedProb,
             edge: item.bet.edge,
             suggestedStake: item.bet.suggestedStake,
             quantScore: item.quantScore,
-            isSharp: Boolean(item.bet.sharpSignal?.isSharpAction),
             hasRealOdds: Boolean(item.bet.hasRealOdds),
             oddsTier: getOddsTier(item.bet.bookOdds),
             dataSnapshot: buildPredictionDataSnapshot(item.bet),
@@ -694,12 +723,19 @@ export async function runAutomatedTelegramCheck(options?: {
           if (!existingHistory.some((h: any) => h.id === newRecord.id)) {
             existingHistory.push(newRecord);
             await saveTelegramHistoryToUptash(existingHistory);
+            alreadySentIds.add(newRecord.id);
           }
         } catch (historyErr) {
           console.error('❌ Error guardando historial de Telegram:', historyErr);
         }
       }
       await new Promise((res) => setTimeout(res, 350));
+    }
+
+    // Si todos los envíos fallaron por red/Telegram, liberar el slot para permitir reintento
+    if (sentCount === 0 && topPicksToSend.length > 0 && effectiveSlotKey && !options?.force) {
+      await releaseDispatchedSlotInUptash(effectiveSlotKey);
+      dispatchedSlots.delete(effectiveSlotKey);
     }
 
     return { executed: true, scheduledHours: timesList, currentLocalTime, gamesEvaluated: evaluatedGamesCount, picksCount: topPicksToSend.length, sentCount, picksSent };

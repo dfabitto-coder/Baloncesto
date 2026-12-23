@@ -75,27 +75,20 @@ export interface BetRecommendation {
     altitudeFactor?: number;
     statsSource?: 'ESPN_BOXSCORE' | 'ESPN_STANDINGS' | 'FALLBACK';
   };
-  // IDEA 2: Line Shopping across top sportsbooks
+  // Line Shopping across real sportsbooks on the exact same line
   bookmakers?: {
-    pinnacle: number;
-    bet365: number;
-    draftkings: number;
-    fanduel: number;
+    pinnacle?: number;
+    bet365?: number;
+    draftkings?: number;
+    fanduel?: number;
     betmgm?: number;
-    bestBook: 'Pinnacle' | 'Bet365' | 'DraftKings' | 'FanDuel' | 'BetMGM';
+    caesars?: number;
+    betrivers?: number;
+    bovada?: number;
+    quotes?: Array<{ bookmaker: string; odds: number; line?: number }>;
+    bestBook: string;
     bestOdds: number;
     extraEvPct: number;
-  };
-  // IDEA 3: Sharp Money / Whale Flow & Predictive CLV
-  sharpSignal?: {
-    isSharpAction: boolean;
-    isTrapLine: boolean;
-    publicTicketsPct: number; // % of public betting tickets
-    sharpMoneyPct: number; // % of actual money handle
-    lineMovement: string;
-    expectedClvPct: number;
-    sentiment: 'SHARP_FAVOR' | 'PUBLIC_HEAVY' | 'TRAP_CAUTION' | 'BALANCED';
-    divergenceNote: string;
   };
   aiAnalysis?: {
     summary: string;
@@ -176,8 +169,7 @@ export interface FilterSettings {
   excludedTeams: string[];
   minConfidence: number;
   onlyInjuryGames: boolean;
-  onlySharpMoney?: boolean;
-  preferredBookmaker?: 'ALL' | 'Pinnacle' | 'Bet365' | 'DraftKings' | 'FanDuel';
+  preferredBookmaker?: string;
   dateFilter: 'today' | 'tomorrow' | 'week' | 'all';
   searchQuery: string;
   sortField: keyof BetRecommendation | 'edge' | 'modelProb' | 'bookOdds' | 'suggestedStake';
@@ -243,13 +235,16 @@ export interface ModelCalibrationState {
   lastCalibratedAt: string;
   sampleSize: number;
   brierScore: number;
+  marketBrierScore?: number;
+  brierDiffVsMarket?: number;
+  marketBlendWeight?: number;
   calibrationErrorPct: number;
   plattIntercept: number;
   plattSlope: number;
   overallAccuracyPct: number;
   roiSimulatedPct: number;
   calibrated?: boolean;
-  historyPoints: { date: string; brierScore: number; accuracy: number }[];
+  historyPoints: { date: string; brierScore: number; marketBrierScore?: number; accuracy: number }[];
 }
 
 export interface BankrollState {

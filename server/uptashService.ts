@@ -271,7 +271,7 @@ export async function savePendingBetsToUptash(bets: any[]): Promise<boolean> {
 
     if (newBets.length === 0 && !updatedExisting) return true;
 
-    const merged = [...newBets, ...refreshedExisting].slice(0, 500);
+    const merged = [...newBets, ...refreshedExisting];
     await client.set('nba:pending_bets', merged);
     return true;
   } catch (err) {
@@ -364,7 +364,7 @@ export async function overwritePendingBetsToUptash(bets: any[]): Promise<boolean
   if (!client) return false;
 
   try {
-    await client.set('nba:pending_bets', Array.isArray(bets) ? bets.slice(0, 500) : []);
+    await client.set('nba:pending_bets', Array.isArray(bets) ? bets : []);
     return true;
   } catch (err) {
     console.warn('[Uptash] Error overwriting pending bets:', err);
@@ -399,7 +399,7 @@ export async function getSettledBetsFromUptash(limit: number = 100): Promise<any
  * Qualified bets for probability calibration:
  * Only settled picks that passed user filters AND had real market odds/lines.
  */
-export async function getQualifiedCalibrationBetsFromUptash(limit: number = 500): Promise<any[]> {
+export async function getQualifiedCalibrationBetsFromUptash(limit?: number): Promise<any[]> {
   const client = getRedisClient();
   if (!client) return [];
 
@@ -439,6 +439,8 @@ export async function getQualifiedCalibrationBetsFromUptash(limit: number = 500)
             gameId: h.gameId || '',
             marketType: h.marketType || 'MONEYLINE',
             bookOdds: h.odds,
+            closingOdds: typeof h.closingOdds === 'number' && h.closingOdds > 1 ? h.closingOdds : undefined,
+            impliedProb: typeof h.impliedProb === 'number' ? h.impliedProb : (h.odds > 1 ? Number(((1 / h.odds) * 100).toFixed(2)) : undefined),
             modelProb: h.modelProb,
             resultStatus: h.status === 'ganado' ? 'WIN' : 'LOSS',
             hasRealOdds: true,
@@ -451,11 +453,49 @@ export async function getQualifiedCalibrationBetsFromUptash(limit: number = 500)
 
     const list = Array.from(byId.values());
     list.sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
-    return list.slice(0, limit);
+    return limit && limit > 0 ? list.slice(0, limit) : list;
   } catch (err) {
     console.warn('[Uptash] Error getting qualified calibration bets:', err);
     return [];
   }
+}
+
+// -------------------------------------------------------------
+// Deduplicación Persistente de Envíos de Telegram en Upstash
+// -------------------------------------------------------------
+
+export async function hasDispatchedSlotInUptash(slotKey: string): Promise<boolean> {
+  const client = getRedisClient();
+  if (!client || !slotKey) return false;
+  try {
+    const val = await client.get(`nba:telegram:slot:${slotKey}`);
+    return Boolean(val);
+  } catch (err) {
+    return false;
+  }
+}
+
+export async function claimDispatchedSlotInUptash(slotKey: string): Promise<'claimed' | 'exists' | 'unavailable'> {
+  const client = getRedisClient();
+  if (!client || !slotKey) return 'unavailable';
+  try {
+    const result = await client.set(`nba:telegram:slot:${slotKey}`, new Date().toISOString(), {
+      nx: true,
+      ex: 60 * 60 * 24 * 7
+    });
+    return result === 'OK' ? 'claimed' : 'exists';
+  } catch (err) {
+    console.warn('[Uptash] Error claiming dispatched slot:', err);
+    return 'unavailable';
+  }
+}
+
+export async function releaseDispatchedSlotInUptash(slotKey: string): Promise<void> {
+  const client = getRedisClient();
+  if (!client || !slotKey) return;
+  try {
+    await client.del(`nba:telegram:slot:${slotKey}`);
+  } catch (err) {}
 }
 
 // -------------------------------------------------------------
@@ -475,11 +515,11 @@ export async function getTelegramHistoryFromUptash(): Promise<any[]> {
   }
 }
 
-export async function getSettledTelegramHistoryFromUptash(limit: number = 1000): Promise<any[]> {
+export async function getSettledTelegramHistoryFromUptash(limit?: number): Promise<any[]> {
   const history = await getTelegramHistoryFromUptash();
   const settled = history.filter((h) => h && (h.status === 'ganado' || h.status === 'perdido'));
   settled.sort((a, b) => new Date(b.sentAt || 0).getTime() - new Date(a.sentAt || 0).getTime());
-  return settled.slice(0, limit);
+  return limit && limit > 0 ? settled.slice(0, limit) : settled;
 }
 
 export async function saveTelegramHistoryToUptash(history: any[]): Promise<boolean> {
@@ -487,8 +527,7 @@ export async function saveTelegramHistoryToUptash(history: any[]): Promise<boole
   if (!client) return false;
 
   try {
-    const trimmed = Array.isArray(history) ? history.slice(-2000) : [];
-    await client.set('telegram_history', trimmed);
+    await client.set('telegram_history', Array.isArray(history) ? history : []);
     return true;
   } catch (err) {
     console.warn('[Uptash] Error saving telegram history:', err);

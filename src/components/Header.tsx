@@ -1,7 +1,6 @@
 import React from 'react';
 import {
   RefreshCw,
-  Activity,
   History,
   SlidersHorizontal,
   AlertTriangle,
@@ -32,7 +31,6 @@ interface HeaderProps {
   liveGamesCount: number;
   picksCount: number;
   auditLogsCount: number;
-  onOpenBacktest: () => void;
   onOpenSettings: () => void;
   onOpenNotifications?: () => void;
   onOpenCloud: () => void;
@@ -57,7 +55,6 @@ export const Header: React.FC<HeaderProps> = ({
   liveGamesCount,
   picksCount,
   auditLogsCount,
-  onOpenBacktest,
   onOpenSettings,
   onOpenNotifications,
   onOpenCloud,
@@ -349,19 +346,6 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <SlidersHorizontal className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
               <span>Ajustes</span>
-            </button>
-
-            <button
-              onClick={onOpenBacktest}
-              className={`flex items-center justify-center space-x-1 rounded-lg border px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold transition shrink-0 cursor-pointer ${
-                isDark
-                  ? 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
-                  : 'border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
-              }`}
-              title="Simulador de Backtesting Histórico"
-            >
-              <Activity className="h-3.5 w-3.5 text-amber-500 shrink-0" />
-              <span>Backtest</span>
             </button>
 
             <button

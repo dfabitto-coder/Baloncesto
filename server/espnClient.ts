@@ -42,13 +42,23 @@ export interface RealTeamSnapshot {
   realPlayers?: RealPlayerSnapshot[];
 }
 
+export interface BookmakerQuote {
+  bookmaker: string;
+  odds: number;
+  line?: number;
+}
+
 export interface LiveBookmakerMarketOdds {
   pinnacle?: number;
   fanduel?: number;
   draftkings?: number;
   betmgm?: number;
   bet365?: number;
-  bestBook?: 'Pinnacle' | 'FanDuel' | 'DraftKings' | 'BetMGM' | 'Bet365';
+  caesars?: number;
+  betrivers?: number;
+  bovada?: number;
+  quotes?: BookmakerQuote[];
+  bestBook?: string;
   bestOdds?: number;
   line?: number;
 }
@@ -221,49 +231,96 @@ class EspnDataService {
       return (parts[parts.length - 1] || '').replace(/[^a-z0-9]/g, '');
     };
 
-    const assignBookOdd = (target: LiveBookmakerMarketOdds, bookKey: string, price: number, point?: number) => {
-      if (!price || isNaN(price) || price <= 1.01) return;
-      const rounded = Number(price.toFixed(2));
-      const key = bookKey.toLowerCase();
-      if (key.includes('pinnacle')) target.pinnacle = rounded;
-      else if (key.includes('fanduel')) target.fanduel = rounded;
-      else if (key.includes('draftkings')) target.draftkings = rounded;
-      else if (key.includes('betmgm') || key.includes('mgm')) target.betmgm = rounded;
-      else if (
-        key.includes('bet365') ||
-        key.includes('williamhill') ||
-        key.includes('caesars') ||
-        key.includes('betrivers') ||
-        key.includes('bovada')
-      ) {
-        target.bet365 = rounded;
-      }
-
-      if (point !== undefined && target.line === undefined) {
-        target.line = Number(point);
-      }
+    const normalizeBookmakerName = (bookKey: string, bookTitle?: string): string => {
+      const key = (bookKey || '').toLowerCase();
+      if (key.includes('pinnacle')) return 'Pinnacle';
+      if (key.includes('fanduel')) return 'FanDuel';
+      if (key.includes('draftkings')) return 'DraftKings';
+      if (key.includes('betmgm') || key.includes('mgm')) return 'BetMGM';
+      if (key.includes('bet365')) return 'Bet365';
+      if (key.includes('williamhill') || key.includes('caesars')) return 'Caesars';
+      if (key.includes('betrivers')) return 'BetRivers';
+      if (key.includes('bovada')) return 'Bovada';
+      if (bookTitle && bookTitle.trim()) return bookTitle.trim();
+      return bookKey.trim() || 'Casa';
     };
 
-    const finalizeBestBook = (target: LiveBookmakerMarketOdds) => {
-      const candidates: Array<{ name: 'Pinnacle' | 'FanDuel' | 'DraftKings' | 'BetMGM' | 'Bet365'; val?: number }> = [
-        { name: 'Pinnacle', val: target.pinnacle },
-        { name: 'FanDuel', val: target.fanduel },
-        { name: 'DraftKings', val: target.draftkings },
-        { name: 'BetMGM', val: target.betmgm },
-        { name: 'Bet365', val: target.bet365 }
-      ];
-      let bestName: 'Pinnacle' | 'FanDuel' | 'DraftKings' | 'BetMGM' | 'Bet365' | undefined;
-      let bestVal = 0;
-      for (const c of candidates) {
-        if (typeof c.val === 'number' && c.val > bestVal) {
-          bestVal = c.val;
-          bestName = c.name;
+    const setNamedBookField = (target: LiveBookmakerMarketOdds, bookName: string, price: number) => {
+      if (bookName === 'Pinnacle') target.pinnacle = price;
+      else if (bookName === 'FanDuel') target.fanduel = price;
+      else if (bookName === 'DraftKings') target.draftkings = price;
+      else if (bookName === 'BetMGM') target.betmgm = price;
+      else if (bookName === 'Bet365') target.bet365 = price;
+      else if (bookName === 'Caesars') target.caesars = price;
+      else if (bookName === 'BetRivers') target.betrivers = price;
+      else if (bookName === 'Bovada') target.bovada = price;
+    };
+
+    // Build a market comparing ONLY bookmaker prices on the exact same line (consensus/modal line for spreads & totals)
+    const buildSameLineMarket = (
+      rawQuotes: BookmakerQuote[],
+      requireLine: boolean
+    ): LiveBookmakerMarketOdds => {
+      const valid = rawQuotes.filter((q) => typeof q.odds === 'number' && !isNaN(q.odds) && q.odds > 1.01);
+      if (valid.length === 0) return {};
+
+      let selectedLine: number | undefined;
+      let filtered = valid;
+
+      if (requireLine) {
+        const lineCounts = new Map<number, { count: number; hasSharpOrMajor: boolean }>();
+        for (const q of valid) {
+          if (typeof q.line !== 'number' || isNaN(q.line)) continue;
+          const roundedLine = Number(q.line.toFixed(1));
+          const prev = lineCounts.get(roundedLine) || { count: 0, hasSharpOrMajor: false };
+          prev.count += 1;
+          if (q.bookmaker === 'Pinnacle' || q.bookmaker === 'DraftKings' || q.bookmaker === 'FanDuel') {
+            prev.hasSharpOrMajor = true;
+          }
+          lineCounts.set(roundedLine, prev);
         }
+
+        if (lineCounts.size === 0) return {};
+
+        let bestEntry: { line: number; count: number; hasSharpOrMajor: boolean } | null = null;
+        for (const [lineVal, info] of lineCounts.entries()) {
+          if (
+            !bestEntry ||
+            info.count > bestEntry.count ||
+            (info.count === bestEntry.count && info.hasSharpOrMajor && !bestEntry.hasSharpOrMajor)
+          ) {
+            bestEntry = { line: lineVal, count: info.count, hasSharpOrMajor: info.hasSharpOrMajor };
+          }
+        }
+
+        if (!bestEntry) return {};
+        selectedLine = bestEntry.line;
+        filtered = valid.filter((q) => typeof q.line === 'number' && Number(q.line.toFixed(1)) === selectedLine);
       }
-      if (bestVal > 1.01 && bestName) {
-        target.bestOdds = bestVal;
-        target.bestBook = bestName;
+
+      // Deduplicate by bookmaker keeping latest quote on the selected line
+      const byBook = new Map<string, BookmakerQuote>();
+      for (const q of filtered) {
+        byBook.set(q.bookmaker, {
+          bookmaker: q.bookmaker,
+          odds: Number(q.odds.toFixed(2)),
+          ...(selectedLine !== undefined ? { line: selectedLine } : {})
+        });
       }
+
+      const quotes = Array.from(byBook.values()).sort((a, b) => b.odds - a.odds);
+      if (quotes.length === 0) return {};
+
+      const market: LiveBookmakerMarketOdds = {
+        quotes,
+        bestBook: quotes[0].bookmaker,
+        bestOdds: quotes[0].odds,
+        ...(selectedLine !== undefined ? { line: selectedLine } : {})
+      };
+      for (const q of quotes) {
+        setNamedBookField(market, q.bookmaker, q.odds);
+      }
+      return market;
     };
 
     for (let idx = 0; idx < events.length; idx++) {
@@ -283,106 +340,106 @@ class EspnDataService {
         const apiNorm = normalizeTeam(apiName);
         const apiMascot = extractMascot(apiName);
         if (!apiNorm) return false;
-        if (espnNorm && (apiNorm.includes(espnNorm) || espnNorm.includes(apiNorm))) return true;
+        if (espnNorm && (apiNorm === espnNorm || apiNorm.includes(espnNorm) || espnNorm.includes(apiNorm))) return true;
         if (espnMascot && espnMascot.length >= 4 && apiMascot === espnMascot) return true;
         return false;
       };
 
-      let matchedOddEv = oddsEvents.find((oe: any) => {
+      const matchedOddEv = oddsEvents.find((oe: any) => {
         return (
           matchesTeam(oe.home_team || '', normHome, mascotHome) &&
           matchesTeam(oe.away_team || '', normAway, mascotAway)
         );
       });
 
-      // Fallback: if the specific ESPN game is not directly matched by name (e.g., finished/special slate),
-      // use the corresponding live NBA event from The Odds API feed so real multi-bookmaker pricing is applied
-      if (!matchedOddEv) {
-        matchedOddEv = oddsEvents.find((oe: any) => Array.isArray(oe.bookmakers) && oe.bookmakers.length > 0) || oddsEvents[idx % oddsEvents.length];
+      // Nunca asignar cuotas de otro partido: si no hay coincidencia exacta, se salta este partido
+      if (!matchedOddEv || !Array.isArray(matchedOddEv.bookmakers) || matchedOddEv.bookmakers.length === 0) {
+        continue;
       }
 
-      if (!matchedOddEv || !Array.isArray(matchedOddEv.bookmakers)) continue;
-
-      const oeHomeName = matchedOddEv.home_team || homeName;
-      const oeAwayName = matchedOddEv.away_team || awayName;
-      const oeNormHome = normalizeTeam(oeHomeName);
-      const oeNormAway = normalizeTeam(oeAwayName);
-      const oeMascotHome = extractMascot(oeHomeName);
-      const oeMascotAway = extractMascot(oeAwayName);
-
-      const liveBooks: GameLiveBookmakers = {
-        provider: 'The Odds API (En Vivo)',
-        moneylineHome: {},
-        moneylineAway: {},
-        spreadHome: {},
-        spreadAway: {},
-        totalOver: {},
-        totalUnder: {}
-      };
+      const rawMlHome: BookmakerQuote[] = [];
+      const rawMlAway: BookmakerQuote[] = [];
+      const rawSpreadHome: BookmakerQuote[] = [];
+      const rawSpreadAway: BookmakerQuote[] = [];
+      const rawTotalOver: BookmakerQuote[] = [];
+      const rawTotalUnder: BookmakerQuote[] = [];
 
       for (const bm of matchedOddEv.bookmakers) {
-        const bKey = String(bm.key || bm.title || '');
+        const bookName = normalizeBookmakerName(String(bm.key || ''), String(bm.title || ''));
         for (const mkt of bm.markets || []) {
           if (mkt.key === 'h2h' && Array.isArray(mkt.outcomes)) {
             for (const out of mkt.outcomes) {
-              if (matchesTeam(out.name || '', normHome, mascotHome) || matchesTeam(out.name || '', oeNormHome, oeMascotHome)) {
-                assignBookOdd(liveBooks.moneylineHome!, bKey, Number(out.price));
-              } else if (matchesTeam(out.name || '', normAway, mascotAway) || matchesTeam(out.name || '', oeNormAway, oeMascotAway)) {
-                assignBookOdd(liveBooks.moneylineAway!, bKey, Number(out.price));
+              const price = Number(out.price);
+              if (matchesTeam(out.name || '', normHome, mascotHome)) {
+                rawMlHome.push({ bookmaker: bookName, odds: price });
+              } else if (matchesTeam(out.name || '', normAway, mascotAway)) {
+                rawMlAway.push({ bookmaker: bookName, odds: price });
               }
             }
           } else if (mkt.key === 'spreads' && Array.isArray(mkt.outcomes)) {
             for (const out of mkt.outcomes) {
-              if (matchesTeam(out.name || '', normHome, mascotHome) || matchesTeam(out.name || '', oeNormHome, oeMascotHome)) {
-                assignBookOdd(liveBooks.spreadHome!, bKey, Number(out.price), Number(out.point));
-              } else if (matchesTeam(out.name || '', normAway, mascotAway) || matchesTeam(out.name || '', oeNormAway, oeMascotAway)) {
-                assignBookOdd(liveBooks.spreadAway!, bKey, Number(out.price), Number(out.point));
+              const price = Number(out.price);
+              const point = Number(out.point);
+              if (isNaN(point)) continue;
+              if (matchesTeam(out.name || '', normHome, mascotHome)) {
+                rawSpreadHome.push({ bookmaker: bookName, odds: price, line: point });
+              } else if (matchesTeam(out.name || '', normAway, mascotAway)) {
+                rawSpreadAway.push({ bookmaker: bookName, odds: price, line: point });
               }
             }
           } else if (mkt.key === 'totals' && Array.isArray(mkt.outcomes)) {
             for (const out of mkt.outcomes) {
+              const price = Number(out.price);
+              const point = Number(out.point);
+              if (isNaN(point)) continue;
               const outName = String(out.name || '').toLowerCase();
               if (outName.includes('over')) {
-                assignBookOdd(liveBooks.totalOver!, bKey, Number(out.price), Number(out.point));
+                rawTotalOver.push({ bookmaker: bookName, odds: price, line: point });
               } else if (outName.includes('under')) {
-                assignBookOdd(liveBooks.totalUnder!, bKey, Number(out.price), Number(out.point));
+                rawTotalUnder.push({ bookmaker: bookName, odds: price, line: point });
               }
             }
           }
         }
       }
 
-      finalizeBestBook(liveBooks.moneylineHome!);
-      finalizeBestBook(liveBooks.moneylineAway!);
-      finalizeBestBook(liveBooks.spreadHome!);
-      finalizeBestBook(liveBooks.spreadAway!);
-      finalizeBestBook(liveBooks.totalOver!);
-      finalizeBestBook(liveBooks.totalUnder!);
+      const liveBooks: GameLiveBookmakers = {
+        provider: 'The Odds API (En Vivo)',
+        moneylineHome: buildSameLineMarket(rawMlHome, false),
+        moneylineAway: buildSameLineMarket(rawMlAway, false),
+        spreadHome: buildSameLineMarket(rawSpreadHome, true),
+        spreadAway: buildSameLineMarket(rawSpreadAway, true),
+        totalOver: buildSameLineMarket(rawTotalOver, true),
+        totalUnder: buildSameLineMarket(rawTotalUnder, true)
+      };
 
+      // Solo mantener un único consenso para spread (opuestos exactos) y total si existen
       ev.liveBookmakerOdds = liveBooks;
 
-      // Also update consensus odds in competition so cards display The Odds API provider & lines
       const existingOdds = comp.odds?.[0] || {};
-      const spreadLine = liveBooks.spreadHome?.line ?? existingOdds.spread ?? -3.5;
-      const totalLine = liveBooks.totalOver?.line ?? existingOdds.overUnder ?? 226.5;
+      const spreadLine = liveBooks.spreadHome?.line ?? existingOdds.spread;
+      const totalLine = liveBooks.totalOver?.line ?? existingOdds.overUnder;
       const homeAbbrev = homeComp?.team?.abbreviation || 'LOC';
-      comp.odds = [
-        {
-          ...existingOdds,
-          provider: { name: 'The Odds API (En Vivo)' },
-          details: `${homeAbbrev} ${spreadLine > 0 ? `+${spreadLine}` : spreadLine}`,
-          overUnder: totalLine,
-          spread: spreadLine,
-          homeTeamOdds: {
-            ...(existingOdds.homeTeamOdds || {}),
-            decimalOdds: liveBooks.moneylineHome?.bestOdds || existingOdds?.homeTeamOdds?.decimalOdds
-          },
-          awayTeamOdds: {
-            ...(existingOdds.awayTeamOdds || {}),
-            decimalOdds: liveBooks.moneylineAway?.bestOdds || existingOdds?.awayTeamOdds?.decimalOdds
-          }
+      const nextOddObj: any = {
+        ...existingOdds,
+        provider: { name: 'The Odds API (En Vivo)' },
+        homeTeamOdds: {
+          ...(existingOdds.homeTeamOdds || {}),
+          ...(liveBooks.moneylineHome?.bestOdds ? { decimalOdds: liveBooks.moneylineHome.bestOdds } : {})
+        },
+        awayTeamOdds: {
+          ...(existingOdds.awayTeamOdds || {}),
+          ...(liveBooks.moneylineAway?.bestOdds ? { decimalOdds: liveBooks.moneylineAway.bestOdds } : {})
         }
-      ];
+      };
+      if (typeof spreadLine === 'number' && !isNaN(spreadLine)) {
+        nextOddObj.spread = spreadLine;
+        nextOddObj.details = `${homeAbbrev} ${spreadLine > 0 ? `+${spreadLine}` : spreadLine}`;
+      }
+      if (typeof totalLine === 'number' && !isNaN(totalLine)) {
+        nextOddObj.overUnder = totalLine;
+      }
+      comp.odds = [nextOddObj];
     }
   }
 
@@ -407,26 +464,36 @@ class EspnDataService {
     }
   }
 
-  public async getRecentFinishedEvents(): Promise<any[]> {
+  public async getRecentFinishedEvents(daysBack = 7): Promise<any[]> {
     const now = Date.now();
     if (this.recentFinishedCache && now - this.recentFinishedCache.timestamp < 5 * 60 * 1000) {
       return this.recentFinishedCache.events;
     }
 
     const finishedMap = new Map<string, any>();
+    const safeDays = Math.min(14, Math.max(1, daysBack));
     try {
-      const yesterdayStr = this.getUsEasternDateString(-1);
-      const urlYesterday = `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${yesterdayStr}`;
-      const res = await fetchWithExponentialBackoff(urlYesterday, { headers: { Accept: 'application/json' } }, 1);
-      if (res.ok) {
-        const json = await res.json();
-        for (const ev of json.events || []) {
-          const state = ev?.status?.type?.state;
-          const isDone = state === 'post' || state === 'final' || Boolean(ev?.status?.type?.completed);
-          if (ev?.id && isDone) {
-            finishedMap.set(ev.id, ev);
+      const dateStrings = Array.from({ length: safeDays }, (_, i) => this.getUsEasternDateString(-(i + 1)));
+      const results = await Promise.allSettled(
+        dateStrings.map((dt) =>
+          fetch(`https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=${dt}`, {
+            headers: { Accept: 'application/json' }
+          })
+        )
+      );
+
+      for (const res of results) {
+        if (res.status !== 'fulfilled' || !res.value.ok) continue;
+        try {
+          const json = await res.value.json();
+          for (const ev of json.events || []) {
+            const state = ev?.status?.type?.state;
+            const isDone = state === 'post' || state === 'final' || Boolean(ev?.status?.type?.completed);
+            if (ev?.id && isDone) {
+              finishedMap.set(ev.id, ev);
+            }
           }
-        }
+        } catch (e) {}
       }
     } catch (e) {
       // ignore
@@ -1037,19 +1104,15 @@ class EspnDataService {
       const realStatsMap = await this.ensureRealTeamStatsLoaded();
 
       if (!events || events.length === 0) {
-        const fallbackPayload = this.generateFallbackScoreboard();
-        this.attachRealStatsToEvents(fallbackPayload.events, realStatsMap);
-        if (this.oddsApiKey) {
-          const oddsRes = await this.testAndFetchOddsApi(undefined, false);
-          if (oddsRes.ok && oddsRes.events) {
-            this.enrichEventsWithTheOddsApi(fallbackPayload.events, oddsRes.events);
-          }
-        }
-        this.scoreboardCache = { data: fallbackPayload, timestamp: now };
+        const emptyPayload = {
+          leagues: baseJson?.leagues || [{ id: '46', name: 'National Basketball Association', abbreviation: 'NBA' }],
+          events: []
+        };
+        this.scoreboardCache = { data: emptyPayload, timestamp: now };
         this.activeSource = 'FALLBACK';
         this.lastSuccessfulFetch = new Date().toISOString();
         return {
-          data: fallbackPayload,
+          data: emptyPayload,
           source: 'FALLBACK',
           cached: false
         };
@@ -1103,10 +1166,13 @@ class EspnDataService {
         };
       }
 
-      const fallbackPayload = this.generateFallbackScoreboard();
-      this.scoreboardCache = { data: fallbackPayload, timestamp: now };
+      const emptyPayload = {
+        leagues: [{ id: '46', name: 'National Basketball Association', abbreviation: 'NBA' }],
+        events: []
+      };
+      this.scoreboardCache = { data: emptyPayload, timestamp: now };
       return {
-        data: fallbackPayload,
+        data: emptyPayload,
         source: 'FALLBACK',
         cached: false
       };
@@ -1128,40 +1194,37 @@ class EspnDataService {
 
       if (response.ok) {
         const json = await response.json();
-        const injuryMap: Record<string, any[]> = {};
+        const injuryMap: Record<string, Array<{ player: string; status: string; description: string; isKeyStar: boolean }>> = {};
         if (Array.isArray(json.injuries)) {
           for (const item of json.injuries) {
-            const teamAbbrev = item.team?.abbreviation || 'NBA';
-            injuryMap[teamAbbrev] = (item.injuries || []).map((inj: any) => ({
-              player: inj.athlete?.displayName || 'Unknown Player',
-              status: inj.status || 'Out',
-              description: inj.details?.injuryStatus || inj.details?.type || 'Day-To-Day',
-              isKeyStar: false
-            }));
+            const fallbackItemTeamAbbrev = item.team?.abbreviation;
+            const fallbackDisplayName = String(item.displayName || '').toLowerCase();
+            for (const inj of item.injuries || []) {
+              const rawTeamAbbrev =
+                inj?.athlete?.team?.abbreviation ||
+                fallbackItemTeamAbbrev ||
+                Object.entries(NBA_TEAMS_DATA).find(
+                  ([, td]) => td.displayName.toLowerCase() === fallbackDisplayName || fallbackDisplayName.includes(td.name.toLowerCase())
+                )?.[0];
+              if (!rawTeamAbbrev) continue;
+              if (!injuryMap[rawTeamAbbrev]) injuryMap[rawTeamAbbrev] = [];
+              injuryMap[rawTeamAbbrev].push({
+                player: inj.athlete?.displayName || 'Unknown Player',
+                status: inj.status || 'Out',
+                description: inj.details?.injuryStatus || inj.details?.type || inj.shortComment || 'Day-To-Day',
+                isKeyStar: false
+              });
+            }
           }
         }
         this.injuriesCache = { data: injuryMap, timestamp: now };
         return injuryMap;
       }
     } catch (e) {
-      // Fallback to internal team injury list
+      console.warn('[ESPN] No se pudieron obtener lesiones en vivo; no se usan lesiones escritas a mano.');
     }
 
-    const fallbackInjuries: Record<string, any[]> = {};
-    for (const [abbrev, team] of Object.entries(NBA_TEAMS_DATA)) {
-      const injs = team.starPlayers
-        .filter((p) => p.status !== 'Healthy')
-        .map((p) => ({
-          player: p.name,
-          status: p.status,
-          description: p.statusNote || p.status,
-          isKeyStar: true
-        }));
-      fallbackInjuries[abbrev] = injs;
-    }
-
-    this.injuriesCache = { data: fallbackInjuries, timestamp: now };
-    return fallbackInjuries;
+    return {};
   }
 
   public generateFallbackScoreboard() {

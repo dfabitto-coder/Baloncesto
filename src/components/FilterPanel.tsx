@@ -568,26 +568,9 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                 <AlertCircle className="h-3.5 w-3.5 text-amber-500" />
               </div>
 
-              {/* IDEA 3 Filter: Solo Dinero Inteligente (Sharp Action) */}
-              <div className="flex items-center justify-between">
-                <label
-                  htmlFor="sharp-checkbox"
-                  className="flex items-center space-x-2 text-xs cursor-pointer select-none"
-                >
-                  <input
-                    id="sharp-checkbox"
-                    type="checkbox"
-                    checked={!!filters.onlySharpMoney}
-                    onChange={(e) => onChange({ ...filters, onlySharpMoney: e.target.checked })}
-                    className="rounded border-zinc-700 text-cyan-500 focus:ring-0"
-                  />
-                  <span className="text-[11px] font-medium text-cyan-400">🐋 Dinero Inteligente (Sharp)</span>
-                </label>
-              </div>
-
-              {/* IDEA 2 Filter: Casa de Apuestas Preferida (Line Shopping) */}
+              {/* IDEA 2 Filter: Casa de Apuestas Preferida (Line Shopping misma línea) */}
               <div className="pt-1">
-                <label className="text-[10px] text-zinc-500 block mb-0.5 font-semibold">Comparador Multicasa:</label>
+                <label className="text-[10px] text-zinc-500 block mb-0.5 font-semibold">Comparador Multicasa (Misma línea):</label>
                 <select
                   value={filters.preferredBookmaker || 'ALL'}
                   onChange={(e) => onChange({ ...filters, preferredBookmaker: e.target.value as any })}
@@ -595,11 +578,15 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
                     isDark ? 'bg-zinc-900 border-zinc-700 text-zinc-200' : 'bg-white border-slate-300 text-slate-800'
                   }`}
                 >
-                  <option value="ALL">Todas las Casas (Mejor Cuota Automática)</option>
-                  <option value="Pinnacle">Pinnacle (Bajo Margen)</option>
-                  <option value="Bet365">Bet365</option>
+                  <option value="ALL">Todas las Casas (Mejor Cuota en misma línea)</option>
+                  <option value="Pinnacle">Pinnacle</option>
                   <option value="DraftKings">DraftKings</option>
                   <option value="FanDuel">FanDuel</option>
+                  <option value="BetMGM">BetMGM</option>
+                  <option value="Caesars">Caesars</option>
+                  <option value="BetRivers">BetRivers</option>
+                  <option value="Bovada">Bovada</option>
+                  <option value="Bet365">Bet365</option>
                 </select>
               </div>
             </div>
