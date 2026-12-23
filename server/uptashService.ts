@@ -484,7 +484,6 @@ export async function getQualifiedCalibrationBetsFromUptash(limit?: number): Pro
         if (
           b &&
           (b.resultStatus === 'WIN' || b.resultStatus === 'LOSS') &&
-          b.passedFilter === true &&
           b.hasRealOdds === true &&
           (typeof b.rawModelProb === 'number' || typeof b.modelProb === 'number')
         ) {
@@ -506,6 +505,7 @@ export async function getQualifiedCalibrationBetsFromUptash(limit?: number): Pro
             id: h.id,
             gameId: h.gameId || '',
             marketType: h.marketType || 'MONEYLINE',
+            selection: h.selectionName || '',
             bookOdds: h.odds,
             closingOdds: typeof h.closingOdds === 'number' && h.closingOdds > 1 ? h.closingOdds : undefined,
             impliedProb: typeof h.impliedProb === 'number' ? h.impliedProb : (h.odds > 1 ? Number(((1 / h.odds) * 100).toFixed(2)) : undefined),

@@ -92,24 +92,57 @@ class CalibrationEngine {
 
   /**
    * Compares raw model probabilities against real market implied probabilities
-   * on qualified settled bets (passedFilter !== false && hasRealOdds !== false).
+   * on all settled real-odds bets (deduplicated to one side per game & market).
+   * Displayed ROI and accuracy remain strictly based on filtered picks (passedFilter !== false).
    * Activates calibrated blending ONLY when sampleSize >= 200 and out-of-sample Brier Score improves.
    */
   public recalibrate(history: BetAuditLog[]): ModelCalibrationState {
     const getRawModelProb = (bet: BetAuditLog): number =>
       typeof bet.rawModelProb === 'number' ? bet.rawModelProb : bet.modelProb;
 
-    const qualified = history.filter((h) => {
+    const allRealOdds = history.filter((h) => {
       if (h.resultStatus !== 'WIN' && h.resultStatus !== 'LOSS') return false;
       if (h.hasRealOdds === false) return false;
-      if (h.passedFilter === false) return false;
       const prob = getRawModelProb(h);
       return typeof prob === 'number' && prob > 0.5 && prob < 99.5;
     });
 
-    if (qualified.length === 0) {
+    if (allRealOdds.length === 0) {
       return this.getState();
     }
+
+    // One side per game & market (avoid double counting opposing sides like Home/Away or Over/Under)
+    const getGameMarketKey = (bet: BetAuditLog): string => {
+      const gameKey = bet.gameId || bet.match || bet.id;
+      if (bet.marketType === 'TEAM_TOTAL' && bet.selection) {
+        const teamNorm = bet.selection
+          .toLowerCase()
+          .replace(/(?:más de|mas de|menos de|over|under|total|[><+\-\d.,])/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (teamNorm) return `${gameKey}__${bet.marketType}__${teamNorm}`;
+      }
+      return `${gameKey}__${bet.marketType}`;
+    };
+
+    // Deterministic tie-breaking independent of outcome (prefer filtered side, then id ascending)
+    const sortedForDedup = [...allRealOdds].sort((a, b) => {
+      const aPref = a.passedFilter === true ? 0 : 1;
+      const bPref = b.passedFilter === true ? 0 : 1;
+      if (aPref !== bPref) return aPref - bPref;
+      return String(a.id || '').localeCompare(String(b.id || ''));
+    });
+
+    const seenGameMarkets = new Set<string>();
+    const qualified: BetAuditLog[] = [];
+    for (const bet of sortedForDedup) {
+      const key = getGameMarketKey(bet);
+      if (seenGameMarkets.has(key)) continue;
+      seenGameMarkets.add(key);
+      qualified.push(bet);
+    }
+
+    const filteredForDisplay = allRealOdds.filter((h) => h.passedFilter !== false);
 
     const getMarketProbDecimal = (bet: BetAuditLog): number => {
       if (typeof bet.closingOdds === 'number' && bet.closingOdds > 1.01) {
@@ -126,9 +159,6 @@ class CalibrationEngine {
 
     let modelBrierSum = 0;
     let marketBrierSum = 0;
-    let winCount = 0;
-    let totalWagered = 0;
-    let totalPnl = 0;
 
     for (const bet of qualified) {
       const outcome = bet.resultStatus === 'WIN' ? 1 : 0;
@@ -136,8 +166,14 @@ class CalibrationEngine {
       const pMarket = getMarketProbDecimal(bet);
       modelBrierSum += Math.pow(pModel - outcome, 2);
       marketBrierSum += Math.pow(pMarket - outcome, 2);
-      if (outcome === 1) winCount++;
+    }
 
+    let winCount = 0;
+    let totalWagered = 0;
+    let totalPnl = 0;
+    for (const bet of filteredForDisplay) {
+      const outcome = bet.resultStatus === 'WIN' ? 1 : 0;
+      if (outcome === 1) winCount++;
       const stake = Number(bet.actualStake || bet.suggestedStake || 10);
       totalWagered += stake;
       totalPnl += outcome === 1 ? stake * ((bet.bookOdds || 1.9) - 1) : -stake;
@@ -146,7 +182,8 @@ class CalibrationEngine {
     const rawBrierScore = Number((modelBrierSum / qualified.length).toFixed(4));
     const marketBrierScore = Number((marketBrierSum / qualified.length).toFixed(4));
     const brierDiffVsMarket = Number((rawBrierScore - marketBrierScore).toFixed(4));
-    const overallAccuracyPct = Number(((winCount / qualified.length) * 100).toFixed(1));
+    const overallAccuracyPct =
+      filteredForDisplay.length > 0 ? Number(((winCount / filteredForDisplay.length) * 100).toFixed(1)) : 0;
     const realRoiPct = totalWagered > 0 ? Number(((totalPnl / totalWagered) * 100).toFixed(1)) : 0;
     const todayStr = new Date().toISOString().split('T')[0];
 
