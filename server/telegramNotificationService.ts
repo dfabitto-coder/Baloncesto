@@ -689,7 +689,14 @@ export async function runAutomatedTelegramCheck(options?: {
         item.segmentSampleCount
       );
 
-      const result = await sendTelegramMessage(cfg.telegramBotToken, cfg.telegramChatId, text);
+      let result = await sendTelegramMessage(cfg.telegramBotToken, cfg.telegramChatId, text);
+      if (!result.ok) {
+        console.error(
+          `⚠️ Fallo enviando TOP #${item.rank} (${item.bet.marketLabel}: ${item.bet.selection}): ${result.error || 'Error desconocido'}. Reintentando...`
+        );
+        await new Promise((res) => setTimeout(res, 1000));
+        result = await sendTelegramMessage(cfg.telegramBotToken, cfg.telegramChatId, text);
+      }
 
       if (result.ok) {
         sentCount++;
@@ -732,6 +739,10 @@ export async function runAutomatedTelegramCheck(options?: {
         } catch (historyErr) {
           console.error('❌ Error guardando historial de Telegram:', historyErr);
         }
+      } else {
+        console.error(
+          `❌ Error definitivo enviando TOP #${item.rank} (${item.bet.marketLabel}: ${item.bet.selection}): ${result.error || 'Error desconocido'}`
+        );
       }
       await new Promise((res) => setTimeout(res, 350));
     }
