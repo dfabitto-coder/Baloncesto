@@ -241,7 +241,7 @@ async function autoSettlePendingBets(forceCalibrationCheck = false) {
 
     console.log(`📦 Encontradas ${pendingBets.length} apuestas en Upstash.`);
 
-    const { data: scoreboard } = await espnClient.getScoreboard(undefined, true);
+    const { data: scoreboard } = await espnClient.getScoreboard(undefined, true, true);
     const recentEvents = await espnClient.getRecentFinishedEvents(7);
     const allEvents = [...(scoreboard.events || []), ...(recentEvents || [])];
 
@@ -426,9 +426,7 @@ async function main() {
         : true
   };
 
-  if (process.env.ODDS_API_KEY) {
-    espnClient.setOddsApiKey(process.env.ODDS_API_KEY);
-  }
+  espnClient.setOddsApiKey('');
 
   setActiveTelegramConfig(mergedConfig);
 
@@ -466,7 +464,11 @@ async function main() {
   const telegramMemory = await getSettledTelegramHistoryFromUptash();
   console.log(`🧠 Memoria Telegram cargada: ${telegramMemory.length} picks liquidados disponibles para pesos por segmento.`);
 
-  // 2️⃣ SEGUNDO: Buscamos partidos nuevos y enviamos el Top 2 deduplicado
+  // 2️⃣ SEGUNDO: Configurar The Odds API (solo se consumirá si coincide la hora programada o --force)
+  if (process.env.ODDS_API_KEY) {
+    espnClient.setOddsApiKey(process.env.ODDS_API_KEY);
+  }
+
   const result = await runAutomatedTelegramCheck({
     force: isForce,
     config: mergedConfig

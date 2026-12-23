@@ -472,8 +472,8 @@ export const GamesCarousel: React.FC<GamesCarouselProps> = ({
                   <div className={`mt-2 pt-2 border-t flex items-center justify-between text-[10px] font-mono ${
                     isDark ? 'border-zinc-800/70 text-zinc-400' : 'border-slate-200 text-slate-600'
                   }`}>
-                    <span>Línea Base: <strong className={isDark ? 'text-zinc-200' : 'text-slate-800'}>{game.oddsConsensus?.details || `${game.homeTeam.abbrev} -3.5`}</strong></span>
-                    <span>Total O/U: <strong className={isDark ? 'text-zinc-200' : 'text-slate-800'}>{game.oddsConsensus?.overUnder || 224.5}</strong></span>
+                    <span>Línea Base: <strong className={isDark ? 'text-zinc-200' : 'text-slate-800'}>{game.oddsConsensus?.details || 'Sin línea'}</strong></span>
+                    <span>Total O/U: <strong className={isDark ? 'text-zinc-200' : 'text-slate-800'}>{typeof game.oddsConsensus?.overUnder === 'number' ? game.oddsConsensus.overUnder : '—'}</strong></span>
                   </div>
                 </div>
 

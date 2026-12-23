@@ -564,11 +564,65 @@ export async function saveNotificationConfigToUptash(updates: any): Promise<bool
 // 👇 FUNCIONES CORREGIDAS: Conexión directa a Redis (sin pasar por Vercel)
 // -------------------------------------------------------------
 
-export async function getPendingBetsFromUptash(): Promise<any[]> {
-  try {
-    const redis = getClientRedis();
-    const data = await redis.get<any[]>('nba:pending_bets');
+const LEGACY_PENDING_BETS_KEY = 'nba:pending_bets';
+const PENDING_BETS_MONTHS_KEY = 'nba:pending_bets:months';
+const LEGACY_TELEGRAM_HISTORY_KEY = 'telegram_history';
+const TELEGRAM_HISTORY_MONTHS_KEY = 'telegram_history:months';
+
+function getUpstashMonthKey(dateInput?: string | number | Date): string {
+  const parsed = dateInput ? new Date(dateInput) : new Date();
+  const d = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+  const year = d.getUTCFullYear();
+  const month = String(d.getUTCMonth() + 1).padStart(2, '0');
+  return `${year}-${month}`;
+}
+
+function groupByMonth<T>(items: T[], getDate: (item: T) => string | undefined): Map<string, T[]> {
+  const grouped = new Map<string, T[]>();
+  for (const item of items) {
+    const mk = getUpstashMonthKey(getDate(item));
+    const list = grouped.get(mk) || [];
+    list.push(item);
+    grouped.set(mk, list);
+  }
+  return grouped;
+}
+
+async function readMonthlyCollectionClient<T>(
+  legacyKey: string,
+  monthsSetKey: string,
+  month?: string
+): Promise<T[]> {
+  const redis = getClientRedis();
+  if (month) {
+    const data = await redis.get<T[]>(`${legacyKey}:${month}`);
     return Array.isArray(data) ? data : [];
+  }
+
+  const rawMonths = await redis.smembers(monthsSetKey);
+  const months = Array.isArray(rawMonths) ? rawMonths.filter(Boolean) : [];
+  const keys = [...months.map((m) => `${legacyKey}:${m}`), legacyKey];
+  const results = await Promise.all(keys.map((k) => redis.get<T[]>(k).catch(() => null)));
+
+  const byId = new Map<string, T>();
+  const noIdItems: T[] = [];
+
+  for (let i = results.length - 1; i >= 0; i--) {
+    const arr = results[i];
+    if (!Array.isArray(arr)) continue;
+    for (const item of arr as any[]) {
+      if (!item) continue;
+      if (item.id) byId.set(String(item.id), item);
+      else noIdItems.push(item);
+    }
+  }
+
+  return [...Array.from(byId.values()), ...noIdItems];
+}
+
+export async function getPendingBetsFromUptash(month?: string): Promise<any[]> {
+  try {
+    return await readMonthlyCollectionClient<any>(LEGACY_PENDING_BETS_KEY, PENDING_BETS_MONTHS_KEY, month);
   } catch (error) {
     console.error('Error al leer pendientes directamente de Upstash:', error);
     return [];
@@ -578,7 +632,14 @@ export async function getPendingBetsFromUptash(): Promise<any[]> {
 export async function clearPendingBetsFromUptash(): Promise<boolean> {
   try {
     const redis = getClientRedis();
-    await redis.del('nba:pending_bets');
+    const rawMonths = await redis.smembers(PENDING_BETS_MONTHS_KEY);
+    const months = Array.isArray(rawMonths) ? rawMonths.filter(Boolean) : [];
+    const keysToDelete = [
+      LEGACY_PENDING_BETS_KEY,
+      PENDING_BETS_MONTHS_KEY,
+      ...months.map((m) => `${LEGACY_PENDING_BETS_KEY}:${m}`)
+    ];
+    await Promise.all(keysToDelete.map((k) => redis.del(k)));
     return true;
   } catch (error) {
     console.error('Error al borrar pendientes de Upstash:', error);
@@ -619,11 +680,13 @@ export interface TelegramHistoryRecord {
   settledAt?: string;
 }
 
-export async function getTelegramHistoryFromUptash(): Promise<TelegramHistoryRecord[]> {
+export async function getTelegramHistoryFromUptash(month?: string): Promise<TelegramHistoryRecord[]> {
   try {
-    const redis = getClientRedis();
-    const data = await redis.get<TelegramHistoryRecord[]>('telegram_history');
-    return Array.isArray(data) ? data : [];
+    return await readMonthlyCollectionClient<TelegramHistoryRecord>(
+      LEGACY_TELEGRAM_HISTORY_KEY,
+      TELEGRAM_HISTORY_MONTHS_KEY,
+      month
+    );
   } catch (error) {
     console.error('Error al leer telegram_history de Upstash:', error);
     return [];
@@ -633,7 +696,12 @@ export async function getTelegramHistoryFromUptash(): Promise<TelegramHistoryRec
 export async function saveTelegramHistoryToUptash(history: TelegramHistoryRecord[]): Promise<boolean> {
   try {
     const redis = getClientRedis();
-    await redis.set('telegram_history', history);
+    const safeHistory = Array.isArray(history) ? history : [];
+    const grouped = groupByMonth(safeHistory, (h) => h?.gameDate || h?.sentAt);
+    for (const [monthKey, monthItems] of grouped.entries()) {
+      await redis.set(`${LEGACY_TELEGRAM_HISTORY_KEY}:${monthKey}`, monthItems);
+      await redis.sadd(TELEGRAM_HISTORY_MONTHS_KEY, monthKey);
+    }
     return true;
   } catch (error) {
     console.error('Error al guardar telegram_history en Upstash:', error);
@@ -644,7 +712,14 @@ export async function saveTelegramHistoryToUptash(history: TelegramHistoryRecord
 export async function clearTelegramHistoryFromUptash(): Promise<boolean> {
   try {
     const redis = getClientRedis();
-    await redis.del('telegram_history');
+    const rawMonths = await redis.smembers(TELEGRAM_HISTORY_MONTHS_KEY);
+    const months = Array.isArray(rawMonths) ? rawMonths.filter(Boolean) : [];
+    const keysToDelete = [
+      LEGACY_TELEGRAM_HISTORY_KEY,
+      TELEGRAM_HISTORY_MONTHS_KEY,
+      ...months.map((m) => `${LEGACY_TELEGRAM_HISTORY_KEY}:${m}`)
+    ];
+    await Promise.all(keysToDelete.map((k) => redis.del(k)));
     return true;
   } catch (error) {
     console.error('Error al borrar telegram_history de Upstash:', error);

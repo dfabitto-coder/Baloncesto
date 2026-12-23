@@ -150,7 +150,7 @@ export interface GameSummary {
     logo: string;
   };
   oddsConsensus?: {
-    details: string;
+    details?: string;
     overUnder?: number;
     spread?: number;
     provider?: string;

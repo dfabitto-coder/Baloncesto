@@ -237,42 +237,108 @@ export async function saveNotificationConfigToUptash(config: any): Promise<boole
 // 👇 NUEVAS FUNCIONES PARA GUARDAR APUESTAS DEL BOT
 // -------------------------------------------------------------
 
+const LEGACY_PENDING_BETS_KEY = 'nba:pending_bets';
+const PENDING_BETS_MONTHS_KEY = 'nba:pending_bets:months';
+const LEGACY_TELEGRAM_HISTORY_KEY = 'telegram_history';
+const TELEGRAM_HISTORY_MONTHS_KEY = 'telegram_history:months';
+
+export function getUpstashMonthKey(dateInput?: string | number | Date): string {
+  const parsed = dateInput ? new Date(dateInput) : new Date();
+  const d = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+  const year = d.getUTCFullYear();
+  const month = String(d.getUTCMonth() + 1).padStart(2, '0');
+  return `${year}-${month}`;
+}
+
+function groupByMonth<T>(items: T[], getDate: (item: T) => string | undefined): Map<string, T[]> {
+  const grouped = new Map<string, T[]>();
+  for (const item of items) {
+    const mk = getUpstashMonthKey(getDate(item));
+    const list = grouped.get(mk) || [];
+    list.push(item);
+    grouped.set(mk, list);
+  }
+  return grouped;
+}
+
+async function readMonthlyCollection(
+  legacyKey: string,
+  monthsSetKey: string,
+  month?: string
+): Promise<any[]> {
+  const client = getRedisClient();
+  if (!client) return [];
+
+  if (month) {
+    const data = await client.get<any[]>(`${legacyKey}:${month}`);
+    return Array.isArray(data) ? data : [];
+  }
+
+  const rawMonths = await client.smembers(monthsSetKey);
+  const months = Array.isArray(rawMonths) ? rawMonths.filter(Boolean) : [];
+  const keys = [...months.map((m) => `${legacyKey}:${m}`), legacyKey];
+  const results = await Promise.all(keys.map((k) => client.get<any[]>(k).catch(() => null)));
+
+  const byId = new Map<string, any>();
+  const noIdItems: any[] = [];
+
+  // Process legacy last so monthly keys always take precedence when deduplicating
+  for (let i = results.length - 1; i >= 0; i--) {
+    const arr = results[i];
+    if (!Array.isArray(arr)) continue;
+    for (const item of arr) {
+      if (!item) continue;
+      if (item.id) byId.set(String(item.id), item);
+      else noIdItems.push(item);
+    }
+  }
+
+  return [...Array.from(byId.values()), ...noIdItems];
+}
+
 export async function savePendingBetsToUptash(bets: any[]): Promise<boolean> {
   const client = getRedisClient();
-  if (!client) return false;
+  if (!client || !Array.isArray(bets) || bets.length === 0) return Boolean(client);
 
   try {
-    const existing = (await client.get<any[]>('nba:pending_bets')) || [];
-    const incomingById = new Map<string, any>();
-    for (const b of bets) {
-      if (b?.id) incomingById.set(b.id, b);
+    const grouped = groupByMonth(bets, (b) => b?.gameDate || b?.timestamp);
+    const nowMs = Date.now();
+
+    for (const [monthKey, monthBets] of grouped.entries()) {
+      const redisKey = `${LEGACY_PENDING_BETS_KEY}:${monthKey}`;
+      const existing = (await client.get<any[]>(redisKey)) || [];
+      const incomingById = new Map<string, any>();
+      for (const b of monthBets) {
+        if (b?.id) incomingById.set(b.id, b);
+      }
+
+      let updatedExisting = false;
+      const refreshedExisting = existing.map((prev: any) => {
+        const latest = incomingById.get(prev?.id);
+        if (!latest || prev.resultStatus !== 'PENDING') return prev;
+        const tipMs = prev.gameDate ? new Date(prev.gameDate).getTime() : 0;
+        if (tipMs > 0 && nowMs >= tipMs) return prev;
+        const latestOdds = Number(latest.bookOdds);
+        const openOdds = Number(prev.bookOdds);
+        if (!latestOdds || !openOdds || latestOdds === prev.closingOdds) return prev;
+        updatedExisting = true;
+        return {
+          ...prev,
+          closingOdds: latestOdds,
+          clvPct: Number(((openOdds / latestOdds - 1) * 100).toFixed(2))
+        };
+      });
+
+      const existingIds = new Set(existing.map((b: any) => b.id));
+      const newBets = monthBets.filter((b: any) => !existingIds.has(b.id));
+
+      if (newBets.length === 0 && !updatedExisting) continue;
+
+      const merged = [...newBets, ...refreshedExisting];
+      await client.set(redisKey, merged);
+      await client.sadd(PENDING_BETS_MONTHS_KEY, monthKey);
     }
 
-    let updatedExisting = false;
-    const nowMs = Date.now();
-    const refreshedExisting = existing.map((prev: any) => {
-      const latest = incomingById.get(prev?.id);
-      if (!latest || prev.resultStatus !== 'PENDING') return prev;
-      const tipMs = prev.gameDate ? new Date(prev.gameDate).getTime() : 0;
-      if (tipMs > 0 && nowMs >= tipMs) return prev;
-      const latestOdds = Number(latest.bookOdds);
-      const openOdds = Number(prev.bookOdds);
-      if (!latestOdds || !openOdds || latestOdds === prev.closingOdds) return prev;
-      updatedExisting = true;
-      return {
-        ...prev,
-        closingOdds: latestOdds,
-        clvPct: Number(((openOdds / latestOdds - 1) * 100).toFixed(2))
-      };
-    });
-
-    const existingIds = new Set(existing.map((b: any) => b.id));
-    const newBets = bets.filter((b: any) => !existingIds.has(b.id));
-
-    if (newBets.length === 0 && !updatedExisting) return true;
-
-    const merged = [...newBets, ...refreshedExisting];
-    await client.set('nba:pending_bets', merged);
     return true;
   } catch (err) {
     console.warn('[Uptash] Error saving pending bets:', err);
@@ -280,13 +346,9 @@ export async function savePendingBetsToUptash(bets: any[]): Promise<boolean> {
   }
 }
 
-export async function getPendingBetsFromUptash(): Promise<any[]> {
-  const client = getRedisClient();
-  if (!client) return [];
-
+export async function getPendingBetsFromUptash(month?: string): Promise<any[]> {
   try {
-    const data = await client.get<any[]>('nba:pending_bets');
-    return Array.isArray(data) ? data : [];
+    return await readMonthlyCollection(LEGACY_PENDING_BETS_KEY, PENDING_BETS_MONTHS_KEY, month);
   } catch (err) {
     return [];
   }
@@ -296,7 +358,14 @@ export async function clearPendingBetsFromUptash(): Promise<boolean> {
   const client = getRedisClient();
   if (!client) return false;
   try {
-    await client.del('nba:pending_bets');
+    const rawMonths = await client.smembers(PENDING_BETS_MONTHS_KEY);
+    const months = Array.isArray(rawMonths) ? rawMonths.filter(Boolean) : [];
+    const keysToDelete = [
+      LEGACY_PENDING_BETS_KEY,
+      PENDING_BETS_MONTHS_KEY,
+      ...months.map((m) => `${LEGACY_PENDING_BETS_KEY}:${m}`)
+    ];
+    await Promise.all(keysToDelete.map((k) => client.del(k)));
     return true;
   } catch (err) {
     return false;
@@ -364,7 +433,12 @@ export async function overwritePendingBetsToUptash(bets: any[]): Promise<boolean
   if (!client) return false;
 
   try {
-    await client.set('nba:pending_bets', Array.isArray(bets) ? bets : []);
+    const safeBets = Array.isArray(bets) ? bets : [];
+    const grouped = groupByMonth(safeBets, (b) => b?.gameDate || b?.timestamp);
+    for (const [monthKey, monthBets] of grouped.entries()) {
+      await client.set(`${LEGACY_PENDING_BETS_KEY}:${monthKey}`, monthBets);
+      await client.sadd(PENDING_BETS_MONTHS_KEY, monthKey);
+    }
     return true;
   } catch (err) {
     console.warn('[Uptash] Error overwriting pending bets:', err);
@@ -373,11 +447,8 @@ export async function overwritePendingBetsToUptash(bets: any[]): Promise<boolean
 }
 
 export async function getSettledBetsFromUptash(limit: number = 100): Promise<any[]> {
-  const client = getRedisClient();
-  if (!client) return [];
-
   try {
-    const data = await client.get<any[]>('nba:pending_bets');
+    const data = await getPendingBetsFromUptash();
     if (!Array.isArray(data)) return [];
 
     const settled = data.filter(b => b.resultStatus === 'WIN' || b.resultStatus === 'LOSS');
@@ -400,13 +471,10 @@ export async function getSettledBetsFromUptash(limit: number = 100): Promise<any
  * Only settled picks that passed user filters AND had real market odds/lines.
  */
 export async function getQualifiedCalibrationBetsFromUptash(limit?: number): Promise<any[]> {
-  const client = getRedisClient();
-  if (!client) return [];
-
   try {
     const [pendingData, telegramData] = await Promise.all([
-      client.get<any[]>('nba:pending_bets'),
-      client.get<any[]>('telegram_history')
+      getPendingBetsFromUptash(),
+      getTelegramHistoryFromUptash()
     ]);
 
     const byId = new Map<string, any>();
@@ -502,13 +570,9 @@ export async function releaseDispatchedSlotInUptash(slotKey: string): Promise<vo
 // Sincronización del Historial de Telegram (Memoria Exclusiva del Bot)
 // -------------------------------------------------------------
 
-export async function getTelegramHistoryFromUptash(): Promise<any[]> {
-  const client = getRedisClient();
-  if (!client) return [];
-
+export async function getTelegramHistoryFromUptash(month?: string): Promise<any[]> {
   try {
-    const data = await client.get<any[]>('telegram_history');
-    return Array.isArray(data) ? data : [];
+    return await readMonthlyCollection(LEGACY_TELEGRAM_HISTORY_KEY, TELEGRAM_HISTORY_MONTHS_KEY, month);
   } catch (err) {
     console.warn('[Uptash] Error getting telegram history:', err);
     return [];
@@ -527,7 +591,12 @@ export async function saveTelegramHistoryToUptash(history: any[]): Promise<boole
   if (!client) return false;
 
   try {
-    await client.set('telegram_history', Array.isArray(history) ? history : []);
+    const safeHistory = Array.isArray(history) ? history : [];
+    const grouped = groupByMonth(safeHistory, (h) => h?.gameDate || h?.sentAt);
+    for (const [monthKey, monthItems] of grouped.entries()) {
+      await client.set(`${LEGACY_TELEGRAM_HISTORY_KEY}:${monthKey}`, monthItems);
+      await client.sadd(TELEGRAM_HISTORY_MONTHS_KEY, monthKey);
+    }
     return true;
   } catch (err) {
     console.warn('[Uptash] Error saving telegram history:', err);

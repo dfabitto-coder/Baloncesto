@@ -9,6 +9,7 @@ import {
   getSettledTelegramHistoryFromUptash,
   getTelegramHistoryFromUptash,
   saveTelegramHistoryToUptash,
+  getUpstashMonthKey,
   claimDispatchedSlotInUptash,
   releaseDispatchedSlotInUptash
 } from './uptashService.ts';
@@ -507,7 +508,7 @@ export async function runAutomatedTelegramCheck(options?: {
     const alreadySentIds = new Set<string>(allTelegramHistory.map((h: any) => String(h?.id || '')));
     console.log(`🧠 Memoria Telegram cargada: ${historicalTelegramBets.length} picks liquidados.`);
 
-    const { data: scoreboard } = await espnClient.getScoreboard(undefined, false);
+    const { data: scoreboard } = await espnClient.getScoreboard(undefined, false, false);
     const injuriesMap = await espnClient.getInjuries();
 
     const allInjuries: any[] = [];
@@ -719,10 +720,11 @@ export async function runAutomatedTelegramCheck(options?: {
             status: 'pendiente' as const
           };
 
-          const existingHistory = await getTelegramHistoryFromUptash();
-          if (!existingHistory.some((h: any) => h.id === newRecord.id)) {
-            existingHistory.push(newRecord);
-            await saveTelegramHistoryToUptash(existingHistory);
+          const recordMonth = getUpstashMonthKey(newRecord.gameDate || newRecord.sentAt);
+          const existingMonthHistory = await getTelegramHistoryFromUptash(recordMonth);
+          if (!existingMonthHistory.some((h: any) => h.id === newRecord.id)) {
+            existingMonthHistory.push(newRecord);
+            await saveTelegramHistoryToUptash(existingMonthHistory);
             alreadySentIds.add(newRecord.id);
           }
         } catch (historyErr) {

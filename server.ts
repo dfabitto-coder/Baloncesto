@@ -120,12 +120,14 @@ function mapEventToGameSummary(event: any, matchInjuries: any[]) {
       record: awayComp?.records?.[0]?.summary || '0-0',
       logo: awayComp?.team?.logo || `https://a.espncdn.com/i/teamlogos/nba/500/${awayAbbrev.toLowerCase()}.png`
     },
-    oddsConsensus: {
-      details: comp?.odds?.[0]?.details || `${homeAbbrev} -3.5`,
-      overUnder: comp?.odds?.[0]?.overUnder || 226.5,
-      spread: comp?.odds?.[0]?.spread || -3.5,
-      provider: comp?.odds?.[0]?.provider?.name || 'ESPN Consensus'
-    },
+    oddsConsensus: comp?.odds?.[0]
+      ? {
+          details: comp.odds[0].details || undefined,
+          overUnder: typeof comp.odds[0].overUnder === 'number' ? comp.odds[0].overUnder : undefined,
+          spread: typeof comp.odds[0].spread === 'number' ? comp.odds[0].spread : undefined,
+          provider: comp.odds[0].provider?.name || 'ESPN Consensus'
+        }
+      : undefined,
     injuries: matchInjuries
   };
 }

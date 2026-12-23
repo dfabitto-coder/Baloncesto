@@ -75,6 +75,7 @@ export interface GameLiveBookmakers {
 
 class EspnDataService {
   private scoreboardCache: CacheEntry<any> | null = null;
+  private scoreboardCacheHasOdds = false;
   private injuriesCache: CacheEntry<any> | null = null;
   private oddsApiCache: CacheEntry<any[]> | null = null;
   private realTeamStatsCache: {
@@ -112,6 +113,7 @@ class EspnDataService {
       this.oddsApiKey = clean;
       this.oddsApiCache = null;
       this.scoreboardCache = null;
+      this.scoreboardCacheHasOdds = false;
     }
     this.oddsApiMeta.configured = clean.length > 0;
     if (!clean) {
@@ -345,14 +347,24 @@ class EspnDataService {
         return false;
       };
 
+      const espnTimeMs = ev?.date ? new Date(ev.date).getTime() : NaN;
+      const MAX_COMMENCE_DIFF_MS = 18 * 60 * 60 * 1000;
+
       const matchedOddEv = oddsEvents.find((oe: any) => {
-        return (
-          matchesTeam(oe.home_team || '', normHome, mascotHome) &&
-          matchesTeam(oe.away_team || '', normAway, mascotAway)
-        );
+        if (
+          !matchesTeam(oe.home_team || '', normHome, mascotHome) ||
+          !matchesTeam(oe.away_team || '', normAway, mascotAway)
+        ) {
+          return false;
+        }
+        const oddTimeMs = oe?.commence_time ? new Date(oe.commence_time).getTime() : NaN;
+        if (!Number.isFinite(espnTimeMs) || !Number.isFinite(oddTimeMs)) {
+          return false;
+        }
+        return Math.abs(oddTimeMs - espnTimeMs) < MAX_COMMENCE_DIFF_MS;
       });
 
-      // Nunca asignar cuotas de otro partido: si no hay coincidencia exacta, se salta este partido
+      // Nunca asignar cuotas de otro partido: si no hay coincidencia exacta (< 18h), se salta este partido
       if (!matchedOddEv || !Array.isArray(matchedOddEv.bookmakers) || matchedOddEv.bookmakers.length === 0) {
         continue;
       }
@@ -1023,10 +1035,20 @@ class EspnDataService {
     }
   }
 
-  public async getScoreboard(dateParam?: string, forceRefresh = false): Promise<{ data: any; source: 'ESPN' | 'FALLBACK'; cached: boolean }> {
+  public async getScoreboard(
+    dateParam?: string,
+    forceRefresh = false,
+    skipOddsApi = false
+  ): Promise<{ data: any; source: 'ESPN' | 'FALLBACK'; cached: boolean }> {
     const now = Date.now();
+    const needsOddsApi = Boolean(this.oddsApiKey && !skipOddsApi);
 
-    if (!forceRefresh && this.scoreboardCache && (now - this.scoreboardCache.timestamp < CACHE_TTL_MS)) {
+    if (
+      !forceRefresh &&
+      this.scoreboardCache &&
+      now - this.scoreboardCache.timestamp < CACHE_TTL_MS &&
+      (!needsOddsApi || this.scoreboardCacheHasOdds)
+    ) {
       return {
         data: this.scoreboardCache.data,
         source: this.activeSource,
@@ -1121,14 +1143,17 @@ class EspnDataService {
       await this.enrichPlayingTeamsWithBoxscores(events, realStatsMap);
       this.attachRealStatsToEvents(events, realStatsMap);
 
-      if (this.oddsApiKey) {
+      let didEnrichOdds = false;
+      if (this.oddsApiKey && !skipOddsApi) {
         const oddsRes = await this.testAndFetchOddsApi(undefined, false);
         if (oddsRes.ok && oddsRes.events) {
           this.enrichEventsWithTheOddsApi(events, oddsRes.events);
+          didEnrichOdds = true;
         }
       }
 
       this.scoreboardCache = { data: baseJson, timestamp: now };
+      this.scoreboardCacheHasOdds = didEnrichOdds;
       this.activeSource = 'ESPN';
       this.lastError = null;
       this.lastSuccessfulFetch = new Date().toISOString();
