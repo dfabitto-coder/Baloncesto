@@ -172,7 +172,8 @@ export default function App() {
         return {
           ...hist,
           status: isWin ? 'ganado' : 'perdido',
-          pnl
+          pnl,
+          actualScore: matchedBet.actualScore || hist.actualScore
         };
       }
       return hist;

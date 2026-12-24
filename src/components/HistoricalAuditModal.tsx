@@ -312,9 +312,14 @@ export const HistoricalAuditModal: React.FC<HistoricalAuditModalProps> = ({
                         <div className={`font-bold truncate ${isDark ? 'text-zinc-200' : 'text-slate-800'}`}>
                           {alert.matchName}
                         </div>
-                        <div className="flex items-center space-x-2 mt-0.5">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
                           <span className="text-[11px] text-zinc-500 truncate">{alert.selectionName}</span>
                           <span className="text-[10px] font-mono text-cyan-500">@{alert.odds.toFixed(2)}</span>
+                          {alert.actualScore && (
+                            <span className={`text-[10px] font-mono ${isDark ? 'text-zinc-400' : 'text-slate-500'}`}>
+                              • {alert.actualScore.replace(/\s+vs\s+[^)]+/gi, '').replace(/,\s*L[ií]nea:\s*[^)]+/gi, '').trim()}
+                            </span>
+                          )}
                         </div>
                       </div>
                       
