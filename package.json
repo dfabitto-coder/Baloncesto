@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
+    "test": "tsx --test tests/hardRules.test.ts",
     "alerts:check": "tsx scripts/nbaAlertsRunner.ts",
     "alerts:force": "tsx scripts/nbaAlertsRunner.ts --force",
     "alerts:test": "tsx scripts/nbaAlertsRunner.ts --test"

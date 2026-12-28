@@ -541,14 +541,24 @@ export async function runAutomatedTelegramCheck(options?: {
     const allPreRecs: BetRecommendation[] = [];
     const allActiveRecs: BetRecommendation[] = [];
     let evaluatedGamesCount = 0;
+    const gameSkipReasons = {
+      completed: 0,
+      in3QPlus: 0,
+      noL10Stats: 0,
+      noRealOdds: 0
+    };
 
     for (const event of events) {
       const rawState = event.status?.type?.state || 'pre';
       const isCompleted = event.status?.type?.completed || rawState === 'post' || rawState === 'final';
-      if (isCompleted) continue;
+      if (isCompleted) {
+        gameSkipReasons.completed++;
+        continue;
+      }
 
       const period = event.status?.period || 0;
       if (rawState === 'in' && period >= 3) {
+        gameSkipReasons.in3QPlus++;
         continue; 
       }
 
@@ -558,8 +568,18 @@ export async function runAutomatedTelegramCheck(options?: {
       const homeAbbrev = homeComp?.team?.abbreviation || 'NBA';
       const awayAbbrev = awayComp?.team?.abbreviation || 'NBA';
 
+      const realHome = (event as any)?._realStats?.home;
+      const realAway = (event as any)?._realStats?.away;
+      if (!realHome || !realAway || realHome.l10SampleCount < 3 || realAway.l10SampleCount < 3) {
+        gameSkipReasons.noL10Stats++;
+        continue;
+      }
+
       const matchInjuries = allInjuries.filter((i) => i.team === homeAbbrev || i.team === awayAbbrev);
       const recs = generateAllMarketRecommendations(event, matchInjuries, bankroll.currentBankroll);
+      if (recs.length === 0) {
+        gameSkipReasons.noRealOdds++;
+      }
       allActiveRecs.push(...recs);
 
       if (rawState === 'pre') {
@@ -575,53 +595,58 @@ export async function runAutomatedTelegramCheck(options?: {
 
     const activeFilters = cfg.filters;
     const effectiveMinEdge = typeof activeFilters?.minEdge === 'number' ? activeFilters.minEdge : (cfg.minEdge || 1.5);
+    const pickSkipReasons: Record<string, number> = {};
+    const skipPick = (reason: string) => {
+      pickSkipReasons[reason] = (pickSkipReasons[reason] || 0) + 1;
+      return false;
+    };
 
     const filterFn = (b: BetRecommendation) => {
       const timeInfo = getColombiaGameTimeInfo(b.gameDate, b.status, b.gameId, b.period, b.clock);
-      if (timeInfo.dateLabelCol !== 'Hoy') return false;
+      if (timeInfo.dateLabelCol !== 'Hoy') return skipPick('noHoy');
 
       if (b.status === 'in' && b.period && b.period >= 3) {
-        return false;
+        return skipPick('enVivo3Q+');
       }
 
       // Solo mercados 100% evaluables, con datos reales de ESPN y cuotas reales de casa
       const safeTelegramMarkets = ['MONEYLINE', 'SPREAD', 'TOTAL', 'TEAM_TOTAL'];
       if (!safeTelegramMarkets.includes(b.marketType)) {
-        return false;
+        return skipPick('mercadoNoSoportado');
       }
       if (b.hasRealOdds !== true) {
-        return false;
+        return skipPick('sinCuotaReal');
       }
       if (!b.factors?.statsSource || b.factors.statsSource === 'FALLBACK') {
-        return false;
+        return skipPick('statsFallback');
       }
 
       if (activeFilters?.mode === 'HIGH_PROB') {
-        if (typeof activeFilters?.minProb === 'number' && b.modelProb < activeFilters.minProb) return false;
+        if (typeof activeFilters?.minProb === 'number' && b.modelProb < activeFilters.minProb) return skipPick('bajoMinProb');
       } else {
-        if (b.edge < effectiveMinEdge) return false;
-        if (b.evPct <= 0) return false;
+        if (b.edge < effectiveMinEdge) return skipPick('bajoMinEdge');
+        if (b.evPct <= 0) return skipPick('evNoPositivo');
       }
-      if (typeof activeFilters?.minOdds === 'number' && b.bookOdds < activeFilters.minOdds) return false;
-      if (typeof activeFilters?.maxOdds === 'number' && b.bookOdds > activeFilters.maxOdds) return false;
+      if (typeof activeFilters?.minOdds === 'number' && b.bookOdds < activeFilters.minOdds) return skipPick('cuotaMenorMin');
+      if (typeof activeFilters?.maxOdds === 'number' && b.bookOdds > activeFilters.maxOdds) return skipPick('cuotaMayorMax');
       if (Array.isArray(activeFilters?.selectedMarkets) && activeFilters.selectedMarkets.length > 0) {
-        if (!activeFilters.selectedMarkets.includes(b.marketType)) return false;
+        if (!activeFilters.selectedMarkets.includes(b.marketType)) return skipPick('mercadoNoSeleccionado');
       }
       if (typeof activeFilters?.minConfidence === 'number') {
         const normalizedConf = b.confidenceScore <= 10 ? b.confidenceScore * 10 : b.confidenceScore;
         const targetMinConf = activeFilters.minConfidence <= 10 ? activeFilters.minConfidence * 10 : activeFilters.minConfidence;
-        if (normalizedConf < targetMinConf) return false;
+        if (normalizedConf < targetMinConf) return skipPick('bajaConfianza');
       }
       if (activeFilters?.onlyInjuryGames) {
         const injs = b.injuries && b.injuries.length > 0 ? b.injuries : b.factors?.keyInjuries || [];
         const hasOutOrGtd = injs.some((i) => i.status === 'Out' || i.status === 'GTD' || i.status === 'Day-To-Day');
-        if (!hasOutOrGtd) return false;
+        if (!hasOutOrGtd) return skipPick('sinLesiones');
       }
       if (activeFilters?.preferredBookmaker && activeFilters.preferredBookmaker !== 'ALL') {
         const prefKey = activeFilters.preferredBookmaker.toLowerCase() as keyof NonNullable<BetRecommendation['bookmakers']>;
         const prefOdds = b.bookmakers ? (b.bookmakers[prefKey] as number | undefined) : undefined;
         const isBestOrCompetitive = b.bookmakers?.bestBook === activeFilters.preferredBookmaker || (typeof prefOdds === 'number' && prefOdds >= b.bookOdds);
-        if (!isBestOrCompetitive) return false;
+        if (!isBestOrCompetitive) return skipPick('otraCasa');
       }
       return true;
     };
@@ -663,8 +688,22 @@ export async function runAutomatedTelegramCheck(options?: {
     // Excluir picks que ya fueron enviados anteriormente en Upstash
     const unsentFilteredPool = filteredPool.filter((bet) => {
       const detId = `${bet.gameId}-${bet.marketType}-${bet.selection.replace(/[^a-zA-Z0-9]/g, '')}`;
-      return !alreadySentIds.has(detId);
+      if (alreadySentIds.has(detId)) {
+        return skipPick('yaEnviado');
+      }
+      return true;
     });
+
+    const gameSkipsText = Object.entries(gameSkipReasons)
+      .filter(([, count]) => count > 0)
+      .map(([k, count]) => `${k}=${count}`)
+      .join(', ');
+    const pickSkipsText = Object.entries(pickSkipReasons)
+      .map(([k, count]) => `${k}=${count}`)
+      .join(', ');
+    console.log(
+      `🔎 Filtro Telegram | Partidos: ${events.length} (descartados: ${gameSkipsText || 'ninguno'}) | Picks: ${candidatePool.length} candidatos -> ${filteredPool.length} filtrados -> ${unsentFilteredPool.length} nuevos (descartados: ${pickSkipsText || 'ninguno'})`
+    );
 
     // Selección Top 2 deduplicada por partido usando memoria exclusiva de Telegram
     const topPicksToSend = selectTopPicksFromPool(unsentFilteredPool, historicalTelegramBets, 2);
