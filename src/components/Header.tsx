@@ -83,7 +83,7 @@ export const Header: React.FC<HeaderProps> = ({
     >
       <div className="mx-auto max-w-7xl px-2.5 py-2 sm:px-6 sm:py-2.5 flex flex-col gap-2">
         {/* Top Row: Brand + Live Real-Time Status + Quick Controls (Refresh, Install, Currency, Theme) */}
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
           {/* Brand */}
           <div className="flex items-center space-x-2 shrink-0">
             <div className="flex flex-col">
@@ -106,7 +106,7 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
 
           {/* Right Quick Actions: Live Indicator + API Credits + Refresh + PWA Install + Currency + Theme */}
-          <div className="flex items-center space-x-1.5 sm:space-x-2">
+          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
             
             {/* 👇 NUEVO BADGE DE CRÉDITOS ODDS API 👇 */}
             {oddsApiCredits && oddsApiCredits.remaining && (
