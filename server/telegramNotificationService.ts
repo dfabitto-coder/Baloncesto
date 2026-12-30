@@ -411,8 +411,8 @@ export function isCurrentHourScheduled(
       const targetTotalMin = Number(tHour) * 60 + Number(tMin);
       const diffMinutes = (currentTotalMin - targetTotalMin + 1440) % 1440;
 
-      // Margen amplio de 55 minutos para absorber retrasos de GitHub Actions (sin duplicar gracias a Upstash)
-      if (diffMinutes >= 0 && diffMinutes <= 55) {
+      // Margen amplio de 6 horas (360 min) para absorber retrasos de cola en GitHub Actions (sin duplicar gracias a Upstash)
+      if (diffMinutes >= 0 && diffMinutes <= 360) {
         return {
           isMatch: true,
           matchedSlot: normSlot,
