@@ -32,6 +32,7 @@ COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/server ./server
 COPY --from=builder /app/server.ts ./
 COPY --from=builder /app/src/types ./src/types
+COPY --from=builder /app/src/utils ./src/utils
 
 # Install tsx globally in runner to execute TypeScript server with maximum speed
 RUN npm install -g tsx
